@@ -1,7 +1,8 @@
-// 灵感原内容：把链接里的视频、封面和正文收进成稿页，作为写作时的原始素材。
+// 灵感原内容 + 灵感分析：上面是原帖（视频/图/正文/标签），下面是「这条素材能写成什么」。
 import React from 'react'
-import { fetchClip, loadDesk, startClip, toast } from './desk.js'
+import { analyzeItem, fetchClip, loadDesk, openItem, startClip, toast, useDesk } from './desk.js'
 import { t } from './i18n.js'
+import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
 
 const NAME = {
@@ -15,7 +16,7 @@ const NAME = {
 
 const POLL_MS = 1400
 
-/** 轮询到剪藏结束；结束时刷新整份状态，让卡片拿到最终结果。 */
+/** 轮询剪藏结果；结束后刷新整份状态。 */
 function useClip(item) {
   const [clip, setClip] = React.useState(item.clip ?? null)
   const started = React.useRef(false)
@@ -28,7 +29,6 @@ function useClip(item) {
     let timer = null
     const tick = async () => {
       try {
-        // 还没有任何剪藏记录时，主动开一次
         if (!started.current && !item.clip) {
           started.current = true
           await startClip(item.id).catch(() => {})
@@ -53,34 +53,46 @@ function useClip(item) {
   return [clip, setClip]
 }
 
-function Retry({ item, onRetry }) {
-  return (
-    <button
-      type="button"
-      className="md-btn is-small"
-      onClick={async () => {
-        try {
-          await startClip(item.id)
-          toast(t('重新剪藏中'))
-          onRetry()
-        } catch (err) {
-          toast(err.message, { error: true })
-        }
-      }}
-    >
-      <Icon name="refresh" size={13} />{t('重新剪藏')}
-    </button>
-  )
+function Media({ clip, running, failed }) {
+  if (clip?.video) return <video src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
+  if (running) return <div className="md-clip-wait"><span className="md-shimmer">{t('正在下载原视频…')}</span></div>
+  if (failed) return <div className="md-clip-wait">{t('没剪藏成功')}<small>{clip?.error}</small></div>
+  return <div className="md-clip-wait">{t('这条没有视频')}</div>
 }
 
 export function ClipTile({ item, open, onToggle }) {
+  const allItems = useDesk(s => s.state?.items ?? [])
+  const titleOf = id => allItems.find(row => row.id === id)?.title
   const [clip, setClip] = useClip(item)
+  const [insight, setInsight] = React.useState(item.insight ?? null)
+  const [analyzing, setAnalyzing] = React.useState(false)
   const running = clip?.status === 'running'
   const failed = clip?.status === 'error'
-  const video = clip?.video
-  const images = clip?.images ?? []
   const label = clip?.platform ? t(NAME[clip.platform] ?? '网页') : ''
-  const rerun = () => setClip({ status: 'running' })
+  const images = clip?.images ?? []
+
+  React.useEffect(() => { setInsight(item.insight ?? null) }, [item.insight])
+
+  const runAnalyze = React.useCallback(async () => {
+    setAnalyzing(true)
+    try {
+      const data = await analyzeItem(item.id)
+      setInsight(data.insight)
+      loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setAnalyzing(false)
+    }
+  }, [item.id])
+
+  // 剪藏完成后自动分析一次；没有链接的纯手写灵感也直接分析
+  const hasLink = Boolean(item.url || /https?:\/\/\S+/.test(item.body || ''))
+  React.useEffect(() => {
+    if (insight || analyzing) return
+    if (hasLink && clip?.status !== 'done') return
+    runAnalyze()
+  }, [clip?.status, insight, analyzing, hasLink, runAnalyze])
 
   return (
     <>
@@ -91,23 +103,19 @@ export function ClipTile({ item, open, onToggle }) {
         {clip?.sourceUrl ? (
           <a className="md-clip-link" href={clip.sourceUrl} target="_blank" rel="noreferrer" title={t('打开原帖')}>{t('打开原帖')}</a>
         ) : null}
-        {failed ? <Retry item={item} onRetry={rerun} /> : null}
+        {failed ? (
+          <button type="button" className="md-btn is-small" onClick={() => { startClip(item.id).then(() => setClip(c => ({ ...(c ?? {}), status: 'running' }))).catch(err => toast(err.message, { error: true })) }}>
+            <Icon name="refresh" size={13} />{t('重新剪藏')}
+          </button>
+        ) : null}
         <IconButton icon={open ? 'close' : 'expand'} label={open ? t('收起') : t('放大')} onClick={onToggle} />
       </header>
+
       <div className="md-clip-body">
-        <div className="md-clip-media">
-          {video ? (
-            <video src={video.src} poster={video.poster} controls playsInline preload="metadata" />
-          ) : running ? (
-            <div className="md-clip-wait"><span className="md-shimmer">{t('正在下载原视频…')}</span></div>
-          ) : failed ? (
-            <div className="md-clip-wait">{t('没剪藏成功')}<small>{clip?.error}</small></div>
-          ) : (
-            <div className="md-clip-wait">{t('这条没有视频，只有文字和图片')}</div>
-          )}
-        </div>
+        <div className="md-clip-media"><Media clip={clip} running={running} failed={failed} /></div>
         <div className="md-clip-text">
           {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
+          <TagChips item={{ ...item, clip }} max={6} />
           {clip?.text ? <p>{clip.text}</p> : null}
           {images.length ? (
             <div className="md-clip-shots">
@@ -120,6 +128,50 @@ export function ClipTile({ item, open, onToggle }) {
           ) : null}
         </div>
       </div>
+
+      <div className="md-clip-insight">
+        <header className="md-clip-insight-head">
+          <h3>{t('灵感分析')}</h3>
+          <span className="md-grow" />
+          <button type="button" className="md-btn is-small" disabled={analyzing} onClick={runAnalyze}>
+            <Icon name="refresh" size={12} />{analyzing ? t('分析中…') : t('重新分析')}
+          </button>
+        </header>
+        {analyzing && !insight?.core ? (
+          <p className="md-clip-muted md-shimmer">{t('正在提炼这条素材的用法…')}</p>
+        ) : insight?.core ? (
+          <p className="md-clip-core">{insight.core}</p>
+        ) : (
+          <p className="md-clip-muted">{t('还没有分析结果')}</p>
+        )}
+
+        {insight?.related?.length ? (
+          <div className="md-clip-group">
+            <span className="md-clip-label">{t('能挂到这些已有灵感')}</span>
+            {insight.related.map(row => (
+              <button key={row.id} type="button" className="md-clip-related" onClick={() => openItem(row.id)}>
+                <b>{titleOf(row.id) || t('条目 {id}', { id: row.id.slice(-4) })}</b>
+                {row.why ? <small>{row.why}</small> : null}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {insight?.ideas?.length ? (
+          <div className="md-clip-group">
+            <span className="md-clip-label">{t('可以长成这些新选题')}</span>
+            <ul className="md-clip-ideas">
+              {insight.ideas.map((row, i) => (
+                <li key={i}>
+                  <b>{row.title}</b>
+                  {row.hook ? <small>{row.hook}</small> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
     </>
   )
 }
+

@@ -13,6 +13,7 @@ import { localIntent } from './intents.js'
 import { computeInsights, exportSkill, proposeRules } from './learn.js'
 import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
 import { buildClip, platformOf } from './clip.js'
+import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -272,6 +273,43 @@ async function addFromUrl(ctx, store, desk, body) {
   return result
 }
 
+/**
+ * 灵感分析：这条素材值什么、能挂到哪些已有灵感、能长成什么新选题，顺便归类。
+ * 模型失败时退回关键词匹配，至少把标签打上。
+ */
+async function analyzeItem(ctx, store, desk, id) {
+  if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
+  const state = await store.read()
+  const item = state.items.find(row => row.id === id)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  if (!(state.customTags ?? []).length) {
+    await store.mutate(tr('初始化自定义标签'), (draft) => (ensureCustomTags(draft), draft), { undoable: false })
+  }
+  const fresh = await store.read()
+  const target = fresh.items.find(row => row.id === id)
+  let parsed = null
+  let model = ''
+  try {
+    const { system, user } = analyzePrompts(target, fresh)
+    const result = await callModel(ctx, { system, user, maxTokens: 1400, light: true, signal: AbortSignal.timeout(120_000) })
+    model = result.model
+    parsed = extractJson(result.text)
+  } catch {
+    parsed = null
+  }
+  const base = parsed ? normalizeInsight(parsed, fresh, target) : fallbackInsight(fresh, target)
+  const insight = { ...base, at: new Date().toISOString(), model, via: parsed ? 'model' : 'fallback' }
+  const updated = await store.mutate(tr('灵感分析'), (draft) => {
+    const row = draft.items.find(entry => entry.id === id)
+    if (row) {
+      row.insight = insight
+      row.customTags = insight.tagIds
+    }
+    return draft
+  }, { undoable: false })
+  return { insight, state: updated }
+}
+
 /** 启动一次剪藏：先把状态写成 running，下载和上传在后台跑，前端轮询。 */
 async function startClip(store, desk, id) {
   if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
@@ -367,6 +405,8 @@ async function route(ctx, store, desk, req, res) {
     if (path === 'state') {
       if (!desk.settled) { desk.settled = true; await desk.producer.settleAll().catch(() => {}) }
       let state = await store.read()
+      // 自定义标签没初始化过就补上默认几类
+      if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
       if (samplesNeedLocale(state, currentLang())) state = await store.mutate('', draft => (localizeSamples(draft, currentLang()), draft), { undoable: false })
       return json(res, 200, { state, model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
@@ -493,6 +533,25 @@ async function route(ctx, store, desk, req, res) {
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
     case 'clip': return json(res, 200, await startClip(store, desk, String(body.id || '')))
+    case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || '')))
+    case 'tags': {
+      const state = await store.mutate(tr('自定义标签'), (draft) => {
+        ensureCustomTags(draft)
+        if (body.action === 'add') {
+          const name = String(body.name || '').trim().slice(0, 24)
+          if (name && !draft.customTags.some(tag => tag.name === name)) {
+            draft.customTags.push({ id: newId('ct'), name, hint: String(body.hint || '').trim().slice(0, 80), createdAt: new Date().toISOString() })
+          }
+        }
+        if (body.action === 'remove') {
+          const tagId = String(body.id || '')
+          draft.customTags = draft.customTags.filter(tag => tag.id !== tagId)
+          for (const row of draft.items) if (Array.isArray(row.customTags)) row.customTags = row.customTags.filter(entry => entry !== tagId)
+        }
+        return draft
+      }, { undoable: false })
+      return json(res, 200, { state })
+    }
     case 'account/refresh': return json(res, 200, await refreshAccount(store, body))
     case 'skills/learn': {
       const proposals = proposeRules(await store.read())

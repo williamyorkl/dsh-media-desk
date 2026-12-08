@@ -1,6 +1,6 @@
 // 设置：开放接入的生图模型和保存位置。
 import React from 'react'
-import { saveSettings, setDesk, testImage, useDesk } from './desk.js'
+import { loadDesk, saveSettings, setDesk, tagAdd, tagRemove, testImage, useDesk } from './desk.js'
 import { t, useLang } from './i18n.js'
 import { updateUrl, useVersionInfo } from './version.js'
 import { Dialog, Icon } from './ui.jsx'
@@ -153,6 +153,7 @@ export function SettingsDialog() {
           </>
         ) : null}
         {sample ? <img className="md-test-sample" src={sample} alt={t('测试图')} /> : null}
+        <TagManager />
         <div className="md-version">
           <span>{t('版本')} {version?.current ? `v${version.current}` : '—'}</span>
           {version?.updateAvailable ? <a href={updateUrl(version)} target="_blank" rel="noreferrer">{t('有新版本 ↑ v{version}', { version: version.latest })}</a> : null}
@@ -170,5 +171,55 @@ export function SettingsDialog() {
         </div>
       </form>
     </Dialog>
+  )
+}
+
+
+/** 自定义标签管理：这些是找素材时的大类，灵感分析会往这些类里归。 */
+function TagManager() {
+  const tags = useDesk(s => s.state?.customTags ?? [])
+  const [name, setName] = React.useState('')
+  const [hint, setHint] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+  const add = async () => {
+    if (!name.trim()) return
+    setBusy(true)
+    try {
+      await tagAdd(name.trim(), hint.trim())
+      setName('')
+      setHint('')
+      await loadDesk()
+    } finally {
+      setBusy(false)
+    }
+  }
+  const remove = async (id) => {
+    setBusy(true)
+    try {
+      await tagRemove(id)
+      await loadDesk()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="md-field md-tag-manager">
+      <span>{t('自定义标签')}</span>
+      <small>{t('找素材时的大类。灵感分析只会往这些标签里归，不会自己造新的。')}</small>
+      <div className="md-tag-list">
+        {tags.length ? tags.map(tag => (
+          <span key={tag.id} className="md-tag md-tag-custom">
+            {tag.name}
+            {tag.hint ? <small>{tag.hint}</small> : null}
+            <button type="button" className="md-tag-remove" aria-label={t('删除标签')} disabled={busy} onClick={() => remove(tag.id)}>×</button>
+          </span>
+        )) : <small>{t('还没有自定义标签')}</small>}
+      </div>
+      <div className="md-field-row">
+        <label className="md-field"><span>{t('新标签')}</span><input value={name} onChange={e => setName(e.target.value)} placeholder={t('例如：中世纪/龙')} /></label>
+        <label className="md-field"><span>{t('提示词')}</span><input value={hint} onChange={e => setHint(e.target.value)} placeholder={t('龙、骑士、哥特')} /></label>
+      </div>
+      <button type="button" className="md-btn is-small" disabled={busy || !name.trim()} onClick={add}>{t('添加标签')}</button>
+    </div>
   )
 }

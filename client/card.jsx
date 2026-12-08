@@ -2,8 +2,9 @@
 import React from 'react'
 import { setDesk } from './desk.js'
 import { t } from './i18n.js'
+import { TagChips } from './tags.jsx'
 import { Icon } from './ui.jsx'
-import { KIND_LABEL, STATUS_LABEL, displayItem, hash, relativeDay } from './util.js'
+import { KIND_LABEL, STATUS_LABEL, coverOf, displayItem, hash, relativeDay } from './util.js'
 
 export function Media({ item, autoPlay = false, controls = false, onFirstFrame }) {
   const ref = React.useRef(null)
@@ -41,7 +42,7 @@ export function Card({ item: raw, onOpen }) {
   const inverted = item.pinned
   const running = item.production?.status === 'running'
   const [hover, setHover] = React.useState(false)
-  const hasMedia = Boolean(item.media || item.clip?.video?.poster || item.clip?.images?.length) && ['image', 'video', 'web'].includes(item.kind)
+  const hasMedia = Boolean(coverOf(raw)) && ['image', 'video', 'web', 'note'].includes(raw.kind)
   const lines = hash(item.id) % 2 === 0
 
   return (
@@ -63,8 +64,8 @@ export function Card({ item: raw, onOpen }) {
     >
       {hasMedia ? (
         <div className="md-card-media" data-media={item.id}>
-          <Media item={item} autoPlay={hover} />
-          {item.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
+          <Media item={raw} autoPlay={hover} />
+          {raw.kind === 'video' ? <span className="md-card-play"><Icon name="play" size={12} fill /></span> : null}
         </div>
       ) : null}
 
@@ -77,7 +78,7 @@ export function Card({ item: raw, onOpen }) {
           {item.body ? <p className={lines ? 'is-ruled' : ''}>{item.body}</p> : null}
         </div>
       ) : (
-        <div className="md-card-caption"><h3>{item.title}</h3></div>
+        <div className="md-card-caption"><h3>{item.title}</h3><TagChips item={raw} max={3} compact /></div>
       )}
 
       <footer className="md-card-foot">
