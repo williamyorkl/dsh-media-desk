@@ -144,6 +144,14 @@ export function watchProduction(id) {
   return () => { stopped = true }
 }
 
+export function fetchClip(id) {
+  return request(`clip?id=${encodeURIComponent(id)}`)
+}
+
+export function startClip(id) {
+  return request('clip', { id })
+}
+
 export async function saveSettings(payload) {
   try {
     const settings = await request('settings', payload)

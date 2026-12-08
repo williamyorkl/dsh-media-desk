@@ -12,6 +12,7 @@ import { generateToolImage, imageTool } from './image-tool.js'
 import { localIntent } from './intents.js'
 import { computeInsights, exportSkill, proposeRules } from './learn.js'
 import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
+import { buildClip, platformOf } from './clip.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -255,17 +256,56 @@ async function importAccountRoute(ctx, store, desk, body) {
   }
 }
 
-async function addFromUrl(ctx, store, body) {
+async function addFromUrl(ctx, store, desk, body) {
   const url = String(body.url || '').trim()
   const info = await harvest(url)
   const op = {
     op: 'add_item', kind: 'web', title: body.title || info.title || url, body: body.note || info.description || '', url: info.url, source: info.siteName, tags: Array.isArray(body.tags) ? body.tags : [],
     media: info.image ? { src: info.image } : null,
   }
-  return store.mutate(tr('收藏《{title}》', { title: op.title.slice(0, 12) }), (draft) => {
+  const result = await store.mutate(tr('收藏《{title}》', { title: op.title.slice(0, 12) }), (draft) => {
     const { receipts, errors } = applyOps(draft, [op])
     return { receipts, errors, id: receipts[0]?.target, state: draft }
   })
+  // 收藏完顺手把原内容剪进来，失败不影响收藏本身
+  if (result.id) startClip(store, desk, result.id).catch(() => {})
+  return result
+}
+
+/** 启动一次剪藏：先把状态写成 running，下载和上传在后台跑，前端轮询。 */
+async function startClip(store, desk, id) {
+  if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
+  if (desk.clips.has(id)) return { started: false, running: true }
+  const state = await store.read()
+  const item = state.items.find(row => row.id === id)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  const link = String(item.url || '').trim()
+  if (!/^https?:\/\//.test(link)) throw Object.assign(new Error(tr('这条灵感没有可剪藏的链接')), { status: 400 })
+  const platform = platformOf(link)
+  const startedAt = new Date().toISOString()
+  desk.clips.set(id, { status: 'running', platform, startedAt })
+  await store.mutate(tr('剪藏《{title}》', { title: item.title.slice(0, 12) }), (draft) => {
+    const target = draft.items.find(row => row.id === id)
+    if (target) target.clip = { status: 'running', platform, sourceUrl: link, startedAt }
+    return draft
+  }, { undoable: false })
+  ;(async () => {
+    const finish = (patch, label) => store.mutate(label, (draft) => {
+      const target = draft.items.find(row => row.id === id)
+      if (target) target.clip = patch
+      return draft
+    }, { undoable: false })
+    try {
+      const settings = await desk.settings.read()
+      const clip = await buildClip({ url: link, itemId: id, filesDir: store.filesDir, settings })
+      await finish(clip, tr('剪藏完成'))
+    } catch (err) {
+      await finish({ status: 'error', platform, sourceUrl: link, error: err.message, fetchedAt: new Date().toISOString() }, tr('剪藏失败')).catch(() => {})
+    } finally {
+      desk.clips.delete(id)
+    }
+  })()
+  return { started: true, running: true }
 }
 
 async function refreshAccount(store, body) {
@@ -326,6 +366,12 @@ async function route(ctx, store, desk, req, res) {
       const state = await store.read()
       const item = state.items.find(row => row.id === id)
       return json(res, 200, { production: item?.production ?? null, status: item?.status, live: desk.producer.status(id) })
+    }
+    if (path === 'clip') {
+      const id = url.searchParams.get('id') ?? ''
+      const state = await store.read()
+      const item = state.items.find(row => row.id === id)
+      return json(res, 200, { clip: item?.clip ?? null, live: desk.clips.get(id) ?? null })
     }
     if (path === 'settings') return json(res, 200, { ...publicSettings(await desk.settings.read(), Boolean(imageTool(ctx))), defaultExportDir: defaultExportDir() })
     if (path === 'models') {
@@ -434,7 +480,8 @@ async function route(ctx, store, desk, req, res) {
       await writeFile(join(store.filesDir, name), buffer)
       return json(res, 200, { src: `media-desk/files/${name}` })
     }
-    case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, body))
+    case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
+    case 'clip': return json(res, 200, await startClip(store, desk, String(body.id || '')))
     case 'account/refresh': return json(res, 200, await refreshAccount(store, body))
     case 'skills/learn': {
       const proposals = proposeRules(await store.read())
@@ -487,7 +534,7 @@ export default {
       generate: (image, prompt, options) => image.source === 'tool' ? generateToolImage(ctx, image, prompt, options) : generateImage(image, prompt, options),
     })
     const monid = createMonidRunner()
-    const desk = { settings, producer, monid, versionCheck: createVersionCheck() }
+    const desk = { settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map() }
     // 启动时恢复用户在工作台里选过的助手模型
     settings.read().then(saved => setAssistantModel(saved.assistant)).catch(() => {})
     ctx.effect(() => ctx.webServer.register({
