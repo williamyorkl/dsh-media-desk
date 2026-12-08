@@ -1,11 +1,19 @@
-// 持久化：$DSH_HOME/media-desk/state.json。桌面端和 Web 端读同一份数据。
-// 两个 Host 进程可能同时运行，所以每次写入前都按 mtime 判断是否需要重读。
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+// 持久化：优先用 SQLite 文档层（node:sqlite），不可用时退回 state.json。
+// 文档层把每个顶层集合（items/projects/customTags/chat…）存成一行 JSON：
+// 既拿到事务与增量写，又不用重写上层业务代码。
+import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { buildSeed, migrateState } from './seed.js'
 
 const MAX_UNDO = 30
+
+let DatabaseSync = null
+try {
+  ;({ DatabaseSync } = await import('node:sqlite'))
+} catch {
+  DatabaseSync = null
+}
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -64,15 +72,80 @@ export class Store {
   constructor(root = join(dshHome(), 'media-desk')) {
     this.root = root
     this.file = join(root, 'state.json')
+    this.dbFile = join(root, 'media-desk.db')
     this.filesDir = join(root, 'files')
     this.state = null
     this.mtimeMs = 0
     this.undo = []
     this.queue = Promise.resolve()
+    this.db = null
+    this.backend = null
+    this.persisted = null
+  }
+
+  get backing() {
+    return this.backend === 'sqlite' ? this.dbFile : this.file
+  }
+
+  async ensureDb() {
+    if (this.db) return this.db
+    if (!DatabaseSync) return null
+    const db = new DatabaseSync(this.dbFile)
+    db.exec('PRAGMA journal_mode = WAL')
+    db.exec('PRAGMA synchronous = NORMAL')
+    db.exec('CREATE TABLE IF NOT EXISTS docs (key TEXT PRIMARY KEY, json TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 1, at TEXT NOT NULL)')
+    db.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)')
+    this.db = db
+    return db
   }
 
   async refresh() {
     await mkdir(this.filesDir, { recursive: true })
+    let db = null
+    try {
+      db = await this.ensureDb()
+    } catch {
+      db = null
+    }
+    if (db) {
+      this.backend = 'sqlite'
+      await this.refreshDb(db)
+      return
+    }
+    this.backend = 'json'
+    await this.refreshJson()
+  }
+
+  /** SQLite：首次从 state.json 导入（原文件改名留档），之后每次读 DB。 */
+  async refreshDb(db) {
+    const count = db.prepare('SELECT COUNT(*) AS n FROM docs').get().n
+    if (!count) {
+      let imported = null
+      try {
+        imported = migrateState(JSON.parse(await readFile(this.file, 'utf8')))
+      } catch {
+        imported = null
+      }
+      this.state = imported ?? buildSeed(new Date())
+      this.persisted = new Map()
+      await this.persistDb(db)
+      if (imported) await rename(this.file, `${this.file}.imported-${Date.now()}`).catch(() => {})
+      return
+    }
+    const rows = db.prepare('SELECT key, json FROM docs').all()
+    const state = {}
+    const persisted = new Map()
+    for (const row of rows) {
+      try {
+        state[row.key] = JSON.parse(row.json)
+      } catch {}
+      persisted.set(row.key, row.json)
+    }
+    this.state = migrateState(state)
+    this.persisted = persisted
+  }
+
+  async refreshJson() {
     let info = null
     try {
       info = await stat(this.file)
@@ -81,7 +154,7 @@ export class Store {
     }
     if (!info) {
       this.state = buildSeed(new Date())
-      await this.persist()
+      await this.persistJson()
       return
     }
     if (this.state && info.mtimeMs === this.mtimeMs) return
@@ -90,6 +163,38 @@ export class Store {
   }
 
   async persist() {
+    if (this.backend === 'sqlite' && this.db) return this.persistDb(this.db)
+    return this.persistJson()
+  }
+
+  /** 只写发生变化的集合，整个 diff 在一个事务里。 */
+  async persistDb(db) {
+    const next = this.state ?? {}
+    const now = new Date().toISOString()
+    const keys = new Set([...Object.keys(next), ...(this.persisted ? [...this.persisted.keys()] : [])])
+    const upsert = db.prepare('INSERT INTO docs(key, json, rev, at) VALUES(?, ?, 1, ?) ON CONFLICT(key) DO UPDATE SET json = excluded.json, rev = docs.rev + 1, at = excluded.at')
+    const remove = db.prepare('DELETE FROM docs WHERE key = ?')
+    db.exec('BEGIN')
+    try {
+      for (const key of keys) {
+        const value = next[key]
+        if (value === undefined) {
+          if (this.persisted?.has(key)) remove.run(key)
+          continue
+        }
+        const json = JSON.stringify(value)
+        if (this.persisted?.get(key) === json) continue
+        upsert.run(key, json, now)
+      }
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+    this.persisted = new Map(Object.entries(next).map(([key, value]) => [key, JSON.stringify(value)]))
+  }
+
+  async persistJson() {
     const tmp = `${this.file}.${process.pid}.tmp`
     await writeFile(tmp, JSON.stringify(this.state))
     await rename(tmp, this.file)
@@ -143,5 +248,16 @@ export class Store {
       await this.persist()
       return entry.label
     })
+  }
+
+  /** 生成一份可备份的快照：SQLite 用 VACUUM INTO，JSON 后端直接复制。 */
+  async snapshot(target) {
+    if (this.backend === 'sqlite') {
+      const db = await this.ensureDb()
+      db.exec(`VACUUM INTO '${String(target).replace(/'/g, "''")}'`)
+      return target
+    }
+    await copyFile(this.file, target)
+    return target
   }
 }
