@@ -1,6 +1,6 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
-import { analyzeItem, fetchClip, loadDesk, openItem, startClip, toast, useDesk } from './desk.js'
+import { analyzeItem, fetchClip, loadDesk, startClip, toast, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
@@ -54,8 +54,6 @@ function Media({ clip, running, failed }) {
 }
 
 export function ClipTile({ item, open, onToggle }) {
-  const allItems = useDesk(s => s.state?.items ?? [])
-  const titleOf = id => allItems.find(row => row.id === id)?.title
   const [clip, setClip] = useClip(item)
   const [insight, setInsight] = React.useState(item.insight ?? null)
   const [analyzing, setAnalyzing] = React.useState(false)
@@ -161,7 +159,9 @@ export function ClipTile({ item, open, onToggle }) {
             <ol className="md-clip-knowledge">
               {insight.knowledge.map((row, i) => (
                 <li key={i}>
-                  <b>{row.title}</b>
+                  {row.url
+                    ? <a href={row.url} target="_blank" rel="noreferrer"><b>{row.title}</b></a>
+                    : <b>{row.title}</b>}
                   {row.detail ? <small>{row.detail}</small> : null}
                 </li>
               ))}
@@ -169,15 +169,19 @@ export function ClipTile({ item, open, onToggle }) {
           </div>
         ) : null}
 
-        {insight?.related?.length ? (
+
+
+        {insight?.sources?.length ? (
           <div className="md-clip-group">
-            <span className="md-clip-label">{t('能挂到这些已有灵感')}</span>
-            {insight.related.map(row => (
-              <button key={row.id} type="button" className="md-clip-related" onClick={() => openItem(row.id)}>
-                <b>{titleOf(row.id) || t('条目 {id}', { id: row.id.slice(-4) })}</b>
-                {row.why ? <small>{row.why}</small> : null}
-              </button>
-            ))}
+            <span className="md-clip-label">{t('检索到的参考（{n}）', { n: insight.sources.length })}</span>
+            <div className="md-clip-sources">
+              {insight.sources.map((row, i) => (
+                <a key={row.url || i} href={row.url} target="_blank" rel="noreferrer" title={row.title}>
+                  <span>{row.title || row.host}</span>
+                  <small>{row.host}</small>
+                </a>
+              ))}
+            </div>
           </div>
         ) : null}
 

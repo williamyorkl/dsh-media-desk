@@ -14,6 +14,7 @@ import { computeInsights, exportSkill, proposeRules } from './learn.js'
 import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
 import { buildClip, platformOf } from './clip.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
+import { attachSources, buildQueries, collectSources } from './research.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -287,10 +288,19 @@ async function analyzeItem(ctx, store, desk, id, limit = 5) {
   }
   const fresh = await store.read()
   const target = fresh.items.find(row => row.id === id)
+  // 先联网找素材，再把结果交给模型做拆解（不是拿用户自己的帖子关联）
+  const web = ctx.get('web')
+  const queries = buildQueries(target, socialTagsOf(target))
+  const sources = await collectSources(web, queries, {
+    llmProvider: defaultSelection(ctx)?.provider,
+    maxResults: 6,
+    limit: 12,
+    signal: AbortSignal.timeout(60_000),
+  }).catch(() => [])
   let parsed = null
   let model = ''
   try {
-    const { system, user } = analyzePrompts(target, fresh, limit)
+    const { system, user } = analyzePrompts(target, fresh, limit, sources)
     const result = await callModel(ctx, { system, user, maxTokens: 1400, light: true, signal: AbortSignal.timeout(120_000) })
     model = result.model
     parsed = extractJson(result.text)
@@ -298,7 +308,17 @@ async function analyzeItem(ctx, store, desk, id, limit = 5) {
     parsed = null
   }
   const base = parsed ? normalizeInsight(parsed, fresh, target) : fallbackInsight(fresh, target)
-  const insight = { ...base, count: limit, at: new Date().toISOString(), model, via: parsed ? 'model' : 'fallback' }
+  const cited = attachSources(base.knowledge, sources)
+  const insight = {
+    ...base,
+    knowledge: cited.knowledge,
+    sources: cited.sources,
+    count: limit,
+    queries,
+    at: new Date().toISOString(),
+    model,
+    via: parsed ? 'model' : 'fallback',
+  }
   const updated = await store.mutate(tr('灵感分析'), (draft) => {
     const row = draft.items.find(entry => entry.id === id)
     if (row) {
