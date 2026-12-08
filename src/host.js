@@ -17,6 +17,7 @@ import { buildClip, platformOf } from './clip.js'
 import { transcribe } from './asr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
+import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -335,6 +336,72 @@ async function analyzeItem(ctx, store, desk, id, limit = 5, { force = false } = 
 }
 
 /**
+ * 参考素材：读当前稿子，从同项目素材的逐字稿里挑出能直接引用的句子。
+ * 本地粗排候选，模型决定取舍并说明用处。
+ */
+async function referenceItem(ctx, store, desk, id, { force = false } = {}) {
+  const state = await store.read()
+  const item = state.items.find(row => row.id === id)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  const projectIds = item.projectIds ?? []
+  if (!projectIds.length) throw Object.assign(new Error(tr('先把这条归入一个项目，才能从项目素材里筛参考')), { status: 400 })
+  const draft = draftOf(item)
+  if (!draft) throw Object.assign(new Error(tr('还没有正文或脚本，先写一点内容再筛')), { status: 400 })
+  const recent = item.reference?.at ? Date.now() - Date.parse(item.reference.at) : Infinity
+  if (!force && item.reference && recent < 180_000) return { reference: item.reference, state }
+
+  const materials = state.items
+    .filter(row => row.id !== item.id && (row.projectIds ?? []).some(pid => projectIds.includes(pid)))
+    .slice(0, 10)
+  const candidates = pickCandidates(draft, materials)
+  if (!candidates.length) {
+    const reference = { materials: [], empty: true, draftChars: draft.length, candidateCount: 0, at: new Date().toISOString(), via: 'empty' }
+    await store.mutate(tr('筛选参考素材'), (draftState) => {
+      const row = draftState.items.find(entry => entry.id === id)
+      if (row) row.reference = reference
+      return draftState
+    }, { undoable: false })
+    return { reference, state: await store.read() }
+  }
+
+  let parsed = null
+  let model = ''
+  try {
+    const { system, user } = referencePrompts(draft, candidates)
+    const result = await callModel(ctx, { system, user, maxTokens: 900, light: true, signal: AbortSignal.timeout(120_000) })
+    model = result.model
+    parsed = extractJson(result.text)
+  } catch {
+    parsed = null
+  }
+
+  const groups = parsed ? normalizeQuotes(parsed, candidates) : []
+  const byId = new Map(materials.map(row => [row.id, row]))
+  const reference = {
+    draftChars: draft.length,
+    candidateCount: candidates.length,
+    materials: groups.map(group => {
+      const material = byId.get(group.itemId)
+      return {
+        ...group,
+        platform: material?.clip?.platform ?? '',
+        video: material?.clip?.video?.src ?? '',
+        poster: material?.clip?.video?.poster ?? material?.clip?.images?.[0]?.src ?? '',
+      }
+    }),
+    at: new Date().toISOString(),
+    model,
+    via: parsed ? 'model' : 'fallback',
+  }
+  await store.mutate(tr('筛选参考素材'), (draftState) => {
+    const row = draftState.items.find(entry => entry.id === id)
+    if (row) row.reference = reference
+    return draftState
+  }, { undoable: false })
+  return { reference, state: await store.read() }
+}
+
+/**
  * 给已经剪藏过的视频补一份逐字稿：本地文件直接读，云端链接先下到临时目录。
  * 转完顺手重跑一次拆解，让知识点基于说话内容。
  */
@@ -601,6 +668,7 @@ async function route(ctx, store, desk, req, res) {
     case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
     case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5)), { force: body.force === true }))
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
+    case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'project': {
       const state = await store.mutate(tr('项目'), (draft) => {
         if (!Array.isArray(draft.projects)) draft.projects = []
