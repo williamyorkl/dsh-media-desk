@@ -72,6 +72,14 @@ async function xhsInfo(url) {
 
 const cookieArgs = cookiesFile => (cookiesFile ? ['--cookies', cookiesFile] : [])
 
+/** 取 cookie 前先跑一次刷新命令（比如从浏览器重新导出），失败不打断剪藏。 */
+async function refreshCookies(command) {
+  if (!command) return
+  try {
+    await exec('bash', ['-lc', command], { timeout: 120_000 })
+  } catch {}
+}
+
 async function ytInfo(url, cookiesFile) {
   const { stdout } = await exec('yt-dlp', ['-J', '--no-warnings', '--no-playlist', ...cookieArgs(cookiesFile), url], { timeout: 180_000 })
   const data = JSON.parse(stdout)
@@ -162,6 +170,7 @@ function storageOf(settings) {
     domain: clip.domain ?? '',
     prefix: clip.prefix ?? 'media-desk/clips',
     cookiesFile: clip.cookiesFile ?? '',
+    cookieRefresh: clip.cookieRefresh ?? '',
     // auto = 按域名判断（七牛测试域名只能 http）；也可强制 http/https
     scheme: ['http', 'https'].includes(clip.scheme) ? clip.scheme : 'auto',
   }
@@ -223,6 +232,7 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       info = await xhsInfo(url)
       media = await download(url, platform, dir, clipSettings.cookiesFile)
     } else {
+      await refreshCookies(clipSettings.cookieRefresh)
       try {
         info = await ytInfo(url, clipSettings.cookiesFile)
         media = await download(url, platform, dir, clipSettings.cookiesFile)

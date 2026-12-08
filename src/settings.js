@@ -105,7 +105,7 @@ export class Settings {
         if (!['local', 'qiniu'].includes(clip.storage)) throw Object.assign(new Error(tr('剪藏存储方式无效')), { status: 400 })
         next.clip.storage = clip.storage
       }
-      for (const key of ['bucket', 'domain', 'prefix']) {
+      for (const key of ['bucket', 'domain', 'prefix', 'cookiesFile', 'cookieRefresh', 'scheme']) {
         if (typeof clip[key] === 'string') next.clip[key] = clip[key].trim().slice(0, 200)
       }
     }
