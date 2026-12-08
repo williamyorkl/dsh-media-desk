@@ -5,6 +5,7 @@ import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { harvest } from './harvest.js'
 
 const run = promisify(execFile)
 const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
@@ -204,8 +205,23 @@ export async function buildClip({ url, itemId, filesDir, settings }) {
   await mkdir(dir, { recursive: true })
   try {
     const clipSettings = storageOf(settings)
-    const info = platform === 'xiaohongshu' ? await xhsInfo(url) : await ytInfo(url, clipSettings.cookiesFile)
-    const media = await download(url, platform, dir, clipSettings.cookiesFile)
+    let info
+    let media
+    if (platform === 'xiaohongshu') {
+      info = await xhsInfo(url)
+      media = await download(url, platform, dir, clipSettings.cookiesFile)
+    } else {
+      try {
+        info = await ytInfo(url, clipSettings.cookiesFile)
+        media = await download(url, platform, dir, clipSettings.cookiesFile)
+      } catch (err) {
+        // yt-dlp 不支持这类页面（或平台不让抓）时，退回读 og 元数据，至少把文字和封面留住
+        const page = await harvest(url)
+        if (!page.title && !page.description) throw err
+        info = { platform: 'web', title: page.title || '', text: page.description || '', images: page.image ? [page.image] : [] }
+        media = { video: null, images: [] }
+      }
+    }
     const imageFiles = (media.images?.length ? media.images : []).filter(row => typeof row === 'string')
     let video = null
     let cover = null
@@ -216,9 +232,13 @@ export async function buildClip({ url, itemId, filesDir, settings }) {
       // 只有缩略图时把它当封面，正文还能看
       imageFiles.push(info.thumbnail)
     }
-    const stored = clipSettings.storage === 'qiniu'
-      ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings)
-      : await storeLocal({ video, cover, imageFiles }, itemId, filesDir)
+    // 网页兜底拿到的是远程图片地址，原样引用，不用下载复制
+    const remoteOnly = !video && imageFiles.length > 0 && imageFiles.every(row => /^https?:/.test(row))
+    const stored = remoteOnly
+      ? { storage: 'link', images: imageFiles.slice(0, 6).map(src => ({ src })) }
+      : clipSettings.storage === 'qiniu'
+        ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings)
+        : await storeLocal({ video, cover, imageFiles }, itemId, filesDir)
     return {
       status: 'done',
       platform: info.platform ?? platform,
