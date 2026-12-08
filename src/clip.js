@@ -1,0 +1,234 @@
+// 链接剪藏：抓元数据、下载视频、压到网页能播的尺寸，再落到本地或七牛。
+// 下载优先用平台自己的脚本（小红书），其余平台一律走 yt-dlp（YouTube / X / B 站 / 抖音…）。
+import { execFile } from 'node:child_process'
+import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { extname, join } from 'node:path'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
+
+/** 单条剪藏视频的体积上限，超过就用 ffmpeg 压小。 */
+export const CLIP_LIMIT = 14 * 1024 * 1024
+
+/** 平台识别。返回稳定的小写标识，界面上再翻译成人话。 */
+export function platformOf(raw) {
+  let host = ''
+  try {
+    host = new URL(String(raw)).hostname.toLowerCase().replace(/^www\./, '')
+  } catch {
+    return 'web'
+  }
+  const at = suffix => host === suffix || host.endsWith(`.${suffix}`)
+  if (at('xiaohongshu.com') || at('xhslink.cn')) return 'xiaohongshu'
+  if (at('youtube.com') || at('youtu.be')) return 'youtube'
+  if (at('x.com') || at('twitter.com')) return 'x'
+  if (at('bilibili.com') || at('b23.tv')) return 'bilibili'
+  if (at('douyin.com') || at('v.douyin.com')) return 'douyin'
+  return 'web'
+}
+
+/** 七牛上的对象名：固定前缀 + 条目 id，重复剪同一篇会覆盖而不是堆垃圾。 */
+export function clipObjectKey(prefix, itemId, ext) {
+  const clean = String(prefix || 'media-desk/clips').replace(/^\/+|\/+$/g, '')
+  const safe = String(itemId || 'clip').replace(/[^A-Za-z0-9_-]/g, '')
+  return `${clean}/${safe}/${safe}${ext}`
+}
+
+/**
+ * 从命令行输出里取 JSON（小红书脚本前面会打进度，--info 又是多行美化 JSON）。
+ * 先定位最后一个行首或串首的 `{`，解析不通就往前找能闭合的位置重试。
+ */
+export function lastJson(text) {
+  const raw = String(text || '').trim()
+  if (!raw) return null
+  const at = raw.lastIndexOf('\n{')
+  const start = at >= 0 ? at + 1 : raw.indexOf('{')
+  if (start < 0) return null
+  const body = raw.slice(start)
+  try {
+    return JSON.parse(body)
+  } catch {}
+  for (let i = body.length; i > 0; i -= 1) {
+    const ch = body[i - 1]
+    if (ch !== '}' && ch !== ']') continue
+    try {
+      return JSON.parse(body.slice(0, i))
+    } catch {}
+  }
+  return null
+}
+
+const exec = (cmd, args, options = {}) => run(cmd, args, { maxBuffer: 64 * 1024 * 1024, ...options })
+
+async function xhsInfo(url) {
+  const { stdout } = await exec('python3', [XHS, url, '--info'], { timeout: 180_000 })
+  const info = lastJson(stdout)
+  if (!info?.ok) throw new Error('小红书页面没解析出来')
+  return { platform: 'xiaohongshu', title: info.title || '', text: info.desc || '', images: info.images || [], type: info.type }
+}
+
+const cookieArgs = cookiesFile => (cookiesFile ? ['--cookies', cookiesFile] : [])
+
+async function ytInfo(url, cookiesFile) {
+  const { stdout } = await exec('yt-dlp', ['-J', '--no-warnings', '--no-playlist', ...cookieArgs(cookiesFile), url], { timeout: 180_000 })
+  const data = JSON.parse(stdout)
+  return {
+    platform: platformOf(url),
+    title: data.title || '',
+    text: data.description || '',
+    duration: data.duration || 0,
+    thumbnail: data.thumbnail || null,
+    images: data.thumbnail ? [data.thumbnail] : [],
+    type: 'video',
+  }
+}
+
+/** 下到临时目录，返回视频文件路径（图片笔记则返回 null + 图片列表）。 */
+async function download(url, platform, dir, cookiesFile) {
+  if (platform === 'xiaohongshu') {
+    const { stdout } = await exec('python3', [XHS, url, '--dir', dir], { timeout: 900_000 })
+    const info = lastJson(stdout)
+    if (!info?.ok) throw new Error('小红书下载失败')
+    if (info.type !== 'video') return { video: null, images: info.files || [] }
+    return { video: info.files?.[0] ?? null, images: [] }
+  }
+  const template = join(dir, 'source.%(ext)s')
+  await exec('yt-dlp', [
+    '-f', 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b',
+    '--merge-output-format', 'mp4', '--no-playlist', '--no-warnings', ...cookieArgs(cookiesFile), '-o', template, url,
+  ], { timeout: 1_800_000 })
+  const found = await exec('bash', ['-lc', `ls -1 "${dir}"/source.* 2>/dev/null | head -1`])
+  const file = found.stdout.trim()
+  return { video: file || null, images: [] }
+}
+
+async function videoSize(file) {
+  const { stdout } = await exec('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', file,
+  ])
+  const stream = JSON.parse(stdout || '{}').streams?.[0] ?? {}
+  return { w: Number(stream.width) || 0, h: Number(stream.height) || 0 }
+}
+
+/** 超过上限就压：先 720 宽 CRF33，仍超标再按码率压到 480 宽。 */
+async function shrink(file) {
+  const info = await stat(file)
+  if (info.size <= CLIP_LIMIT) return file
+  const small = `${file}.small.mp4`
+  await exec('ffmpeg', ['-v', 'error', '-y', '-i', file, '-c:v', 'libx264', '-crf', '33', '-preset', 'veryfast', '-vf', 'scale=720:-2', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', small])
+  if ((await stat(small)).size <= CLIP_LIMIT) return small
+  const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', file])
+  const duration = Number(JSON.parse(stdout || '{}').format?.duration) || 60
+  const kbps = Math.max(120, Math.floor((CLIP_LIMIT * 8) / (duration * 1000) * 0.85))
+  const tiny = `${file}.tiny.mp4`
+  await exec('ffmpeg', ['-v', 'error', '-y', '-i', file, '-c:v', 'libx264', '-b:v', `${kbps}k`, '-maxrate', `${Math.floor(kbps * 1.3)}k`, '-bufsize', `${kbps * 2}k`, '-preset', 'slow', '-vf', 'scale=480:-2', '-c:a', 'aac', '-b:a', '48k', '-ac', '1', '-movflags', '+faststart', tiny])
+  return (await stat(tiny)).size < (await stat(small)).size ? tiny : small
+}
+
+async function poster(file, dir) {
+  const out = join(dir, 'poster.jpg')
+  try {
+    await exec('ffmpeg', ['-v', 'error', '-y', '-ss', '2', '-i', file, '-frames:v', '1', '-q:v', '3', out])
+  } catch {
+    await exec('ffmpeg', ['-v', 'error', '-y', '-i', file, '-frames:v', '1', '-q:v', '3', out])
+  }
+  return out
+}
+
+async function qiniuUpload(file, key, clipSettings) {
+  const { bucket, domain } = clipSettings
+  if (!bucket) throw new Error('没配置七牛空间')
+  await exec('qn', ['upload', bucket, file, '--key', key, '--overwrite', '--json'], { timeout: 600_000 })
+  const args = ['url', bucket, key, '--json']
+  if (domain) args.push('--domain', domain)
+  const { stdout } = await exec('qn', args)
+  const url = JSON.parse(stdout)?.data?.url
+  if (!url) throw new Error('七牛没返回访问地址')
+  return url
+}
+
+function storageOf(settings) {
+  const clip = settings?.clip ?? {}
+  return { storage: clip.storage === 'qiniu' ? 'qiniu' : 'local', bucket: clip.bucket ?? '', domain: clip.domain ?? '', prefix: clip.prefix ?? 'media-desk/clips', cookiesFile: clip.cookiesFile ?? '' }
+}
+
+async function storeLocal({ video, cover, imageFiles }, itemId, filesDir) {
+  await mkdir(filesDir, { recursive: true })
+  const result = { storage: 'local' }
+  if (video) {
+    const name = `clip-${itemId}${extname(video) || '.mp4'}`
+    await copyFile(video, join(filesDir, name))
+    const size = await videoSize(join(filesDir, name))
+    result.video = { src: `media-desk/files/${name}`, w: size.w, h: size.h }
+  }
+  if (cover) {
+    const name = `clip-${itemId}.jpg`
+    await copyFile(cover, join(filesDir, name))
+    result.poster = `media-desk/files/${name}`
+    if (result.video) result.video.poster = result.poster
+  }
+  result.images = []
+  for (const [index, file] of (imageFiles ?? []).slice(0, 6).entries()) {
+    const name = `clip-${itemId}-${index + 1}${extname(file) || '.jpg'}`
+    await copyFile(file, join(filesDir, name))
+    result.images.push({ src: `media-desk/files/${name}` })
+  }
+  return result
+}
+
+async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings) {
+  const result = { storage: 'qiniu' }
+  if (video) {
+    const url = await qiniuUpload(video, clipObjectKey(clipSettings.prefix, itemId, extname(video) || '.mp4'), clipSettings)
+    const size = await videoSize(video)
+    result.video = { src: url, w: size.w, h: size.h }
+  }
+  if (cover) result.video = { ...(result.video ?? {}), poster: await qiniuUpload(cover, clipObjectKey(clipSettings.prefix, `${itemId}-cover`, '.jpg'), clipSettings) }
+  result.images = []
+  for (const [index, file] of (imageFiles ?? []).slice(0, 6).entries()) {
+    result.images.push({ src: await qiniuUpload(file, clipObjectKey(clipSettings.prefix, `${itemId}-${index + 1}`, extname(file) || '.jpg'), clipSettings) })
+  }
+  return result
+}
+
+/**
+ * 剪藏一条链接。调用方负责把结果写进条目（item.clip）。
+ * @param {{url: string, itemId: string, filesDir: string, settings: object}} input
+ * @returns {Promise<object>} 可直接存进 item.clip 的记录
+ */
+export async function buildClip({ url, itemId, filesDir, settings }) {
+  const platform = platformOf(url)
+  const dir = join(tmpdir(), `desk-clip-${itemId}-${Date.now()}`)
+  await mkdir(dir, { recursive: true })
+  try {
+    const clipSettings = storageOf(settings)
+    const info = platform === 'xiaohongshu' ? await xhsInfo(url) : await ytInfo(url, clipSettings.cookiesFile)
+    const media = await download(url, platform, dir, clipSettings.cookiesFile)
+    const imageFiles = (media.images?.length ? media.images : []).filter(row => typeof row === 'string')
+    let video = null
+    let cover = null
+    if (media.video) {
+      video = await shrink(media.video)
+      cover = await poster(video, dir)
+    } else if (imageFiles.length === 0 && info.thumbnail) {
+      // 只有缩略图时把它当封面，正文还能看
+      imageFiles.push(info.thumbnail)
+    }
+    const stored = clipSettings.storage === 'qiniu'
+      ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings)
+      : await storeLocal({ video, cover, imageFiles }, itemId, filesDir)
+    return {
+      status: 'done',
+      platform: info.platform ?? platform,
+      sourceUrl: url,
+      title: info.title || '',
+      text: info.text || '',
+      fetchedAt: new Date().toISOString(),
+      ...stored,
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}

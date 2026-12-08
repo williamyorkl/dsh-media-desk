@@ -9,6 +9,7 @@ const DEFAULTS = {
   assistant: { provider: '', model: '' },
   voice: '',
   exportDir: '',
+  clip: { storage: 'local', bucket: '', domain: '', prefix: 'media-desk/clips' },
   generateImages: true,
   imageCount: 2,
   shotCount: 6,
@@ -30,7 +31,7 @@ export class Settings {
     // 每次都读文件：桌面版和 Web 版可能同时运行
     try {
       const saved = JSON.parse(await readFile(this.file, 'utf8'))
-      this.value = { ...DEFAULTS, ...saved, image: { ...DEFAULTS.image, ...saved.image }, assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) } }
+      this.value = { ...DEFAULTS, ...saved, image: { ...DEFAULTS.image, ...saved.image }, assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) }, clip: { ...DEFAULTS.clip, ...(saved.clip ?? {}) } }
     } catch (err) {
       if (err.code !== 'ENOENT') throw err
       this.value = structuredClone(DEFAULTS)
@@ -97,6 +98,16 @@ export class Settings {
       // provider 和 model 要么都填（指定模型），要么都空（跟随默认）
       if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error(tr('助手模型的提供方和模型要一起填')), { status: 400 })
       next.assistant = { provider, model }
+    }
+    if (patch.clip && typeof patch.clip === 'object') {
+      const clip = patch.clip
+      if (clip.storage !== undefined) {
+        if (!['local', 'qiniu'].includes(clip.storage)) throw Object.assign(new Error(tr('剪藏存储方式无效')), { status: 400 })
+        next.clip.storage = clip.storage
+      }
+      for (const key of ['bucket', 'domain', 'prefix']) {
+        if (typeof clip[key] === 'string') next.clip[key] = clip[key].trim().slice(0, 200)
+      }
     }
     if (typeof patch.voice === 'string') next.voice = patch.voice.slice(0, 8000)
     if (typeof patch.exportDir === 'string') next.exportDir = patch.exportDir.trim().slice(0, 500)

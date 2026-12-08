@@ -1,6 +1,7 @@
 // 点开灵感后的工作区：左边对话，右边是一张稿面。稿面的格子一开始就排好，同时开工，一点点长满。
 import React from 'react'
 import { ChatPanel } from './chat.jsx'
+import { ClipTile } from './clip.jsx'
 import { downloadCover } from './cover.js'
 import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
@@ -532,6 +533,9 @@ function Sheet({ item, live }) {
         </section>
         <section {...tile('shots')}>
           <ShotsTile item={item} live={live} count={settings?.shotCount ?? 6} open={open === 'shots'} onToggle={() => toggle('shots')} onView={setViewing} />
+        </section>
+        <section {...tile('clip')}>
+          <ClipTile item={item} open={open === 'clip'} onToggle={() => toggle('clip')} />
         </section>
       </div>
       {viewing ? <Viewer item={item} target={viewing} onChange={setViewing} onClose={() => setViewing(null)} /> : null}
