@@ -195,6 +195,10 @@ export function assignProjects(itemId, projectIds) {
   return request('project', { action: 'assign', itemId, projectIds })
 }
 
+export function referenceItem(id, force = false) {
+  return request('reference', { id, force })
+}
+
 export function transcribeItem(id) {
   return request('transcribe', { id })
 }

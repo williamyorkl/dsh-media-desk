@@ -5,6 +5,7 @@ import { ClipTile } from './clip.jsx'
 import { downloadCover } from './cover.js'
 import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
+import { ReferencePanel } from './reference.jsx'
 import { Icon, IconButton } from './ui.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
 
@@ -180,7 +181,7 @@ function Stat({ icon, value, unit }) {
 }
 
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
-function HeroTile({ item, live, onView, onOpenTile }) {
+function HeroTile({ item, live, onView, onOpenTile, onOpenReference }) {
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
@@ -234,6 +235,7 @@ function HeroTile({ item, live, onView, onOpenTile }) {
             <button type="button" className="md-pill" onClick={() => onOpenTile?.('article')}><Icon name="pen" size={14} />{t('脚本')}</button>
             <button type="button" className="md-pill" onClick={() => onOpenTile?.('shots')}><Icon name="film" size={14} />{t('分镜')}</button>
             <button type="button" className="md-pill" onClick={() => setFiguresOpen(open => !open)}><Icon name="image" size={14} />{t('封面配图')}</button>
+            <button type="button" className="md-pill" onClick={() => onOpenReference?.()}><Icon name="spark" size={14} />{t('参考素材')}</button>
             <label className="md-pill md-date-pill">
               <Icon name="calendar" size={14} />{item.scheduledAt ? fmtWhen(item.scheduledAt) : t('排期')}
               <input type="datetime-local" aria-label={t('排期')} value={toLocalInput(item.scheduledAt)} onClick={(event) => { try { event.currentTarget.showPicker() } catch { /* 不支持时用原生交互 */ } }} onChange={(event) => {
@@ -471,6 +473,7 @@ function Sheet({ item, live }) {
   const settings = useDesk(s => s.settings)
   const [open, setOpen] = React.useState(null)
   const [viewing, setViewing] = React.useState(null)
+  const [refOpen, setRefOpen] = React.useState(false)
   const bento = React.useRef(null)
   const tiles = React.useRef({})
   const articleRef = React.useRef(null)
@@ -530,7 +533,7 @@ function Sheet({ item, live }) {
   return (
     <div className="md-sheet">
       <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento}>
-        <HeroTile item={item} live={live} onView={setViewing} onOpenTile={toggle} />
+        <HeroTile item={item} live={live} onView={setViewing} onOpenTile={toggle} onOpenReference={() => setRefOpen(open => !open)} />
         <section {...tile('article')}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
@@ -541,6 +544,7 @@ function Sheet({ item, live }) {
           <ClipTile item={item} open={open === 'clip'} onToggle={() => toggle('clip')} />
         </section>
       </div>
+      {refOpen ? <ReferencePanel item={item} onClose={() => setRefOpen(false)} /> : null}
       {viewing ? <Viewer item={item} target={viewing} onChange={setViewing} onClose={() => setViewing(null)} /> : null}
     </div>
   )
