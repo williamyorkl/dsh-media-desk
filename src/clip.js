@@ -147,13 +147,24 @@ async function qiniuUpload(file, key, clipSettings) {
   const { stdout } = await exec('qn', args)
   const url = JSON.parse(stdout)?.data?.url
   if (!url) throw new Error('七牛没返回访问地址')
-  // 七牛测试域名（*.gdipper.com）没有证书，只能用 http；自定义域名保持 https
+  const scheme = clipSettings?.scheme ?? 'auto'
+  if (scheme === 'http') return url.replace(/^https:/, 'http:')
+  if (scheme === 'https') return url.replace(/^http:/, 'https:')
+  // auto：七牛测试域名（*.gdipper.com）没有证书，只能 http；自定义域名保持 https
   return /(^|\.)gdipper\.com(:\d+)?\//.test(url) ? url.replace(/^https:/, 'http:') : url
 }
 
 function storageOf(settings) {
   const clip = settings?.clip ?? {}
-  return { storage: clip.storage === 'qiniu' ? 'qiniu' : 'local', bucket: clip.bucket ?? '', domain: clip.domain ?? '', prefix: clip.prefix ?? 'media-desk/clips', cookiesFile: clip.cookiesFile ?? '' }
+  return {
+    storage: clip.storage === 'qiniu' ? 'qiniu' : 'local',
+    bucket: clip.bucket ?? '',
+    domain: clip.domain ?? '',
+    prefix: clip.prefix ?? 'media-desk/clips',
+    cookiesFile: clip.cookiesFile ?? '',
+    // auto = 按域名判断（七牛测试域名只能 http）；也可强制 http/https
+    scheme: ['http', 'https'].includes(clip.scheme) ? clip.scheme : 'auto',
+  }
 }
 
 async function storeLocal({ video, cover, imageFiles }, itemId, filesDir) {
