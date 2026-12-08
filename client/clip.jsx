@@ -1,20 +1,13 @@
-// 灵感原内容 + 灵感分析：上面是原帖（视频/图/正文/标签），下面是「这条素材能写成什么」。
+// 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
 import { analyzeItem, fetchClip, loadDesk, openItem, startClip, toast, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
 
-const NAME = {
-  xiaohongshu: '小红书',
-  youtube: 'YouTube',
-  x: 'X',
-  bilibili: 'B站',
-  douyin: '抖音',
-  web: '网页',
-}
-
+const NAME = { xiaohongshu: '小红书', youtube: 'YouTube', x: 'X', bilibili: 'B站', douyin: '抖音', web: '网页' }
 const POLL_MS = 1400
+const COUNTS = [5, 10, 15, 20]
 
 /** 轮询剪藏结果；结束后刷新整份状态。 */
 function useClip(item) {
@@ -66,6 +59,7 @@ export function ClipTile({ item, open, onToggle }) {
   const [clip, setClip] = useClip(item)
   const [insight, setInsight] = React.useState(item.insight ?? null)
   const [analyzing, setAnalyzing] = React.useState(false)
+  const [limit, setLimit] = React.useState(item.insight?.count ?? 5)
   const running = clip?.status === 'running'
   const failed = clip?.status === 'error'
   const label = clip?.platform ? t(NAME[clip.platform] ?? '网页') : ''
@@ -73,10 +67,10 @@ export function ClipTile({ item, open, onToggle }) {
 
   React.useEffect(() => { setInsight(item.insight ?? null) }, [item.insight])
 
-  const runAnalyze = React.useCallback(async () => {
+  const runAnalyze = React.useCallback(async (count = limit) => {
     setAnalyzing(true)
     try {
-      const data = await analyzeItem(item.id)
+      const data = await analyzeItem(item.id, count)
       setInsight(data.insight)
       loadDesk().catch(() => {})
     } catch (err) {
@@ -84,15 +78,19 @@ export function ClipTile({ item, open, onToggle }) {
     } finally {
       setAnalyzing(false)
     }
-  }, [item.id])
+  }, [item.id, limit])
 
-  // 剪藏完成后自动分析一次；没有链接的纯手写灵感也直接分析
   const hasLink = Boolean(item.url || /https?:\/\/\S+/.test(item.body || ''))
   React.useEffect(() => {
     if (insight || analyzing) return
     if (hasLink && clip?.status !== 'done') return
-    runAnalyze()
+    runAnalyze(5)
   }, [clip?.status, insight, analyzing, hasLink, runAnalyze])
+
+  const pickCount = (count) => {
+    setLimit(count)
+    runAnalyze(count)
+  }
 
   return (
     <>
@@ -100,11 +98,9 @@ export function ClipTile({ item, open, onToggle }) {
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
         <span className="md-grow" />
-        {clip?.sourceUrl ? (
-          <a className="md-clip-link" href={clip.sourceUrl} target="_blank" rel="noreferrer" title={t('打开原帖')}>{t('打开原帖')}</a>
-        ) : null}
+        {clip?.sourceUrl ? <a className="md-clip-link" href={clip.sourceUrl} target="_blank" rel="noreferrer">{t('打开原帖')}</a> : null}
         {failed ? (
-          <button type="button" className="md-btn is-small" onClick={() => { startClip(item.id).then(() => setClip(c => ({ ...(c ?? {}), status: 'running' }))).catch(err => toast(err.message, { error: true })) }}>
+          <button type="button" className="md-btn is-small" onClick={() => startClip(item.id).then(() => setClip(c => ({ ...(c ?? {}), status: 'running' }))).catch(err => toast(err.message, { error: true }))}>
             <Icon name="refresh" size={13} />{t('重新剪藏')}
           </button>
         ) : null}
@@ -131,19 +127,47 @@ export function ClipTile({ item, open, onToggle }) {
 
       <div className="md-clip-insight">
         <header className="md-clip-insight-head">
-          <h3>{t('灵感分析')}</h3>
+          <h3>{t('灵感拆解')}</h3>
+          <span className="md-clip-label">{t('知识点')}</span>
+          <select className="md-count-select" aria-label={t('知识点数量')} value={limit} disabled={analyzing} onChange={event => pickCount(Number(event.target.value))}>
+            {COUNTS.map(n => <option key={n} value={n}>{t('{n} 条', { n })}</option>)}
+          </select>
           <span className="md-grow" />
-          <button type="button" className="md-btn is-small" disabled={analyzing} onClick={runAnalyze}>
-            <Icon name="refresh" size={12} />{analyzing ? t('分析中…') : t('重新分析')}
+          <button type="button" className="md-btn is-small" disabled={analyzing} onClick={() => runAnalyze(limit)}>
+            <Icon name="refresh" size={12} />{analyzing ? t('拆解中…') : t('重新拆解')}
           </button>
         </header>
-        {analyzing && !insight?.core ? (
-          <p className="md-clip-muted md-shimmer">{t('正在提炼这条素材的用法…')}</p>
-        ) : insight?.core ? (
-          <p className="md-clip-core">{insight.core}</p>
-        ) : (
-          <p className="md-clip-muted">{t('还没有分析结果')}</p>
-        )}
+
+        {analyzing && !insight?.core ? <p className="md-clip-muted md-shimmer">{t('正在从观点扩散知识点…')}</p> : null}
+        {insight?.core ? <p className="md-clip-core">{insight.core}</p> : null}
+
+        {insight?.viewpoints?.length ? (
+          <div className="md-clip-group">
+            <span className="md-clip-label">{t('它最吸引人的观点')}</span>
+            <ol className="md-clip-points">
+              {insight.viewpoints.map((row, i) => (
+                <li key={i}>
+                  <b>{row.point}</b>
+                  {row.why ? <small>{row.why}</small> : null}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
+
+        {insight?.knowledge?.length ? (
+          <div className="md-clip-group">
+            <span className="md-clip-label">{t('可以顺着查的知识点（{n}）', { n: insight.knowledge.length })}</span>
+            <ol className="md-clip-knowledge">
+              {insight.knowledge.map((row, i) => (
+                <li key={i}>
+                  <b>{row.title}</b>
+                  {row.detail ? <small>{row.detail}</small> : null}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
 
         {insight?.related?.length ? (
           <div className="md-clip-group">
@@ -174,4 +198,3 @@ export function ClipTile({ item, open, onToggle }) {
     </>
   )
 }
-

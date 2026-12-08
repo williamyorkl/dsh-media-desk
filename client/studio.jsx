@@ -180,7 +180,7 @@ function Stat({ icon, value, unit }) {
 }
 
 /** 主视觉：渐变底、大标题、数字，右边是视频封面和配图的拼贴。 */
-function HeroTile({ item, live, onView }) {
+function HeroTile({ item, live, onView, onOpenTile }) {
   const settings = useDesk(s => s.settings)
   const production = item.production
   const running = production?.status === 'running'
@@ -194,6 +194,7 @@ function HeroTile({ item, live, onView }) {
   const pictures = [production?.cover, ...images].filter(a => a?.src).length
   const showFigures = (settings?.imageReady && production?.withImages !== false) || images.some(a => a?.src)
   const [saving, setSaving] = React.useState(false)
+  const [figuresOpen, setFiguresOpen] = React.useState(false)
   const copy = async () => {
     await navigator.clipboard.writeText(`# ${production.title}\n\n${production.article}`)
     toast(production.format === 'article' ? t('文章已复制') : t('脚本已复制'))
@@ -230,7 +231,9 @@ function HeroTile({ item, live, onView }) {
           <div className="md-hero-actions">
             <button type="button" className="md-pill is-primary" onClick={copy}><Icon name="copy" size={14} />{production?.format === 'article' ? t('复制文章') : t('复制脚本')}</button>
             <button type="button" className="md-pill" onClick={save} disabled={saving}><Icon name="save" size={14} />{saving ? t('保存中…') : t('保存')}</button>
-            <button type="button" className="md-pill" onClick={() => downloadCover({ src: production.cover?.src, text: production.coverText || production.title }, production.title).catch(err => toast(err.message, { error: true }))}><Icon name="image" size={14} />{t('下载封面')}</button>
+            <button type="button" className="md-pill" onClick={() => onOpenTile?.('article')}><Icon name="pen" size={14} />{t('脚本')}</button>
+            <button type="button" className="md-pill" onClick={() => onOpenTile?.('shots')}><Icon name="film" size={14} />{t('分镜')}</button>
+            <button type="button" className="md-pill" onClick={() => setFiguresOpen(open => !open)}><Icon name="image" size={14} />{t('封面配图')}</button>
             <label className="md-pill md-date-pill">
               <Icon name="calendar" size={14} />{item.scheduledAt ? fmtWhen(item.scheduledAt) : t('排期')}
               <input type="datetime-local" aria-label={t('排期')} value={toLocalInput(item.scheduledAt)} onClick={(event) => { try { event.currentTarget.showPicker() } catch { /* 不支持时用原生交互 */ } }} onChange={(event) => {
@@ -241,10 +244,10 @@ function HeroTile({ item, live, onView }) {
           </div>
         ) : null}
       </div>
-      <div className="md-collage">
+      {figuresOpen ? <div className="md-collage">
         <div className="md-collage-main"><Poster production={production} item={item} onOpen={() => onView('cover')} onRetry={settings?.imageReady && production?.status === 'done' && production.cover ? () => regenAsset(item.id, 'cover') : undefined} /></div>
         {showFigures ? figures.map((image, i) => <div key={i} className={`md-collage-side is-${i}`}><Plate asset={image} alt={image?.caption ?? t('配图 {n}', { n: i + 1 })} onOpen={image?.src ? () => onView(`image:${i}`) : undefined} onRetry={image && settings?.imageReady && production?.status === 'done' ? () => regenAsset(item.id, `image:${i}`) : undefined} /></div>) : null}
-      </div>
+      </div> : null}
       <div className="md-hero-corner">
         {production?.savedAt ? <IconButton icon="folder" label={t('打开保存的文件夹')} onClick={() => revealSaved(item.id)} /> : null}
         {done ? <IconButton icon="refresh" label={t('重新成稿')} onClick={again} /> : null}
@@ -527,7 +530,7 @@ function Sheet({ item, live }) {
   return (
     <div className="md-sheet">
       <div className={`md-bento ${open ? 'has-open' : ''}`} ref={bento}>
-        <HeroTile item={item} live={live} onView={setViewing} />
+        <HeroTile item={item} live={live} onView={setViewing} onOpenTile={toggle} />
         <section {...tile('article')}>
           <ArticleTile item={item} live={live} open={open === 'article'} onToggle={() => toggle('article')} onView={setViewing} tileRef={articleRef} />
         </section>
