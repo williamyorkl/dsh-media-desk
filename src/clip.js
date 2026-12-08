@@ -22,7 +22,7 @@ export function platformOf(raw) {
     return 'web'
   }
   const at = suffix => host === suffix || host.endsWith(`.${suffix}`)
-  if (at('xiaohongshu.com') || at('xhslink.cn')) return 'xiaohongshu'
+  if (at('xiaohongshu.com') || at('xhslink.cn') || at('xhslink.com')) return 'xiaohongshu'
   if (at('youtube.com') || at('youtu.be')) return 'youtube'
   if (at('x.com') || at('twitter.com')) return 'x'
   if (at('bilibili.com') || at('b23.tv')) return 'bilibili'

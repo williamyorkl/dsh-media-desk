@@ -279,7 +279,7 @@ async function startClip(store, desk, id) {
   const state = await store.read()
   const item = state.items.find(row => row.id === id)
   if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
-  const link = String(item.url || '').trim()
+  const link = String(item.url || '').trim() || (/(https?:\/\/[^\s"'）)]+)/.exec(String(item.body || ''))?.[1] ?? '')
   if (!/^https?:\/\//.test(link)) throw Object.assign(new Error(tr('这条灵感没有可剪藏的链接')), { status: 400 })
   const platform = platformOf(link)
   const startedAt = new Date().toISOString()
@@ -292,7 +292,18 @@ async function startClip(store, desk, id) {
   ;(async () => {
     const finish = (patch, label) => store.mutate(label, (draft) => {
       const target = draft.items.find(row => row.id === id)
-      if (target) target.clip = patch
+      if (target) {
+        target.clip = patch
+        // 封面：有视频用首帧，没有视频用第一张图；视频条目的 media.src 保持视频本身
+        const cover = patch.video?.poster || patch.images?.[0]?.src
+        if (cover) {
+          const current = target.media ?? {}
+          const videoSrc = target.kind === 'video' || /\.(mp4|mov|webm)$/i.test(String(current.src ?? ''))
+          target.media = videoSrc
+            ? { ...current, poster: cover, ...(patch.video ? { w: patch.video.w, h: patch.video.h } : {}) }
+            : { src: cover, ...(patch.video ? { w: patch.video.w, h: patch.video.h } : {}) }
+        }
+      }
       return draft
     }, { undoable: false })
     try {

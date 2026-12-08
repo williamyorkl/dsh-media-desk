@@ -22,7 +22,8 @@ function useClip(item) {
   React.useEffect(() => { setClip(item.clip ?? null) }, [item.clip])
 
   React.useEffect(() => {
-    if (!item.url) return undefined
+    const link = item.url || (/https?:\/\/\S+/.exec(item.body || '') || [])[0]
+    if (!link) return undefined
     let alive = true
     let timer = null
     const tick = async () => {
