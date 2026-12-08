@@ -152,6 +152,18 @@ export function startClip(id) {
   return request('clip', { id })
 }
 
+export function analyzeItem(id) {
+  return request('analyze', { id })
+}
+
+export function tagAdd(name, hint = '') {
+  return request('tags', { action: 'add', name, hint })
+}
+
+export function tagRemove(id) {
+  return request('tags', { action: 'remove', id })
+}
+
 export async function saveSettings(payload) {
   try {
     const settings = await request('settings', payload)

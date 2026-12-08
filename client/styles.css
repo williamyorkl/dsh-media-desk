@@ -355,6 +355,30 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-clip-shots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .md-clip-shots img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; display: block; }
 .md-clip-link { padding: 0 6px; color: var(--ink2); font-size: 12px; text-decoration: none; }
+.md-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.md-tag { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; line-height: 20px; white-space: nowrap; }
+.md-tag-custom { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.md-tag-social { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink2); }
+.md-tags.is-compact { margin-top: 4px; }
+.md-tags.is-compact .md-tag { height: 18px; padding: 0 6px; font-size: 10.5px; line-height: 18px; }
+.md-tag-manager { gap: 6px; }
+.md-tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.md-tag-list .md-tag small { opacity: .55; font-size: 10.5px; margin-left: 2px; }
+.md-tag-remove { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 2px; font-size: 13px; line-height: 1; opacity: .55; }
+.md-tag-remove:hover { opacity: 1; }
+.md-clip-insight { flex: none; border-top: .5px solid var(--line); padding: 8px 18px 12px; display: flex; flex-direction: column; gap: 6px; max-height: 46%; overflow: auto; }
+.md-clip-insight-head { display: flex; align-items: center; gap: 6px; }
+.md-root .md-clip-insight-head h3 { font-size: 12px; font-weight: 600; color: var(--ink2); }
+.md-clip-core { margin: 0; font-size: 12.5px; line-height: 20px; white-space: pre-wrap; }
+.md-clip-muted { margin: 0; color: var(--ink3); font-size: 12px; }
+.md-clip-group { display: flex; flex-direction: column; gap: 4px; }
+.md-clip-label { color: var(--ink3); font-size: 11px; }
+.md-clip-related { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 0; background: color-mix(in srgb, var(--ink) 4%, transparent); border-radius: 8px; padding: 5px 8px; text-align: left; cursor: pointer; }
+.md-clip-related b { font-size: 12px; }
+.md-clip-related small { color: var(--ink3); font-size: 11px; }
+.md-clip-ideas { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+.md-clip-ideas b { font-size: 12px; font-weight: 500; }
+.md-clip-ideas small { display: block; color: var(--ink3); font-size: 11px; line-height: 16px; }
 .md-clip-link:hover { color: var(--ink); }
 
 /* 主视觉：整块渐变底 */

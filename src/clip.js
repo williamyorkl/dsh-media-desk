@@ -63,11 +63,21 @@ export function lastJson(text) {
 
 const exec = (cmd, args, options = {}) => run(cmd, args, { maxBuffer: 64 * 1024 * 1024, ...options })
 
+function topicsOf(text) {
+  const tags = []
+  for (const match of String(text || '').matchAll(/#([^#\s\[\]]+)(?:\[话题\])?/g)) {
+    const name = match[1].trim()
+    if (name && !tags.includes(name)) tags.push(name)
+    if (tags.length >= 10) break
+  }
+  return tags
+}
+
 async function xhsInfo(url) {
   const { stdout } = await exec('python3', [XHS, url, '--info'], { timeout: 180_000 })
   const info = lastJson(stdout)
   if (!info?.ok) throw new Error('小红书页面没解析出来')
-  return { platform: 'xiaohongshu', title: info.title || '', text: info.desc || '', images: info.images || [], type: info.type }
+  return { platform: 'xiaohongshu', title: info.title || '', text: info.desc || '', images: info.images || [], type: info.type, socialTags: topicsOf(info.desc) }
 }
 
 const cookieArgs = cookiesFile => (cookiesFile ? ['--cookies', cookiesFile] : [])
@@ -91,6 +101,7 @@ async function ytInfo(url, cookiesFile) {
     thumbnail: data.thumbnail || null,
     images: data.thumbnail ? [data.thumbnail] : [],
     type: 'video',
+    socialTags: Array.isArray(data.tags) ? data.tags.slice(0, 10) : [],
   }
 }
 
@@ -269,6 +280,7 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       sourceUrl: url,
       title: info.title || '',
       text: info.text || '',
+      socialTags: info.socialTags ?? topicsOf(info.text),
       fetchedAt: new Date().toISOString(),
       ...stored,
     }

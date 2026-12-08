@@ -148,6 +148,18 @@ export function displayItem(item) {
   return { ...item, title: production.title, ...(src ? { kind: 'image', media: { src, w: 3, h: 2 } } : {}) }
 }
 
+export function coverOf(item) {
+  const clip = item?.clip
+  return clip?.video?.poster || clip?.images?.[0]?.src || item?.media?.src || null
+}
+
+export function socialTagsOf(item) {
+  const clip = item?.clip ?? {}
+  if (Array.isArray(clip.socialTags) && clip.socialTags.length) return clip.socialTags
+  const text = String(clip.text || item?.body || '')
+  return [...text.matchAll(/#([^#\s\[\]]+)(?:\[话题\])?/g)].map(match => match[1]).slice(0, 10)
+}
+
 export function posterOf(item) {
   if (!item.media) return null
   return item.media.poster || (item.kind === 'video' ? null : item.media.src)

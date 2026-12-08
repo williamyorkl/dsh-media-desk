@@ -1,0 +1,89 @@
+// 灵感分析：把收集到的原帖变成「能写什么」，并按自定义标签归类。
+// 标签分两类：社交平台自带的（话题/hashtag）和用户自建的大类（customTags）。
+import { newId } from './ops.js'
+
+/** 首次使用时写入的默认自定义标签；用户可以再加。 */
+export const SEED_TAGS = [
+  { name: '中世纪/龙', hint: '龙、中世纪、神话、骑士、哥特、奇幻' },
+  { name: '产品体验', hint: '手机、数码、工业设计、苹果、交互细节、开箱' },
+  { name: '哲学思考', hint: '劳动、意义、意识、存在、社会观察、观念' },
+  { name: '内容方法', hint: '写作、分镜、剪辑、叙事结构、选题方法' },
+  { name: '7号密室', hint: '与「7号密室」小红书账号的选题方向相关' },
+]
+
+export function ensureCustomTags(draft) {
+  if (Array.isArray(draft.customTags) && draft.customTags.length) return false
+  draft.customTags = SEED_TAGS.map(row => ({ id: newId('ct'), name: row.name, hint: row.hint, createdAt: new Date().toISOString() }))
+  return true
+}
+
+/** 社交标签：剪藏时抓到的优先，没有就从正文里捞 #话题。 */
+export function socialTagsOf(item) {
+  const clip = item?.clip ?? {}
+  if (Array.isArray(clip.socialTags) && clip.socialTags.length) return clip.socialTags.slice(0, 10)
+  const text = String(clip.text || item?.body || '')
+  const tags = []
+  for (const match of text.matchAll(/#([^#\s\[\]]+)(?:\[话题\])?/g)) {
+    const name = match[1].trim()
+    if (name && !tags.includes(name)) tags.push(name)
+    if (tags.length >= 10) break
+  }
+  return tags
+}
+
+const byName = (tags, name) => tags.find(tag => tag.name === name || tag.name.toLowerCase() === String(name).toLowerCase())
+
+/** 模型返回的标签名映射成 id；只认用户已经建好的标签，不擅自新增。 */
+export function normalizeInsight(parsed, state, item) {
+  const tags = state.customTags ?? []
+  const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '')
+  const ids = []
+  for (const name of Array.isArray(parsed?.tags) ? parsed.tags : []) {
+    const tag = byName(tags, name)
+    if (tag && !ids.includes(tag.id)) ids.push(tag.id)
+  }
+  const related = (Array.isArray(parsed?.related) ? parsed.related : [])
+    .map(row => ({ id: String(row?.id ?? ''), why: text(row?.why, 40) }))
+    .filter(row => row.id && row.id !== item.id && state.items.some(i => i.id === row.id))
+    .slice(0, 3)
+  const ideas = (Array.isArray(parsed?.ideas) ? parsed.ideas : [])
+    .map(row => ({ title: text(row?.title, 60), hook: text(row?.hook, 120) }))
+    .filter(row => row.title)
+    .slice(0, 4)
+  return { core: text(parsed?.core, 300), tagIds: ids, related, ideas }
+}
+
+/** 模型不可用时的兜底：拿标签提示词做关键词匹配。 */
+export function fallbackInsight(state, item) {
+  const text = `${item.title ?? ''} ${item.clip?.text ?? ''} ${item.body ?? ''} ${socialTagsOf(item).join(' ')}`.toLowerCase()
+  const ids = []
+  for (const tag of state.customTags ?? []) {
+    const words = String(tag.hint ?? '').split(/[、,，\s]+/).filter(Boolean)
+    if (words.some(word => text.includes(word.toLowerCase()))) ids.push(tag.id)
+  }
+  return { core: '', tagIds: ids, related: [], ideas: [] }
+}
+
+export function analyzePrompts(item, state) {
+  const tags = (state.customTags ?? []).map(tag => ({ name: tag.name, hint: tag.hint }))
+  const others = state.items
+    .filter(row => row.id !== item.id)
+    .slice(-40)
+    .map(row => ({ id: row.id, title: row.title, tags: (row.tags ?? []).slice(0, 4) }))
+  const system = `你是选题助手。用户收集了一条原始素材（帖子/视频），要把它变成「可以写什么」。
+只输出一个 JSON 对象：
+{"core":"这条内容的核心是什么、为什么值得参考，一到两句","tags":["从给定自定义标签里选 1-3 个，名字必须完全一致"],"related":[{"id":"已有灵感的 id","why":"为什么相关，20 字内"}],"ideas":[{"title":"据此可以做的新选题","hook":"具体切入角度，40 字内"}]}
+规则：
+- tags 只能从给定标签名里选，选不出就返回空数组
+- related 只从给出的 id 里挑，最多 3 条；没有就空数组
+- ideas 最多 4 条，要具体、和这条素材强相关，不要泛泛而谈
+- core 不要复述标题，说清楚「这条素材的价值在哪」`
+  const user = `<material>${JSON.stringify({
+    title: item.title,
+    text: (item.clip?.text || item.body || '').slice(0, 1200),
+    socialTags: socialTagsOf(item),
+  })}</material>
+<customTags>${JSON.stringify(tags)}</customTags>
+<candidates>${JSON.stringify(others)}</candidates>`
+  return { system, user }
+}
