@@ -94,5 +94,14 @@ dsh plugin --profile desktop add /path/to/dsh-media-desk
 
 **版本**：自己不发布 npm，需要固定安装时 `npm pack` 出 tgz，按 `file:/path/to/xxx.tgz` 安装。
 
-**注意**：仓库和 profile 里安装的副本是两份东西。装了 fork 之后，改代码要 `npm run build` 再重装，
-才有界面变化；宿主侧 `src/*.js` 的改动重装即生效。
+**安装方式是 `link:`**：profile 的 `dependencies` 记成
+`"dsh-media-desk": "link:/…/dsh-media-desk"`，`node_modules/dsh-media-desk` 是指向仓库的符号链接，
+所以改仓库就是改插件本体，不用重装：
+
+| 改了什么 | 生效方式 |
+| --- | --- |
+| `src/*.js`（宿主） | 重跑一次 `install_bundle`（或重启应用）让插件重新加载 |
+| `client/**` | `npm run build` 重新产出 `dist/client.js`，刷新页面 |
+| `package.json` / `cordis.patch.yml` | 重跑 `install_bundle` 让 profile 重新解析 |
+
+装了 link 之后别再 `install_bundle dsh-media-desk@2.7.2`——那会把 link 换回 npm 包。
