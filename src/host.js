@@ -1,7 +1,8 @@
 // dsh-media-desk host 半片：/media-desk/* 接口、文件服务和模型调用。
 import { createReadStream } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assistantModelOverride, callModel, chatPrompts, defaultSelection, extractJson, modelInfo, modelStatus, setAssistantModel } from './ai.js'
@@ -13,6 +14,7 @@ import { localIntent } from './intents.js'
 import { computeInsights, exportSkill, proposeRules } from './learn.js'
 import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
 import { buildClip, platformOf } from './clip.js'
+import { transcribe } from './asr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { applyOps, newId } from './ops.js'
@@ -330,6 +332,42 @@ async function analyzeItem(ctx, store, desk, id, limit = 5) {
   return { insight, state: updated }
 }
 
+/**
+ * 给已经剪藏过的视频补一份逐字稿：本地文件直接读，云端链接先下到临时目录。
+ * 转完顺手重跑一次拆解，让知识点基于说话内容。
+ */
+async function transcribeItem(ctx, store, desk, id) {
+  const state = await store.read()
+  const item = state.items.find(row => row.id === id)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  const src = item.clip?.video?.src
+  if (!src) throw Object.assign(new Error(tr('这条没有视频')), { status: 400 })
+  const settings = await desk.settings.read()
+  const dir = await mkdtemp(join(tmpdir(), 'desk-asr-'))
+  try {
+    let file
+    if (src.startsWith('media-desk/files/')) {
+      file = join(store.filesDir, src.slice('media-desk/files/'.length))
+    } else {
+      file = join(dir, 'video.mp4')
+      const res = await fetch(src)
+      if (!res.ok) throw new Error(tr('下载视频失败（{status}）', { status: res.status }))
+      await writeFile(file, Buffer.from(await res.arrayBuffer()))
+    }
+    const asr = settings.clip?.asr ?? {}
+    const transcript = await transcribe(file, { dir, model: asr.model ?? '', lang: asr.lang ?? 'zh' })
+    await store.mutate(tr('转写逐字稿'), (draft) => {
+      const row = draft.items.find(entry => entry.id === id)
+      if (row) row.clip = { ...row.clip, transcript, transcriptError: null }
+      return draft
+    }, { undoable: false })
+    const analyzed = await analyzeItem(ctx, store, desk, id, item.insight?.count ?? 5).catch(() => null)
+    return { transcript, insight: analyzed?.insight ?? null, state: await store.read() }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 /** 启动一次剪藏：先把状态写成 running，下载和上传在后台跑，前端轮询。 */
 async function startClip(store, desk, id) {
   if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
@@ -554,6 +592,7 @@ async function route(ctx, store, desk, req, res) {
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
     case 'clip': return json(res, 200, await startClip(store, desk, String(body.id || '')))
     case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5))))
+    case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
     case 'tags': {
       const state = await store.mutate(tr('自定义标签'), (draft) => {
         ensureCustomTags(draft)
