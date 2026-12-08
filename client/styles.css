@@ -330,14 +330,14 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 /* 稿面 */
 .md-sheet { position: relative; flex: 1; min-width: 0; min-height: 0; padding: 10px 10px 10px 0; container-type: size; overflow: hidden auto; }
 .md-bento { position: relative; height: 100%; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "hero" "clip"; }
-.md-tile-article, .md-tile-shots { display: none; }
+.md-bento > .md-tile-article, .md-bento > .md-tile-shots { display: none; }
 .md-bento .md-tile.is-open { display: flex; }
 .md-tile { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-xl); background: var(--card); box-shadow: var(--dsw-elevation-soft); transition: opacity .35s var(--ease), transform .45s cubic-bezier(.2, 1.2, .4, 1), filter .35s var(--ease); animation: md-rise .6s var(--ease) both; }
 .md-tile-article { grid-area: article; animation-delay: 70ms; }
 .md-tile-shots { grid-area: shots; animation-delay: 140ms; }
 .md-tile-clip { grid-area: clip; animation-delay: 210ms; }
 .md-bento.has-open .md-tile:not(.is-open) { opacity: .25; transform: scale(.985); filter: saturate(.6); pointer-events: none; }
-.md-bento .md-tile.is-open { grid-area: auto; position: absolute; inset: 0; z-index: 6; box-shadow: var(--dsw-elevation-prominent); animation: none; }
+.md-bento .md-tile.is-open { display: flex; grid-area: auto; position: absolute; inset: 0; z-index: 6; box-shadow: var(--dsw-elevation-prominent); animation: none; }
 .md-tile-head { flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 8px 0 18px; }
 .md-root .md-tile-head h2 { font-size: 13px; line-height: 20px; font-weight: 600; }
 .md-tile-meta { margin-left: 8px; color: var(--ink3); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
@@ -478,7 +478,6 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 
 /* 自适应：宽的时候分镜排成 3×2，窄或矮的时候整页滚动 */
 @container (min-width: 1040px) {
-  .md-bento { grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); }
   .md-shots { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows3), minmax(0, 1fr)); }
 }
 @container (max-width: 620px) {
