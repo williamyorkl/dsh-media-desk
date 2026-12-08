@@ -85,14 +85,62 @@ export async function callModel(ctx, { system, user, maxTokens = 4000, signal, o
   }
 }
 
-/** 从模型输出里取出 JSON，容忍外面包了代码块或前后有说明文字。 */
+/** 把被截断的 JSON 补全：补上没闭合的字符串和括号，去掉悬空的逗号。 */
+function closeJson(prefix) {
+  let inString = false
+  let escaped = false
+  const stack = []
+  for (const ch of prefix) {
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{' || ch === '[') stack.push(ch)
+    else if (ch === '}' || ch === ']') stack.pop()
+  }
+  let out = prefix
+  if (inString) out += '"'
+  out = out.replace(/[,\s]+$/, '')
+  for (let i = stack.length - 1; i >= 0; i -= 1) out += stack[i] === '{' ? '}' : ']'
+  return out
+}
+
+/** 先按原样解析，失败就沿着最后几个逗号/括号往回截断再补全，救回被截断的 JSON。 */
+function parseLenient(candidate) {
+  try {
+    return JSON.parse(candidate)
+  } catch {}
+  const cuts = []
+  for (let i = candidate.length; i > 0 && cuts.length < 40; i -= 1) {
+    const ch = candidate[i - 1]
+    if (ch === ',' || ch === '}' || ch === ']') cuts.push(i)
+  }
+  for (const i of cuts) {
+    try {
+      return JSON.parse(closeJson(candidate.slice(0, i)))
+    } catch {}
+  }
+  return null
+}
+
+/** 从模型输出里取出 JSON，容忍代码块、前后说明文字，以及被截断的结尾。 */
 export function extractJson(text) {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
   const body = fenced ? fenced[1] : text
   const start = body.search(/[{[]/)
+  if (start < 0) throw new Error(tr('模型没有返回 JSON'))
+  const candidates = []
   const end = Math.max(body.lastIndexOf('}'), body.lastIndexOf(']'))
-  if (start < 0 || end < start) throw new Error(tr('模型没有返回 JSON'))
-  return JSON.parse(body.slice(start, end + 1))
+  if (end >= start) candidates.push(body.slice(start, end + 1))
+  candidates.push(body.slice(start))
+  for (const candidate of candidates) {
+    const parsed = parseLenient(candidate)
+    if (parsed) return parsed
+  }
+  throw new Error(tr('模型没有返回 JSON'))
 }
 
 function compactState(state, focusId) {
@@ -129,7 +177,7 @@ const REVISE_DOC = () => `
 用户正在看这条灵感已经做好的成稿（<production> 里）。用户要改标题、脚本、封面、配图或分镜时，在 JSON 里加一个 revise 字段，只写要改的部分：
 "revise":{"title":"新标题","coverText":"新的封面大字","edits":[{"find":"脚本里要替换的原文，必须一字不差且足够长、不会重复","replace":"新内容"}],"article":"需要大改整篇时才给完整的 Markdown 脚本（不含一级标题），否则不要这个字段","cover":{"prompt":"新的封面画面描述（英文）"},"images":[{"no":1,"caption":"图注","prompt":"新的画面描述（英文）"}],"shots":[{"no":3,"shot":"${byLang('景别', '景别（英文，如 Close-up）')}","visual":"画面（${byLang('中文', '英文')}）","voice":"口播（${byLang('中文', '英文')}）","seconds":5,"prompt":"新的构图描述（英文）"}]}
 <production> 的 format 是这篇的体裁：script 是口播脚本，一句话一行、按气口断句；article 是文章，一个一个自然段。改稿时保持原来的体裁和排版。
-只改一小段时用 edits，不要重写全文。要换画面就必须给新的 prompt，画面描述只写看得见的东西，不放文字。要改的是成稿时不要用 ops 改 title，也不要用 produce。reply 里说清楚改了什么。`
+只改一小段时用 edits，不要重写全文。edits 的 find 只给能唯一定位的最短片段（一行以内，几十个字），不要把整段原文贴进来；replace 只给替换后的那一小段。整篇都要变时才给 article。要换画面就必须给新的 prompt，画面描述只写看得见的东西，不放文字。要改的是成稿时不要用 ops 改 title，也不要用 produce。reply 里说清楚改了什么。`
 
 function productionBrief(production) {
   return {

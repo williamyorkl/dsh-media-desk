@@ -100,6 +100,22 @@ function outageNotice(ctx, wasDown, fallback) {
   return modelInfo(ctx) ? tr('模型暂时用不了，{fallback}。可以到设置里检查账号或密钥。', { fallback }) : tr('当前没有连接模型，{fallback}。', { fallback })
 }
 
+/** 解析失败时的兜底：从半截 JSON 里尽量抠出 reply，抠不出来就说人话，不把 JSON 原文丢给用户。 */
+function replyFromText(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return tr('我没有听懂，可以换个说法吗？')
+  const match = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(raw)
+  if (match) {
+    let value = match[1]
+    try {
+      value = JSON.parse(`"${value}"`)
+    } catch {}
+    if (value.trim()) return value.trim().slice(0, 1200)
+  }
+  if (/^\s*[{[]/.test(raw)) return tr('模型这次没按格式回话，可以再说一次。')
+  return raw.slice(0, 1200)
+}
+
 async function chatTurn(ctx, store, desk, body) {
   const message = String(body.message || '').trim()
   if (!message) throw Object.assign(new Error(tr('消息为空')), { status: 400 })
@@ -120,8 +136,8 @@ async function chatTurn(ctx, store, desk, body) {
       plan = extractJson(text)
       if (typeof plan.reply !== 'string') plan.reply = tr('处理好了。')
     } catch {
-      // 模型只回了一段话时，当成普通回答，不算失败
-      plan = { reply: text.trim().slice(0, 1200) || tr('我没有听懂，可以换个说法吗？'), ops: [] }
+      // 模型没按格式回话时，至少把 reply 抠出来给用户看，不要把 JSON 原文丢到气泡里
+      plan = { reply: replyFromText(text), ops: [] }
     }
   } catch {
     notice = outageNotice(ctx, wasDown, tr('先用本地规则处理'))
