@@ -1,6 +1,6 @@
 // 首页左侧栏：灵感（全部）和项目同级并列；项目展开后级联显示它下面的灵感。
 import React from 'react'
-import { loadDesk, openItem, projectAdd, projectRemove, projectUpdate, setDesk, toast, useDesk } from './desk.js'
+import { loadDesk, openItem, projectAdd, projectPin, projectRemove, projectUpdate, setDesk, toast, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 import { isIdea } from './util.js'
@@ -17,6 +17,8 @@ export function Rail() {
   const [busy, setBusy] = React.useState(false)
 
   const roots = items.filter(isIdea)
+  // 置顶的排前面，其余按创建时间
+  const ordered = [...projects].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
   const membersOf = id => roots
     .filter(row => (row.projectIds ?? []).includes(id))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || String(a.title).localeCompare(String(b.title), 'zh'))
@@ -64,7 +66,7 @@ export function Rail() {
       {projects.length === 0 ? <p className="md-rail-empty">{t('还没有项目。项目可以是一个账号、一个系列，也可以是一条想试水的方向。')}</p> : null}
 
       <div className="md-rail-list">
-        {projects.map(project => {
+        {ordered.map(project => {
           const members = membersOf(project.id)
           const open = expanded === project.id
           return (
@@ -80,6 +82,10 @@ export function Rail() {
                   </button>
                   <span className="md-rail-name" onDoubleClick={event => { event.stopPropagation(); setEditing(project.id); setEditName(project.name) }}>{project.name}</span>
                   <b>{members.length}</b>
+                  <button type="button" className={`md-rail-pin ${project.pinned ? 'is-on' : ''}`} aria-label={project.pinned ? t('取消置顶') : t('置顶')} onClick={event => {
+                    event.stopPropagation()
+                    run(async () => { await projectPin(project.id, !project.pinned) })
+                  }}><Icon name="pin" size={11} /></button>
                   <button type="button" className="md-rail-del" aria-label={t('删除项目')} disabled={busy} onClick={event => {
                     event.stopPropagation()
                     run(async () => { await projectRemove(project.id) })

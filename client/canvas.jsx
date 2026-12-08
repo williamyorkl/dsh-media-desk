@@ -1,7 +1,7 @@
 // 首页：一句话记一个灵感。灵感可以散落在空间里，也可以按时间排成信息流。
 import React from 'react'
 import { Card, openCapture } from './card.jsx'
-import { captureFiles, captureUrl, dispatchOps, openItem, setDesk, useDesk } from './desk.js'
+import { assignBulk, captureFiles, captureUrl, clearSelection, dispatchOps, loadDesk, openItem, setDesk, setSelectMode, toast, toggleSelect, useDesk } from './desk.js'
 import { plural, t } from './i18n.js'
 import { Icon, IconButton, Segmented } from './ui.jsx'
 import { Rail } from './rail.jsx'
@@ -120,7 +120,7 @@ function Hero() {
   )
 }
 
-function Node({ item, pos, index, entered, onOpen, tone }) {
+function Node({ item, pos, index, entered, onOpen, tone, selection }) {
   const ref = React.useRef(null)
   React.useLayoutEffect(() => {
     if (entered.current.has(item.id)) return
@@ -136,7 +136,7 @@ function Node({ item, pos, index, entered, onOpen, tone }) {
   const size = cardSize(item)
   return (
     <div ref={ref} className={`md-node${tone ? ` is-${tone}` : ''}`} data-node={item.id} style={{ left: pos.x, top: pos.y, width: size.w, '--r': `${pos.r ?? 0}deg`, '--d': pos.d ?? 0 }}>
-      <div className="md-pop"><Card item={item} onOpen={onOpen} /></div>
+      <div className="md-pop"><Card item={item} onOpen={onOpen} selection={selection} /></div>
     </div>
   )
 }
@@ -159,6 +159,8 @@ function Scatter() {
   const kind = useDesk(s => s.kindFilter)
   const related = useDesk(s => s.related)
   const project = useDesk(s => s.projectFilter ?? null)
+  const selectMode = useDesk(s => s.selectMode)
+  const selection = useDesk(s => s.selection)
   const roots = React.useMemo(() => items.filter(isIdea).filter(i => !project || (i.projectIds ?? []).includes(project)), [items, project])
   const shown = React.useMemo(() => roots.filter(i => kind === 'all' || displayItem(i).kind === kind), [roots, kind])
   const rootKey = roots.map(i => `${i.id}:${i.pos ? `${i.pos.x},${i.pos.y}` : ''}:${i.production?.cover?.src ?? ''}`).join('|')
@@ -400,7 +402,7 @@ function Scatter() {
     >
       <div className="md-world" ref={worldRef}>
         <div className="md-hero-anchor"><Hero /></div>
-        {shown.map((item, index) => <Node key={item.id} item={item} pos={posOf(item)} index={index} entered={entered} onOpen={openCard} tone={toneOf(item)} />)}
+                {shown.map((item, index) => <Node key={item.id} item={item} pos={posOf(item)} index={index} entered={entered} onOpen={openCard} tone={toneOf(item)} selection={selectMode ? { active: true, selected: selection.includes(item.id), onToggle: () => toggleSelect(item.id) } : null} />)}
       </div>
       <div className="md-toolrow md-toolrow-right" onPointerDown={e => e.stopPropagation()}>
         <IconButton icon="zoomOut" label={t('缩小')} onClick={() => zoomAt(0.8, ...center(), false)} />
@@ -417,6 +419,8 @@ function Feed() {
   const kind = useDesk(s => s.kindFilter)
   const related = useDesk(s => s.related)
   const project = useDesk(s => s.projectFilter ?? null)
+  const selectMode = useDesk(s => s.selectMode)
+  const selection = useDesk(s => s.selection)
   const rank = id => (related ? related.ids.indexOf(id) : -1)
   const sorted = React.useMemo(() => items
     .filter(i => isIdea(i) && (kind === 'all' || displayItem(i).kind === kind))
@@ -435,7 +439,7 @@ function Feed() {
       <div className="md-wall">
         {sorted.map((item, index) => (
           <div key={item.id} className={`md-wall-cell${rank(item.id) >= 0 ? ' is-related' : ''}`} style={{ animationDelay: `${Math.min(index * 22, 400)}ms` }}>
-            <Card item={item} onOpen={(row, event) => openItem(row.id, originOf(event))} />
+            <Card item={item} onOpen={(row, event) => openItem(row.id, originOf(event))} selection={selectMode ? { active: true, selected: selection.includes(item.id), onToggle: () => toggleSelect(item.id) } : null} />
           </div>
         ))}
       </div>
@@ -450,10 +454,45 @@ const KIND_OPTIONS = [{ value: 'all', label: '全部' }, { value: 'image', label
 export function HomeView() {
   const mode = useDesk(s => s.mode)
   const kind = useDesk(s => s.kindFilter)
+  const selectMode = useDesk(s => s.selectMode)
+  const selection = useDesk(s => s.selection)
+  const projects = useDesk(s => s.state?.projects ?? [])
+  const projectFilter = useDesk(s => s.projectFilter ?? null)
   return (
     <div className="md-home">
       <Rail />
       <div className="md-home-main">
+      {selectMode && selection.length ? (
+        <div className="md-bulkbar">
+          <b>{t('{n} 条已选', { n: selection.length })}</b>
+          <select value="" onChange={async (event) => {
+            const projectId = event.target.value
+            if (!projectId) return
+            try {
+              await assignBulk(selection, { projectId, mode: 'add' })
+              clearSelection()
+              await loadDesk()
+            } catch (err) {
+              toast(err.message, { error: true })
+            }
+          }}>
+            <option value="">{projects.length ? t('加入项目…') : t('先去左侧新建项目')}</option>
+            {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+          </select>
+          {projectFilter ? (
+            <button type="button" className="md-btn is-small" onClick={async () => {
+              try {
+                await assignBulk(selection, { projectId: projectFilter, mode: 'remove' })
+                clearSelection()
+                await loadDesk()
+              } catch (err) {
+                toast(err.message, { error: true })
+              }
+            }}>{t('移出当前项目')}</button>
+          ) : null}
+          <button type="button" className="md-btn is-small" onClick={() => clearSelection()}>{t('取消选择')}</button>
+        </div>
+      ) : null}
       {mode === 'feed' ? <Feed /> : <Scatter />}
       <div className="md-dockbar" role="toolbar" aria-label={t('灵感视图')}>
         <Segmented
@@ -468,6 +507,8 @@ export function HomeView() {
             <button type="button" key={option.value} className={kind === option.value ? 'is-on' : ''} onClick={() => setDesk({ kindFilter: option.value })}>{t(option.label)}</button>
           ))}
         </div>
+        <span className="md-dockbar-sep" />
+        <button type="button" className={`md-dockbar-btn ${selectMode ? 'is-on' : ''}`} onClick={() => setSelectMode(!selectMode)}>{selectMode ? t('退出多选') : t('多选')}</button>
         <span className="md-dockbar-sep" />
         <button type="button" className="md-round is-primary" aria-label={t('记下灵感')} title={t('记下灵感')} onClick={() => openCapture('text')}><Icon name="plus" size={18} /></button>
       </div>

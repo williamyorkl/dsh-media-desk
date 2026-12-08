@@ -624,11 +624,25 @@ async function route(ctx, store, desk, req, res) {
           }
         }
         if (action === 'assign') {
-          const item = draft.items.find(row => row.id === String(body.itemId || ''))
-          if (item) {
-            const valid = new Set(draft.projects.map(project => project.id))
-            item.projectIds = (Array.isArray(body.projectIds) ? body.projectIds : []).map(String).filter(id => valid.has(id))
+          const valid = new Set(draft.projects.map(project => project.id))
+          const ids = new Set(Array.isArray(body.itemIds) ? body.itemIds.map(String) : body.itemId ? [String(body.itemId)] : [])
+          const mode = String(body.mode || '')
+          const projectId = String(body.projectId || '')
+          const explicit = Array.isArray(body.projectIds) ? body.projectIds.map(String).filter(id => valid.has(id)) : null
+          for (const item of draft.items) {
+            if (!ids.has(item.id)) continue
+            if (mode === 'add' && valid.has(projectId)) {
+              item.projectIds = [...new Set([...(item.projectIds ?? []), projectId])]
+            } else if (mode === 'remove') {
+              item.projectIds = (item.projectIds ?? []).filter(id => id !== projectId)
+            } else if (explicit) {
+              item.projectIds = explicit
+            }
           }
+        }
+        if (action === 'pin') {
+          const project = draft.projects.find(row => row.id === String(body.id || ''))
+          if (project) project.pinned = body.pinned !== false
         }
         return draft
       }, { undoable: false })

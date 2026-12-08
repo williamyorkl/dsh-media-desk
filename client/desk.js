@@ -7,7 +7,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
-  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null, projectFilter: null,
+  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null, projectFilter: null, selectMode: false, selection: [],
   live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()
@@ -154,6 +154,29 @@ export function startClip(id) {
 
 export function analyzeItem(id, limit = 5, force = true) {
   return request('analyze', { id, limit, force })
+}
+
+export function setSelectMode(on) {
+  setDesk({ selectMode: Boolean(on), selection: [] })
+}
+
+export function toggleSelect(id) {
+  setDesk(state => {
+    const has = state.selection.includes(id)
+    return { selection: has ? state.selection.filter(entry => entry !== id) : [...state.selection, id] }
+  })
+}
+
+export function clearSelection() {
+  setDesk({ selection: [] })
+}
+
+export function assignBulk(itemIds, { projectId, mode }) {
+  return request('project', { action: 'assign', itemIds, mode, projectId })
+}
+
+export function projectPin(id, pinned) {
+  return request('project', { action: 'pin', id, pinned })
 }
 
 export function projectAdd(name, note = '') {

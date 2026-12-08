@@ -37,24 +37,26 @@ function hostOf(url) {
   }
 }
 
-export function Card({ item: raw, onOpen }) {
+export function Card({ item: raw, onOpen, selection }) {
   const item = displayItem(raw)
   const inverted = item.pinned
   const running = item.production?.status === 'running'
   const [hover, setHover] = React.useState(false)
   const hasMedia = Boolean(coverOf(raw)) && ['image', 'video', 'web', 'note'].includes(raw.kind)
   const lines = hash(item.id) % 2 === 0
+  const selecting = Boolean(selection?.active)
+  const selected = Boolean(selection?.selected)
 
   return (
     <article
-      className={`md-card kind-${item.kind} ${inverted ? 'is-inverted' : ''} ${item.status === 'published' ? 'is-published' : ''}`}
+      className={`md-card kind-${item.kind} ${inverted ? 'is-inverted' : ''} ${item.status === 'published' ? 'is-published' : ''} ${selected ? 'is-selected' : ''} ${selecting ? 'is-selecting' : ''}`}
       data-card={item.id}
       tabIndex={0}
       role="button"
       aria-label={t('{kind}：{title}', { kind: t(KIND_LABEL[item.kind]), title: item.title })}
       onPointerEnter={() => setHover(true)}
       onPointerLeave={() => setHover(false)}
-      onClick={event => onOpen?.(raw, event)}
+      onClick={event => (selecting ? selection?.onToggle?.() : onOpen?.(raw, event))}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
@@ -62,6 +64,7 @@ export function Card({ item: raw, onOpen }) {
         }
       }}
     >
+      {selecting ? <span className={`md-card-check ${selected ? 'is-on' : ''}`} aria-hidden>{selected ? '✓' : ''}</span> : null}
       {hasMedia ? (
         <div className="md-card-media" data-media={item.id}>
           <Media item={raw} autoPlay={hover} />
