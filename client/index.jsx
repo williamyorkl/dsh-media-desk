@@ -122,6 +122,35 @@ function SampleBadge() {
   )
 }
 
+/** 渲染兜底：组件崩了显示文字和原因，别让整页变成黑的。 */
+class DeskBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: null }
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error }
+  }
+
+  componentDidCatch(error, info) {
+    console.error('[dsh-media-desk] render failed', error, info?.componentStack)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{ padding: 24, color: '#bbb', fontSize: 13, lineHeight: '22px', fontFamily: 'system-ui, sans-serif' }}>
+          <b style={{ color: '#e88' }}>自媒体工作台渲染出错</b>
+          <div style={{ marginTop: 8 }}>{String(this.state.error?.message || this.state.error)}</div>
+          <div style={{ marginTop: 8, opacity: 0.7 }}>刷新页面可重试；原因也会打到控制台。</div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 function Desk() {
   // 切换语言时整棵树重新渲染
   useLang()
@@ -240,7 +269,7 @@ function mountBetterSidebar(ctx) {
       icon: size => <PanelIcon size={size} />,
       order: 60,
       single: true,
-      component: Desk,
+      component: () => <DeskBoundary><Desk /></DeskBoundary>,
     }), 'dsh-media-desk: better-sidebar tab')
   }
   try {

@@ -10,6 +10,9 @@ import { cardSize, scatterLayout } from './layout.js'
 import { relatedIdeas, relatedLayout } from './related.js'
 import { SPRING_SOFT, computeStreak, displayItem, hash, posterOf, reducedMotion, isIdea } from './util.js'
 
+// useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
+const EMPTY_LIST = []
+
 function useCamera(stageRef, worldRef) {
   const cam = React.useRef({ x: 0, y: 0, s: 1, vx: 0, vy: 0, vs: 0, tx: 0, ty: 0, ts: 1, raf: 0 })
   const apply = React.useCallback(() => {
@@ -456,7 +459,7 @@ export function HomeView() {
   const kind = useDesk(s => s.kindFilter)
   const selectMode = useDesk(s => s.selectMode)
   const selection = useDesk(s => s.selection)
-  const projects = useDesk(s => s.state?.projects ?? [])
+  const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
   const projectFilter = useDesk(s => s.projectFilter ?? null)
   return (
     <div className="md-home">
