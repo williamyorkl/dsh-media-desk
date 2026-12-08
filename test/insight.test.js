@@ -1,7 +1,7 @@
 // 灵感分析：社交标签解析、标签归类、模型输出清洗。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from '../src/insight.js'
+import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from '../src/insight.js'
 
 test('社交标签：优先用剪藏抓到的', () => {
   assert.deepEqual(socialTagsOf({ clip: { socialTags: ['艺术', '中世纪'] } }), ['艺术', '中世纪'])
@@ -48,4 +48,20 @@ test('兜底归类：按提示词关键词命中', () => {
   }
   const out = fallbackInsight(state, { id: 'x', title: '为什么说劳动是第一需要', body: '' })
   assert.deepEqual(out.tagIds, ['ct1'])
+})
+
+test('模型输出清洗：观点与知识点条数受控', () => {
+  const state = { customTags: [], items: [] }
+  const out = normalizeInsight({
+    viewpoints: [{ point: '观点一', why: '钩子' }, { point: '', why: '空' }],
+    knowledge: Array.from({ length: 30 }, (_, i) => ({ title: `知识点 ${i}`, detail: '说明' })),
+  }, state, { id: 'x' })
+  assert.equal(out.viewpoints.length, 1)
+  assert.equal(out.knowledge.length, 20)
+})
+
+test('分析提示词带上知识点数量', () => {
+  const prompts = analyzePrompts({ id: 'x', title: 't', body: '' }, { customTags: [], items: [] }, 10)
+  assert.match(prompts.system, /恰好 10 条/)
+  assert.match(prompts.user, /<knowledgeLimit>10<\/knowledgeLimit>/)
 })

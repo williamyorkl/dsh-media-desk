@@ -277,7 +277,7 @@ async function addFromUrl(ctx, store, desk, body) {
  * 灵感分析：这条素材值什么、能挂到哪些已有灵感、能长成什么新选题，顺便归类。
  * 模型失败时退回关键词匹配，至少把标签打上。
  */
-async function analyzeItem(ctx, store, desk, id) {
+async function analyzeItem(ctx, store, desk, id, limit = 5) {
   if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
   const state = await store.read()
   const item = state.items.find(row => row.id === id)
@@ -290,7 +290,7 @@ async function analyzeItem(ctx, store, desk, id) {
   let parsed = null
   let model = ''
   try {
-    const { system, user } = analyzePrompts(target, fresh)
+    const { system, user } = analyzePrompts(target, fresh, limit)
     const result = await callModel(ctx, { system, user, maxTokens: 1400, light: true, signal: AbortSignal.timeout(120_000) })
     model = result.model
     parsed = extractJson(result.text)
@@ -298,7 +298,7 @@ async function analyzeItem(ctx, store, desk, id) {
     parsed = null
   }
   const base = parsed ? normalizeInsight(parsed, fresh, target) : fallbackInsight(fresh, target)
-  const insight = { ...base, at: new Date().toISOString(), model, via: parsed ? 'model' : 'fallback' }
+  const insight = { ...base, count: limit, at: new Date().toISOString(), model, via: parsed ? 'model' : 'fallback' }
   const updated = await store.mutate(tr('灵感分析'), (draft) => {
     const row = draft.items.find(entry => entry.id === id)
     if (row) {
@@ -533,7 +533,7 @@ async function route(ctx, store, desk, req, res) {
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
     case 'clip': return json(res, 200, await startClip(store, desk, String(body.id || '')))
-    case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || '')))
+    case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5))))
     case 'tags': {
       const state = await store.mutate(tr('自定义标签'), (draft) => {
         ensureCustomTags(draft)

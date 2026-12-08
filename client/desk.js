@@ -152,8 +152,8 @@ export function startClip(id) {
   return request('clip', { id })
 }
 
-export function analyzeItem(id) {
-  return request('analyze', { id })
+export function analyzeItem(id, limit = 5) {
+  return request('analyze', { id, limit })
 }
 
 export function tagAdd(name, hint = '') {

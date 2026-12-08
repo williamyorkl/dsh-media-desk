@@ -50,7 +50,15 @@ export function normalizeInsight(parsed, state, item) {
     .map(row => ({ title: text(row?.title, 60), hook: text(row?.hook, 120) }))
     .filter(row => row.title)
     .slice(0, 4)
-  return { core: text(parsed?.core, 300), tagIds: ids, related, ideas }
+  const viewpoints = (Array.isArray(parsed?.viewpoints) ? parsed.viewpoints : [])
+    .map(row => ({ point: text(row?.point, 90), why: text(row?.why, 240) }))
+    .filter(row => row.point)
+    .slice(0, 3)
+  const knowledge = (Array.isArray(parsed?.knowledge) ? parsed.knowledge : [])
+    .map(row => ({ title: text(row?.title, 90), detail: text(row?.detail, 320) }))
+    .filter(row => row.title)
+    .slice(0, 20)
+  return { core: text(parsed?.core, 300), viewpoints, knowledge, tagIds: ids, related, ideas }
 }
 
 /** 模型不可用时的兜底：拿标签提示词做关键词匹配。 */
@@ -64,19 +72,23 @@ export function fallbackInsight(state, item) {
   return { core: '', tagIds: ids, related: [], ideas: [] }
 }
 
-export function analyzePrompts(item, state) {
+export function analyzePrompts(item, state, limit = 5) {
   const tags = (state.customTags ?? []).map(tag => ({ name: tag.name, hint: tag.hint }))
   const others = state.items
     .filter(row => row.id !== item.id)
     .slice(-40)
     .map(row => ({ id: row.id, title: row.title, tags: (row.tags ?? []).slice(0, 4) }))
-  const system = `你是选题助手。用户收集了一条原始素材（帖子/视频），要把它变成「可以写什么」。
+  const system = `你是选题助手。用户收集了一条原始素材（帖子/视频），要把它拆成可复用的灵感。
+先找这条素材最吸引人的观点，再从观点扩散成一组相关知识面——用户拿它来查漏补缺。
 只输出一个 JSON 对象：
-{"core":"这条内容的核心是什么、为什么值得参考，一到两句","tags":["从给定自定义标签里选 1-3 个，名字必须完全一致"],"related":[{"id":"已有灵感的 id","why":"为什么相关，20 字内"}],"ideas":[{"title":"据此可以做的新选题","hook":"具体切入角度，40 字内"}]}
+{"core":"这条内容的核心价值，一到两句","viewpoints":[{"point":"最吸引人的观点（原文观点，不要改写成立场）","why":"为什么这个观点吸引人（人性/文化/认知上的钩子）"}],"knowledge":[{"title":"相关知识点的标题","detail":"两三句说清这个点是什么、和观点的关系"}],"tags":["从给定自定义标签里选 1-3 个，名字必须完全一致"],"related":[{"id":"已有灵感的 id","why":"为什么相关，20 字内"}],"ideas":[{"title":"据此可以做的新选题","hook":"具体切入角度，40 字内"}]}
 规则：
+- viewpoints 1-3 条，必须是素材里真实出现的观点或论断
+- knowledge 恰好 ${limit} 条：从一个点扩散成面，优先同题材的具体故事/人物/事件/概念，
+  每条都能让人顺着去查证或延伸；不要空话，不要重复 viewpoints
 - tags 只能从给定标签名里选，选不出就返回空数组
 - related 只从给出的 id 里挑，最多 3 条；没有就空数组
-- ideas 最多 4 条，要具体、和这条素材强相关，不要泛泛而谈
+- ideas 最多 4 条，要具体、和这条素材强相关
 - core 不要复述标题，说清楚「这条素材的价值在哪」`
   const user = `<material>${JSON.stringify({
     title: item.title,
@@ -84,6 +96,7 @@ export function analyzePrompts(item, state) {
     socialTags: socialTagsOf(item),
   })}</material>
 <customTags>${JSON.stringify(tags)}</customTags>
+<knowledgeLimit>${limit}</knowledgeLimit>
 <candidates>${JSON.stringify(others)}</candidates>`
   return { system, user }
 }
