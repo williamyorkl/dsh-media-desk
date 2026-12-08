@@ -383,6 +383,13 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-clip-related b { font-size: 12px; }
 .md-clip-related small { color: var(--ink3); font-size: 11px; }
 .md-clip-ideas { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+.md-clip-sources { display: flex; flex-direction: column; gap: 2px; }
+.md-clip-sources a { display: flex; align-items: baseline; gap: 6px; padding: 3px 6px; border-radius: 6px; text-decoration: none; color: var(--ink); font-size: 12px; }
+.md-clip-sources a:hover { background: var(--hover); }
+.md-clip-sources a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-clip-sources a small { flex: none; color: var(--ink3); font-size: 11px; }
+.md-clip-knowledge a { color: inherit; text-decoration: none; }
+.md-clip-knowledge a:hover { text-decoration: underline; }
 .md-clip-ideas b { font-size: 12px; font-weight: 500; }
 .md-clip-ideas small { display: block; color: var(--ink3); font-size: 11px; line-height: 16px; }
 .md-clip-link:hover { color: var(--ink); }

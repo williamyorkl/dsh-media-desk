@@ -21,7 +21,7 @@ test('默认自定义标签：只在空的时候写一次', () => {
   assert.equal(draft.customTags.length, before)
 })
 
-test('模型输出清洗：未知标签丢弃、不能挂自己、条数收敛', () => {
+test('模型输出清洗：未知标签丢弃、空选题过滤', () => {
   const state = {
     customTags: [{ id: 'ct1', name: '哲学思考' }, { id: 'ct2', name: '产品体验' }],
     items: [{ id: 'a' }, { id: 'b' }],
@@ -30,12 +30,13 @@ test('模型输出清洗：未知标签丢弃、不能挂自己、条数收敛',
   const out = normalizeInsight({
     core: '核心',
     tags: ['哲学思考', '不存在的标签'],
-    related: [{ id: 'a', why: '自己' }, { id: 'b', why: '相关' }, { id: 'zz', why: '不存在' }],
+    knowledge: [{ title: '知识点', detail: '说明', source: 2 }],
     ideas: [{ title: '选题一', hook: '角度' }, { title: '', hook: '' }],
   }, state, item)
   assert.deepEqual(out.tagIds, ['ct1'])
-  assert.deepEqual(out.related, [{ id: 'b', why: '相关' }])
+  assert.equal(out.knowledge[0].source, 2)
   assert.equal(out.ideas.length, 1)
+  assert.equal('related' in out, false)
 })
 
 test('兜底归类：按提示词关键词命中', () => {
