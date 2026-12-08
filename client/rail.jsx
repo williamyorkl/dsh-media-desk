@@ -5,9 +5,12 @@ import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 import { isIdea } from './util.js'
 
+// useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
+const EMPTY_LIST = []
+
 export function Rail() {
-  const projects = useDesk(s => s.state?.projects ?? [])
-  const items = useDesk(s => s.state?.items ?? [])
+  const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
+  const items = useDesk(s => s.state?.items) ?? EMPTY_LIST
   const active = useDesk(s => s.projectFilter ?? null)
   const [expanded, setExpanded] = React.useState(null)
   const [adding, setAdding] = React.useState(false)

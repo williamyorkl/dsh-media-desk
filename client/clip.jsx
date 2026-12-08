@@ -5,6 +5,9 @@ import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
 
+// useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
+const EMPTY_LIST = []
+
 const NAME = { xiaohongshu: '小红书', youtube: 'YouTube', x: 'X', bilibili: 'B站', douyin: '抖音', web: '网页' }
 const POLL_MS = 1400
 const COUNTS = [5, 10, 15, 20]
@@ -58,7 +61,7 @@ export function ClipTile({ item, open, onToggle }) {
   const [insight, setInsight] = React.useState(item.insight ?? null)
   const [analyzing, setAnalyzing] = React.useState(false)
   const [transcribing, setTranscribing] = React.useState(false)
-  const projects = useDesk(s => s.state?.projects ?? [])
+  const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
   const [picked, setPicked] = React.useState([])
   const [pickOpen, setPickOpen] = React.useState(false)
   React.useEffect(() => { setPicked(item.projectIds ?? []) }, [item.projectIds])

@@ -3,8 +3,11 @@ import React from 'react'
 import { useDesk } from './desk.js'
 import { socialTagsOf } from './util.js'
 
+// useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
+const EMPTY_LIST = []
+
 export function TagChips({ item, max = 6, compact = false }) {
-  const customTags = useDesk(s => s.state?.customTags ?? [])
+  const customTags = useDesk(s => s.state?.customTags) ?? EMPTY_LIST
   const custom = (item.customTags ?? []).map(id => customTags.find(tag => tag.id === id)).filter(Boolean)
   const social = socialTagsOf(item)
   const rows = [

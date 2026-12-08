@@ -4,13 +4,16 @@
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { buildSeed, migrateState } from './seed.js'
 
 const MAX_UNDO = 30
 
+// 同步 require：某些加载路径不接受模块顶层 await；不可用时退回 JSON
 let DatabaseSync = null
 try {
-  ;({ DatabaseSync } = await import('node:sqlite'))
+  const require = createRequire(import.meta.url)
+  ;({ DatabaseSync } = require('node:sqlite'))
 } catch {
   DatabaseSync = null
 }

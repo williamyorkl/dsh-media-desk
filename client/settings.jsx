@@ -5,6 +5,9 @@ import { t, useLang } from './i18n.js'
 import { updateUrl, useVersionInfo } from './version.js'
 import { Dialog, Icon } from './ui.jsx'
 
+// useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
+const EMPTY_LIST = []
+
 // 常见服务的 OpenAI 兼容地址，模型名以各家文档为准。label 是中文原文，显示时再翻译
 const PRESETS = [
   { id: 'openai', label: 'OpenAI', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-1', size: '1536x1024', quality: 'medium', extra: '' },
@@ -177,7 +180,7 @@ export function SettingsDialog() {
 
 /** 自定义标签管理：这些是找素材时的大类，灵感分析会往这些类里归。 */
 function TagManager() {
-  const tags = useDesk(s => s.state?.customTags ?? [])
+  const tags = useDesk(s => s.state?.customTags) ?? EMPTY_LIST
   const [name, setName] = React.useState('')
   const [hint, setHint] = React.useState('')
   const [busy, setBusy] = React.useState(false)
