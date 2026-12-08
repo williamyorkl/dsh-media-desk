@@ -1,0 +1,98 @@
+# 这个 fork 怎么维护
+
+个人二次开发用的 fork。上游是 [woniuniuniu/dsh-media-desk](https://github.com/woniuniuniu/dsh-media-desk)，
+这里记录分支纪律、和上游同步的流程，以及本地构建安装的办法。
+
+```
+origin    https://github.com/williamyorkl/dsh-media-desk.git     # 自己的
+upstream  https://github.com/woniuniuniu/dsh-media-desk.git      # 上游
+```
+
+## 分支模型
+
+`main` 永远是可运行状态（测试全绿）。任何功能都从 `main` 拉分支，做完合回 `main`。
+
+```bash
+git checkout main && git pull
+git checkout -b feat/素材导入
+# …改代码、补测试…
+npm test
+git checkout main
+git merge --no-ff feat/素材导入
+git push origin main
+```
+
+分支前缀：`feat/` `fix/` `chore/` `docs/`。提交信息用中文，一句话说清「改了什么、为什么」。
+改了行为就补 `test/` 下对应用例——这是合回 main 的门槛，不是可选步骤。
+
+## 和上游同步
+
+上游发新版时不要直接 `git pull` 了事，先看清它改了什么。
+
+```bash
+git fetch upstream
+git log --oneline main..upstream/main          # 上游新增的提交
+git diff main...upstream/main --stat           # 三点比较：从共同祖先到上游
+```
+
+**Breaking Change 判断清单**（逐条过一遍）：
+
+- [ ] 插件清单：`package.json` 的 `exports`、`dsh.bundle`、`dsh.client` 字段有没有变
+- [ ] 宿主接口：`webServer.register`、`ctx.get('llm')`、`connection.requestRejection`、`tools.executable()` 的用法有没有变
+- [ ] 数据格式：`state.json` 迁移逻辑、`settings.json` 字段、`production` 结构有没有变
+- [ ] 客户端：`dist/client.js` 的构建方式、slot 注册有没有变
+- [ ] **我们的补丁落点还在不在**：`extractJson()`、`chatTurn()` 的兜底分支、`REVISE_DOC()` 提示词
+- [ ] 引擎要求：`engines.dsh`、`engines.node` 是否抬高了
+
+**合并策略**：
+
+| 情形 | 做法 |
+| --- | --- |
+| 无冲突、不破坏定制 | `git merge upstream/main`，跑测试 |
+| 有冲突、但意图不冲突 | 手工合并：以我们的定制为准，同时吸收上游的修复，合完重新生成 `patches/*.patch` |
+| 上游有破坏性变更 | 单独开 `sync/upstream-<版本>` 分支适配，测试通过再合 `main`，不合就别合 |
+| 上游采纳了我们的补丁 | 删掉对应 patch 文件，避免重复套用 |
+
+同步完记得：
+
+```bash
+npm ci && npm test
+git tag sync/$(date +%Y.%m.%d) && git push origin --tags   # 标记同步点，方便下次对比
+```
+
+## 补丁机制
+
+`patches/` 里是相对上游的补丁，`scripts/apply-patches.sh` 负责套用：
+
+```bash
+scripts/apply-patches.sh check    # 只检查
+scripts/apply-patches.sh          # 套用
+scripts/apply-patches.sh revert   # 反向撤销
+```
+
+上游合并后如果补丁套不上，按 `git apply` 报错的位置手工合并，然后重新生成：
+
+```bash
+git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > patches/0001-chat-json-tolerance.patch
+```
+
+## 构建与装到本地 DSH
+
+```bash
+npm ci
+npm run build          # 产出 dist/client.js（已 gitignore，安装前必须跑）
+```
+
+安装（把 profile 名换成本机的）：
+
+```bash
+dsh plugin --profile desktop add /path/to/dsh-media-desk
+```
+
+或在 DSH 「插件」→「添加插件」填仓库绝对路径，也可以用 `plugin_manager` 的 `install_bundle`。
+装完要确认插件行是 enabled、`application: applied`，然后刷新页面验证界面。
+
+**版本**：自己不发布 npm，需要固定安装时 `npm pack` 出 tgz，按 `file:/path/to/xxx.tgz` 安装。
+
+**注意**：仓库和 profile 里安装的副本是两份东西。装了 fork 之后，改代码要 `npm run build` 再重装，
+才有界面变化；宿主侧 `src/*.js` 的改动重装即生效。
