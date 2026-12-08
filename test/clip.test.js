@@ -5,6 +5,7 @@ import { clipObjectKey, lastJson, platformOf } from '../src/clip.js'
 
 test('平台识别：小红书长短链', () => {
   assert.equal(platformOf('https://xhslink.cn/o/9gwBtnGLJKX'), 'xiaohongshu')
+  assert.equal(platformOf('https://xhslink.com/o/22LUQk82PDV'), 'xiaohongshu')
   assert.equal(platformOf('https://www.xiaohongshu.com/explore/abc?xsec_token=1'), 'xiaohongshu')
 })
 

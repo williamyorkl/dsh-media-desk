@@ -17,12 +17,15 @@ export function Media({ item, autoPlay = false, controls = false, onFirstFrame }
       video.currentTime = 0
     }
   }, [autoPlay, item.kind])
-  if (!item.media || broken) return <div className="md-media-fallback"><span>{item.title.slice(0, 1)}</span></div>
-  const ratio = item.media.w && item.media.h ? { aspectRatio: `${item.media.w} / ${item.media.h}` } : undefined
+  // 封面优先级：剪藏的视频首帧 → 剪藏的第一张图 → 条目自带封面
+  const clipCover = item.clip?.video?.poster || item.clip?.images?.[0]?.src || null
+  const src = item.kind === 'video' ? item.media?.src : (clipCover || item.media?.src)
+  if (!src || broken) return <div className="md-media-fallback"><span>{item.title.slice(0, 1)}</span></div>
+  const ratio = item.media?.w && item.media?.h ? { aspectRatio: `${item.media.w} / ${item.media.h}` } : undefined
   if (item.kind === 'video') {
-    return <video ref={ref} className="md-media" style={ratio} src={item.media.src} poster={item.media.poster} muted={!controls} loop playsInline controls={controls} preload="metadata" onError={() => setBroken(true)} />
+    return <video ref={ref} className="md-media" style={ratio} src={src} poster={item.media?.poster || clipCover || undefined} muted={!controls} loop playsInline controls={controls} preload="metadata" onError={() => setBroken(true)} />
   }
-  return <img className="md-media" style={ratio} src={item.media.src} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setBroken(true)} onLoad={onFirstFrame} />
+  return <img className="md-media" style={ratio} src={src} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" onError={() => setBroken(true)} onLoad={onFirstFrame} />
 }
 
 function hostOf(url) {
@@ -38,7 +41,7 @@ export function Card({ item: raw, onOpen }) {
   const inverted = item.pinned
   const running = item.production?.status === 'running'
   const [hover, setHover] = React.useState(false)
-  const hasMedia = Boolean(item.media) && ['image', 'video', 'web'].includes(item.kind)
+  const hasMedia = Boolean(item.media || item.clip?.video?.poster || item.clip?.images?.length) && ['image', 'video', 'web'].includes(item.kind)
   const lines = hash(item.id) % 2 === 0
 
   return (
