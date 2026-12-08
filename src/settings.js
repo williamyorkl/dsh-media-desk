@@ -9,7 +9,7 @@ const DEFAULTS = {
   assistant: { provider: '', model: '' },
   voice: '',
   exportDir: '',
-  clip: { storage: 'local', bucket: '', domain: '', prefix: 'media-desk/clips' },
+  clip: { storage: 'local', bucket: '', domain: '', prefix: 'media-desk/clips', asr: { enabled: true, model: '', lang: 'zh' } },
   generateImages: true,
   imageCount: 2,
   shotCount: 6,
@@ -104,6 +104,12 @@ export class Settings {
       if (clip.storage !== undefined) {
         if (!['local', 'qiniu'].includes(clip.storage)) throw Object.assign(new Error(tr('剪藏存储方式无效')), { status: 400 })
         next.clip.storage = clip.storage
+      }
+      if (patch.clip.asr && typeof patch.clip.asr === 'object') {
+        if (typeof patch.clip.asr.enabled === 'boolean') next.clip.asr = { ...next.clip.asr, enabled: patch.clip.asr.enabled }
+        for (const key of ['model', 'lang']) {
+          if (typeof patch.clip.asr[key] === 'string') next.clip.asr = { ...next.clip.asr, [key]: patch.clip.asr[key].trim().slice(0, 200) }
+        }
       }
       for (const key of ['bucket', 'domain', 'prefix', 'cookiesFile', 'cookieRefresh', 'scheme']) {
         if (typeof clip[key] === 'string') next.clip[key] = clip[key].trim().slice(0, 200)

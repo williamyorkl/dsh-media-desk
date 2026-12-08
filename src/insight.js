@@ -89,9 +89,11 @@ export function analyzePrompts(item, state, limit = 5, sources = []) {
 - tags 只能从给定标签名里选，选不出就返回空数组
 - ideas 最多 4 条，要具体、和这条素材强相关
 - core 不要复述标题，说清楚「这条素材的价值在哪」`
+  const transcript = item.clip?.transcript?.text || ''
   const user = `<material>${JSON.stringify({
     title: item.title,
-    text: (item.clip?.text || item.body || '').slice(0, 1200),
+    text: (transcript || item.clip?.text || item.body || '').slice(0, 6000),
+    ...(transcript ? { textSource: '视频逐字稿', duration: item.clip?.transcript?.segments?.at(-1)?.end ?? null } : {}),
     socialTags: socialTagsOf(item),
   })}</material>
 <customTags>${JSON.stringify(tags)}</customTags>

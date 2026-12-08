@@ -1,6 +1,6 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
-import { analyzeItem, fetchClip, loadDesk, startClip, toast, useDesk } from './desk.js'
+import { analyzeItem, fetchClip, loadDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
@@ -46,8 +46,8 @@ function useClip(item) {
   return [clip, setClip]
 }
 
-function Media({ clip, running, failed }) {
-  if (clip?.video) return <video src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
+function Media({ clip, running, failed, videoRef }) {
+  if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
   if (running) return <div className="md-clip-wait"><span className="md-shimmer">{t('正在下载原视频…')}</span></div>
   if (failed) return <div className="md-clip-wait">{t('没剪藏成功')}<small>{clip?.error}</small></div>
   return <div className="md-clip-wait">{t('这条没有视频')}</div>
@@ -57,7 +57,20 @@ export function ClipTile({ item, open, onToggle }) {
   const [clip, setClip] = useClip(item)
   const [insight, setInsight] = React.useState(item.insight ?? null)
   const [analyzing, setAnalyzing] = React.useState(false)
+  const [transcribing, setTranscribing] = React.useState(false)
   const [limit, setLimit] = React.useState(item.insight?.count ?? 5)
+  const videoRef = React.useRef(null)
+  const seek = (start) => {
+    const video = videoRef.current
+    if (!video) return
+    video.currentTime = Math.max(0, Number(start) || 0)
+    video.play().catch(() => {})
+  }
+  const transcript = clip?.transcript
+  const mmss = (seconds) => {
+    const total = Math.max(0, Math.round(Number(seconds) || 0))
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+  }
   const running = clip?.status === 'running'
   const failed = clip?.status === 'error'
   const label = clip?.platform ? t(NAME[clip.platform] ?? '网页') : ''
@@ -96,6 +109,23 @@ export function ClipTile({ item, open, onToggle }) {
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
         <span className="md-grow" />
+        {clip?.video && !transcript && !running ? (
+          <button type="button" className="md-btn is-small" disabled={transcribing} onClick={async () => {
+            setTranscribing(true)
+            try {
+              const data = await transcribeItem(item.id)
+              setClip(current => ({ ...(current ?? {}), transcript: data.transcript }))
+              if (data.insight) setInsight(data.insight)
+              loadDesk().catch(() => {})
+            } catch (err) {
+              toast(err.message, { error: true })
+            } finally {
+              setTranscribing(false)
+            }
+          }}>
+            <Icon name="pen" size={13} />{transcribing ? t('转写中…') : t('补逐字稿')}
+          </button>
+        ) : null}
         {clip?.sourceUrl ? <a className="md-clip-link" href={clip.sourceUrl} target="_blank" rel="noreferrer">{t('打开原帖')}</a> : null}
         {failed ? (
           <button type="button" className="md-btn is-small" onClick={() => startClip(item.id).then(() => setClip(c => ({ ...(c ?? {}), status: 'running' }))).catch(err => toast(err.message, { error: true }))}>
@@ -106,7 +136,7 @@ export function ClipTile({ item, open, onToggle }) {
       </header>
 
       <div className="md-clip-body">
-        <div className="md-clip-media"><Media clip={clip} running={running} failed={failed} /></div>
+        <div className="md-clip-media"><Media clip={clip} running={running} failed={failed} videoRef={videoRef} /></div>
         <div className="md-clip-text">
           {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
           <TagChips item={{ ...item, clip }} max={6} />
@@ -122,6 +152,25 @@ export function ClipTile({ item, open, onToggle }) {
           ) : null}
         </div>
       </div>
+
+      {transcript?.segments?.length ? (
+        <details className="md-clip-transcript">
+          <summary>
+            {t('逐字稿')} · {transcript.segments.length} {t('段')} · {mmss(transcript.segments.at(-1)?.end)}
+            {clip?.transcriptError ? <small>{clip.transcriptError}</small> : null}
+          </summary>
+          <ol>
+            {transcript.segments.map((row, i) => (
+              <li key={i}>
+                <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
+                <span>{row.text}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : clip?.transcriptError ? (
+        <p className="md-clip-transcript-note">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
+      ) : null}
 
       <div className="md-clip-insight">
         <header className="md-clip-insight-head">

@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { harvest } from './harvest.js'
+import { asrStatus, transcribe } from './asr.js'
 
 const run = promisify(execFile)
 const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
@@ -182,6 +183,7 @@ function storageOf(settings) {
     prefix: clip.prefix ?? 'media-desk/clips',
     cookiesFile: clip.cookiesFile ?? '',
     cookieRefresh: clip.cookieRefresh ?? '',
+    asr: { enabled: clip.asr?.enabled !== false, model: clip.asr?.model ?? '', lang: clip.asr?.lang ?? 'zh' },
     // auto = 按域名判断（七牛测试域名只能 http）；也可强制 http/https
     scheme: ['http', 'https'].includes(clip.scheme) ? clip.scheme : 'auto',
   }
@@ -260,9 +262,19 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
     const imageFiles = (media.images?.length ? media.images : []).filter(row => typeof row === 'string')
     let video = null
     let cover = null
+    let transcript = null
+    let transcriptError = null
     if (media.video) {
       video = await shrink(media.video)
       cover = await poster(video, dir)
+      // 有视频就先把逐字稿转出来，后面的拆解用它而不是只用标题
+      if (clipSettings.asr.enabled) {
+        try {
+          transcript = await transcribe(video, { dir, model: clipSettings.asr.model, lang: clipSettings.asr.lang })
+        } catch (err) {
+          transcriptError = err.message
+        }
+      }
     } else if (imageFiles.length === 0 && info.thumbnail) {
       // 只有缩略图时把它当封面，正文还能看
       imageFiles.push(info.thumbnail)
@@ -281,6 +293,8 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       title: info.title || '',
       text: info.text || '',
       socialTags: info.socialTags ?? topicsOf(info.text),
+      ...(transcript ? { transcript } : {}),
+      ...(transcriptError ? { transcriptError } : {}),
       fetchedAt: new Date().toISOString(),
       ...stored,
     }

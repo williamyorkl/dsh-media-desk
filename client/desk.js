@@ -156,6 +156,10 @@ export function analyzeItem(id, limit = 5) {
   return request('analyze', { id, limit })
 }
 
+export function transcribeItem(id) {
+  return request('transcribe', { id })
+}
+
 export function tagAdd(name, hint = '') {
   return request('tags', { action: 'add', name, hint })
 }
