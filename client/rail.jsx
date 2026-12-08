@@ -11,7 +11,7 @@ const EMPTY_LIST = []
 export function Rail() {
   const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
   const items = useDesk(s => s.state?.items) ?? EMPTY_LIST
-  const active = useDesk(s => s.projectFilter ?? null)
+  const active = useDesk(s => (s.view === 'project' ? s.projectId : null))
   const [expanded, setExpanded] = React.useState(null)
   const [adding, setAdding] = React.useState(false)
   const [draft, setDraft] = React.useState('')
@@ -47,7 +47,7 @@ export function Rail() {
 
   return (
     <aside className="md-rail" aria-label={t('灵感与项目')}>
-      <button type="button" className={`md-rail-all ${active === null ? 'is-on' : ''}`} onClick={() => setDesk({ projectFilter: null })}>
+      <button type="button" className={`md-rail-all ${active === null ? 'is-on' : ''}`} onClick={() => setDesk({ view: 'home', projectId: null, selectMode: false, selection: [] })}>
         <Icon name="scatter" size={14} />
         <span>{t('全部灵感')}</span>
         <b>{roots.length}</b>
@@ -79,7 +79,7 @@ export function Rail() {
                   <input autoFocus value={editName} onChange={event => setEditName(event.target.value)} onBlur={() => setEditing(null)} />
                 </form>
               ) : (
-                <div className="md-rail-row" onClick={() => setDesk({ projectFilter: active === project.id ? null : project.id })}>
+                <div className="md-rail-row" onClick={() => setDesk({ view: 'project', projectId: project.id, focusId: null, selectMode: false, selection: [] })}>
                   <button type="button" className="md-rail-caret" aria-label={t('展开')} onClick={event => { event.stopPropagation(); setExpanded(open ? null : project.id) }}>
                     <Icon name={open ? 'chevD' : 'chevR'} size={12} />
                   </button>

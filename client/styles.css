@@ -126,6 +126,36 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-rail-new input { flex: 1; min-width: 0; height: 26px; border-radius: 6px; border: .5px solid var(--line-strong); background: var(--card); color: var(--ink); font-size: 12px; padding: 0 6px; }
 .md-rail-ok { border: 0; border-radius: 6px; background: var(--primary); color: var(--on-primary); font-size: 11.5px; padding: 0 8px; cursor: pointer; }
 .md-rail-empty { margin: 4px 8px; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
+.md-project { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 22px; overflow: hidden; }
+.md-project-head { flex: none; display: flex; align-items: flex-end; gap: 14px; }
+.md-project-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.md-project-title h1 { margin: 0; font-size: 26px; line-height: 34px; font-weight: 500; letter-spacing: -.01em; }
+.md-project-title > span { color: var(--ink3); font-size: 12px; }
+.md-project-pin { color: var(--primary); }
+.md-project-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.md-view-toggle { display: flex; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.md-view-toggle button { width: 28px; height: 26px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: none; color: var(--ink3); cursor: pointer; }
+.md-view-toggle button.is-on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .18); }
+.md-project-tools { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.md-project-search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 9px; border: .5px solid var(--line-strong); background: color-mix(in srgb, var(--ink) 3%, transparent); color: var(--ink3); min-width: 220px; flex: 0 1 300px; }
+.md-project-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font-size: 12.5px; outline: none; }
+.md-project-count { font-size: 12px; font-weight: 500; color: var(--ink2); }
+.md-project-select { height: 26px; border-radius: 7px; border: .5px solid var(--line-strong); background: var(--card); color: var(--ink); font-size: 12px; padding: 0 6px; }
+.md-project-grid { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 14px; align-content: start; align-items: start; grid-auto-rows: min-content; padding-bottom: 20px; }
+.md-project-grid .md-card { width: 100%; }
+.md-project-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; padding-bottom: 20px; }
+.md-project-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink); text-align: left; font-size: 13px; cursor: pointer; }
+.md-project-row:hover { background: var(--hover); }
+.md-project-row.is-selected { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.md-project-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); }
+.md-project-dot.is-video { background: #e0574f; }
+.md-project-dot.is-image { background: #4f9ee0; }
+.md-project-dot.is-note { background: #b98b4f; }
+.md-project-dot.is-web { background: #5fb37a; }
+.md-project-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-project-row-meta { flex: none; color: var(--ink3); font-size: 11.5px; }
+.md-project-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--ink3); }
+.md-project-empty-actions { display: flex; gap: 8px; }
 .md-rail-list { display: flex; flex-direction: column; gap: 1px; }
 .md-rail-row { display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 6px 0 2px; border-radius: 8px; cursor: pointer; color: var(--ink2); font-size: 12.5px; }
 .md-rail-row:hover { background: var(--hover); }
