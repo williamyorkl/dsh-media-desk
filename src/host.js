@@ -297,7 +297,7 @@ async function startClip(store, desk, id) {
     }, { undoable: false })
     try {
       const settings = await desk.settings.read()
-      const clip = await buildClip({ url: link, itemId: id, filesDir: store.filesDir, settings })
+      const clip = await buildClip({ url: link, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: item.title })
       await finish(clip, tr('剪藏完成'))
     } catch (err) {
       await finish({ status: 'error', platform, sourceUrl: link, error: err.message, fetchedAt: new Date().toISOString() }, tr('剪藏失败')).catch(() => {})

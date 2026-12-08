@@ -211,7 +211,7 @@ async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings) {
  * @param {{url: string, itemId: string, filesDir: string, settings: object}} input
  * @returns {Promise<object>} 可直接存进 item.clip 的记录
  */
-export async function buildClip({ url, itemId, filesDir, settings }) {
+export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '' }) {
   const platform = platformOf(url)
   const dir = join(tmpdir(), `desk-clip-${itemId}-${Date.now()}`)
   await mkdir(dir, { recursive: true })
@@ -230,7 +230,9 @@ export async function buildClip({ url, itemId, filesDir, settings }) {
         // yt-dlp 不支持这类页面（或平台不让抓）时，退回读 og 元数据，至少把文字和封面留住
         const page = await harvest(url)
         if (!page.title && !page.description) throw err
-        info = { platform: 'web', title: page.title || '', text: page.description || '', images: page.image ? [page.image] : [] }
+        // 抓不到时 og 标题常是「- YouTube」这类空壳，优先用条目自己的标题
+        const generic = !page.title || /^\s*-?\s*YouTube\s*$/.test(page.title)
+        info = { platform: 'web', title: generic && fallbackTitle ? fallbackTitle : (page.title || fallbackTitle || ''), text: page.description || '', images: page.image ? [page.image] : [] }
         media = { video: null, images: [] }
       }
     }
