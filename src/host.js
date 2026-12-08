@@ -601,6 +601,39 @@ async function route(ctx, store, desk, req, res) {
     case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
     case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5)), { force: body.force === true }))
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
+    case 'project': {
+      const state = await store.mutate(tr('项目'), (draft) => {
+        if (!Array.isArray(draft.projects)) draft.projects = []
+        const action = String(body.action || '')
+        if (action === 'add') {
+          const name = String(body.name || '').trim().slice(0, 40)
+          if (name) draft.projects.push({ id: newId('pj'), name, note: String(body.note || '').trim().slice(0, 120), createdAt: new Date().toISOString() })
+        }
+        if (action === 'update') {
+          const project = draft.projects.find(row => row.id === String(body.id || ''))
+          if (project) {
+            if (typeof body.name === 'string' && body.name.trim()) project.name = body.name.trim().slice(0, 40)
+            if (typeof body.note === 'string') project.note = body.note.trim().slice(0, 120)
+          }
+        }
+        if (action === 'remove') {
+          const projectId = String(body.id || '')
+          draft.projects = draft.projects.filter(row => row.id !== projectId)
+          for (const item of draft.items) {
+            if (Array.isArray(item.projectIds)) item.projectIds = item.projectIds.filter(entry => entry !== projectId)
+          }
+        }
+        if (action === 'assign') {
+          const item = draft.items.find(row => row.id === String(body.itemId || ''))
+          if (item) {
+            const valid = new Set(draft.projects.map(project => project.id))
+            item.projectIds = (Array.isArray(body.projectIds) ? body.projectIds : []).map(String).filter(id => valid.has(id))
+          }
+        }
+        return draft
+      }, { undoable: false })
+      return json(res, 200, { state })
+    }
     case 'tags': {
       const state = await store.mutate(tr('自定义标签'), (draft) => {
         ensureCustomTags(draft)

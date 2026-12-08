@@ -4,6 +4,7 @@ import { Card, openCapture } from './card.jsx'
 import { captureFiles, captureUrl, dispatchOps, openItem, setDesk, useDesk } from './desk.js'
 import { plural, t } from './i18n.js'
 import { Icon, IconButton, Segmented } from './ui.jsx'
+import { Rail } from './rail.jsx'
 import { MiniStamps } from './stamps.jsx'
 import { cardSize, scatterLayout } from './layout.js'
 import { relatedIdeas, relatedLayout } from './related.js'
@@ -157,7 +158,8 @@ function Scatter() {
 
   const kind = useDesk(s => s.kindFilter)
   const related = useDesk(s => s.related)
-  const roots = React.useMemo(() => items.filter(isIdea), [items])
+  const project = useDesk(s => s.projectFilter ?? null)
+  const roots = React.useMemo(() => items.filter(isIdea).filter(i => !project || (i.projectIds ?? []).includes(project)), [items, project])
   const shown = React.useMemo(() => roots.filter(i => kind === 'all' || displayItem(i).kind === kind), [roots, kind])
   const rootKey = roots.map(i => `${i.id}:${i.pos ? `${i.pos.x},${i.pos.y}` : ''}:${i.production?.cover?.src ?? ''}`).join('|')
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -414,9 +416,11 @@ function Feed() {
   const items = useDesk(s => s.state.items)
   const kind = useDesk(s => s.kindFilter)
   const related = useDesk(s => s.related)
+  const project = useDesk(s => s.projectFilter ?? null)
   const rank = id => (related ? related.ids.indexOf(id) : -1)
   const sorted = React.useMemo(() => items
     .filter(i => isIdea(i) && (kind === 'all' || displayItem(i).kind === kind))
+    .filter(i => !project || (i.projectIds ?? []).includes(project))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     // 有相关的灵感时排在最前面，按相关程度
     .sort((a, b) => {
@@ -424,7 +428,7 @@ function Feed() {
       const rb = rank(b.id)
       return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), [items, kind, related])
+    }), [items, kind, related, project])
   return (
     <div className="md-wall-scroll">
       <div className="md-feed-hero"><Hero /></div>
@@ -448,6 +452,8 @@ export function HomeView() {
   const kind = useDesk(s => s.kindFilter)
   return (
     <div className="md-home">
+      <Rail />
+      <div className="md-home-main">
       {mode === 'feed' ? <Feed /> : <Scatter />}
       <div className="md-dockbar" role="toolbar" aria-label={t('灵感视图')}>
         <Segmented
@@ -464,6 +470,7 @@ export function HomeView() {
         </div>
         <span className="md-dockbar-sep" />
         <button type="button" className="md-round is-primary" aria-label={t('记下灵感')} title={t('记下灵感')} onClick={() => openCapture('text')}><Icon name="plus" size={18} /></button>
+      </div>
       </div>
     </div>
   )
