@@ -1,6 +1,6 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
-import { analyzeItem, fetchClip, loadDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, fetchClip, loadDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
@@ -58,6 +58,20 @@ export function ClipTile({ item, open, onToggle }) {
   const [insight, setInsight] = React.useState(item.insight ?? null)
   const [analyzing, setAnalyzing] = React.useState(false)
   const [transcribing, setTranscribing] = React.useState(false)
+  const projects = useDesk(s => s.state?.projects ?? [])
+  const [picked, setPicked] = React.useState([])
+  const [pickOpen, setPickOpen] = React.useState(false)
+  React.useEffect(() => { setPicked(item.projectIds ?? []) }, [item.projectIds])
+  const toggleProject = async (projectId) => {
+    const next = picked.includes(projectId) ? picked.filter(id => id !== projectId) : [...picked, projectId]
+    setPicked(next)
+    try {
+      await assignProjects(item.id, next)
+      loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
   const [limit, setLimit] = React.useState(item.insight?.count ?? 5)
   const videoRef = React.useRef(null)
   const seek = (start) => {
@@ -109,6 +123,9 @@ export function ClipTile({ item, open, onToggle }) {
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
         {clip?.stage === 'transcribing' ? <span className="md-tile-meta md-shimmer">{t('转写中…')}</span> : null}
+        <button type="button" className={`md-btn is-small ${picked.length ? 'is-on' : ''}`} onClick={() => setPickOpen(open => !open)}>
+          <Icon name="branch" size={13} />{picked.length ? t('项目 {n}', { n: picked.length }) : t('归入项目')}
+        </button>
         <span className="md-grow" />
         {clip?.video && !transcript && !running ? (
           <button type="button" className="md-btn is-small" disabled={transcribing} onClick={async () => {
@@ -135,6 +152,17 @@ export function ClipTile({ item, open, onToggle }) {
         ) : null}
         <IconButton icon={open ? 'close' : 'expand'} label={open ? t('收起') : t('放大')} onClick={onToggle} />
       </header>
+
+      {pickOpen ? (
+        <div className="md-project-picker">
+          {projects.length ? projects.map(project => (
+            <label key={project.id} className={`md-project-option ${picked.includes(project.id) ? 'is-on' : ''}`}>
+              <input type="checkbox" checked={picked.includes(project.id)} onChange={() => toggleProject(project.id)} />
+              <span>{project.name}</span>
+            </label>
+          )) : <span className="md-clip-muted">{t('还没有项目，去首页左侧新建一个')}</span>}
+        </div>
+      ) : null}
 
       <div className="md-clip-body">
         <div className="md-clip-media"><Media clip={clip} running={running} failed={failed} videoRef={videoRef} /></div>

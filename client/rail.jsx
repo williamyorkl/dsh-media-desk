@@ -1,0 +1,105 @@
+// 首页左侧栏：灵感（全部）和项目同级并列；项目展开后级联显示它下面的灵感。
+import React from 'react'
+import { loadDesk, openItem, projectAdd, projectRemove, projectUpdate, setDesk, toast, useDesk } from './desk.js'
+import { t } from './i18n.js'
+import { Icon } from './ui.jsx'
+import { isIdea } from './util.js'
+
+export function Rail() {
+  const projects = useDesk(s => s.state?.projects ?? [])
+  const items = useDesk(s => s.state?.items ?? [])
+  const active = useDesk(s => s.projectFilter ?? null)
+  const [expanded, setExpanded] = React.useState(null)
+  const [adding, setAdding] = React.useState(false)
+  const [draft, setDraft] = React.useState('')
+  const [editing, setEditing] = React.useState(null)
+  const [editName, setEditName] = React.useState('')
+  const [busy, setBusy] = React.useState(false)
+
+  const roots = items.filter(isIdea)
+  const membersOf = id => roots
+    .filter(row => (row.projectIds ?? []).includes(id))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || String(a.title).localeCompare(String(b.title), 'zh'))
+
+  const run = async (fn) => {
+    setBusy(true)
+    try {
+      await fn()
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const create = () => run(async () => {
+    if (!draft.trim()) return
+    await projectAdd(draft.trim())
+    setDraft('')
+    setAdding(false)
+  })
+
+  return (
+    <aside className="md-rail" aria-label={t('灵感与项目')}>
+      <button type="button" className={`md-rail-all ${active === null ? 'is-on' : ''}`} onClick={() => setDesk({ projectFilter: null })}>
+        <Icon name="scatter" size={14} />
+        <span>{t('全部灵感')}</span>
+        <b>{roots.length}</b>
+      </button>
+
+      <div className="md-rail-head">
+        <span>{t('项目')}</span>
+        <button type="button" className="md-rail-add" aria-label={t('新建项目')} onClick={() => setAdding(true)}><Icon name="plus" size={13} /></button>
+      </div>
+
+      {adding ? (
+        <form className="md-rail-new" onSubmit={event => { event.preventDefault(); create() }}>
+          <input autoFocus value={draft} onChange={event => setDraft(event.target.value)} placeholder={t('项目名，例如 龙与中世纪')}
+            onKeyDown={event => { if (event.key === 'Escape') { setAdding(false); setDraft('') } }} />
+          <button type="submit" className="md-rail-ok" disabled={busy || !draft.trim()}>{t('建')}</button>
+        </form>
+      ) : null}
+
+      {projects.length === 0 ? <p className="md-rail-empty">{t('还没有项目。项目可以是一个账号、一个系列，也可以是一条想试水的方向。')}</p> : null}
+
+      <div className="md-rail-list">
+        {projects.map(project => {
+          const members = membersOf(project.id)
+          const open = expanded === project.id
+          return (
+            <div key={project.id} className={`md-rail-project ${active === project.id ? 'is-on' : ''}`}>
+              {editing === project.id ? (
+                <form className="md-rail-new" onSubmit={event => { event.preventDefault(); run(async () => { await projectUpdate(project.id, { name: editName }); setEditing(null) }) }}>
+                  <input autoFocus value={editName} onChange={event => setEditName(event.target.value)} onBlur={() => setEditing(null)} />
+                </form>
+              ) : (
+                <div className="md-rail-row" onClick={() => setDesk({ projectFilter: active === project.id ? null : project.id })}>
+                  <button type="button" className="md-rail-caret" aria-label={t('展开')} onClick={event => { event.stopPropagation(); setExpanded(open ? null : project.id) }}>
+                    <Icon name={open ? 'chevD' : 'chevR'} size={12} />
+                  </button>
+                  <span className="md-rail-name" onDoubleClick={event => { event.stopPropagation(); setEditing(project.id); setEditName(project.name) }}>{project.name}</span>
+                  <b>{members.length}</b>
+                  <button type="button" className="md-rail-del" aria-label={t('删除项目')} disabled={busy} onClick={event => {
+                    event.stopPropagation()
+                    run(async () => { await projectRemove(project.id) })
+                  }}><Icon name="trash" size={12} /></button>
+                </div>
+              )}
+              {open ? (
+                <div className="md-rail-items">
+                  {members.length === 0 ? <span className="md-rail-item-empty">{t('还没有灵感')}</span> : members.map(item => (
+                    <button type="button" key={item.id} className="md-rail-item" onClick={() => openItem(item.id)} title={item.title}>
+                      <span>{item.title || t('未命名')}</span>
+                      <small>{new Date(item.createdAt).toLocaleDateString('zh-CN')}</small>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+    </aside>
+  )
+}

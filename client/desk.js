@@ -7,7 +7,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
-  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null,
+  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null, projectFilter: null,
   live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()
@@ -154,6 +154,22 @@ export function startClip(id) {
 
 export function analyzeItem(id, limit = 5, force = true) {
   return request('analyze', { id, limit, force })
+}
+
+export function projectAdd(name, note = '') {
+  return request('project', { action: 'add', name, note })
+}
+
+export function projectUpdate(id, patch) {
+  return request('project', { action: 'update', id, ...patch })
+}
+
+export function projectRemove(id) {
+  return request('project', { action: 'remove', id })
+}
+
+export function assignProjects(itemId, projectIds) {
+  return request('project', { action: 'assign', itemId, projectIds })
 }
 
 export function transcribeItem(id) {
