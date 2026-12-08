@@ -152,8 +152,8 @@ export function startClip(id) {
   return request('clip', { id })
 }
 
-export function analyzeItem(id, limit = 5) {
-  return request('analyze', { id, limit })
+export function analyzeItem(id, limit = 5, force = true) {
+  return request('analyze', { id, limit, force })
 }
 
 export function transcribeItem(id) {

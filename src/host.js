@@ -272,7 +272,7 @@ async function addFromUrl(ctx, store, desk, body) {
     return { receipts, errors, id: receipts[0]?.target, state: draft }
   })
   // 收藏完顺手把原内容剪进来，失败不影响收藏本身
-  if (result.id) startClip(store, desk, result.id).catch(() => {})
+  if (result.id) startClip(ctx, store, desk, result.id).catch(() => {})
   return result
 }
 
@@ -280,11 +280,13 @@ async function addFromUrl(ctx, store, desk, body) {
  * 灵感分析：这条素材值什么、能挂到哪些已有灵感、能长成什么新选题，顺便归类。
  * 模型失败时退回关键词匹配，至少把标签打上。
  */
-async function analyzeItem(ctx, store, desk, id, limit = 5) {
+async function analyzeItem(ctx, store, desk, id, limit = 5, { force = false } = {}) {
   if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
   const state = await store.read()
   const item = state.items.find(row => row.id === id)
   if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  const recent = item.insight?.at ? Date.now() - Date.parse(item.insight.at) : Infinity
+  if (!force && item.insight && recent < 180_000) return { insight: item.insight, state }
   if (!(state.customTags ?? []).length) {
     await store.mutate(tr('初始化自定义标签'), (draft) => (ensureCustomTags(draft), draft), { undoable: false })
   }
@@ -369,7 +371,7 @@ async function transcribeItem(ctx, store, desk, id) {
 }
 
 /** 启动一次剪藏：先把状态写成 running，下载和上传在后台跑，前端轮询。 */
-async function startClip(store, desk, id) {
+async function startClip(ctx, store, desk, id) {
   if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
   if (desk.clips.has(id)) return { started: false, running: true }
   const state = await store.read()
@@ -404,8 +406,14 @@ async function startClip(store, desk, id) {
     }, { undoable: false })
     try {
       const settings = await desk.settings.read()
-      const clip = await buildClip({ url: link, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: item.title })
+      const clip = await buildClip({
+        url: link, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: item.title,
+        // 原视频先落库，用户能立刻看；转写在后面继续
+        onStage: partial => finish(partial, tr('剪藏：原视频就绪')),
+      })
       await finish(clip, tr('剪藏完成'))
+      // 逐字稿就绪后自动拆解（打开时不用再等）
+      await analyzeItem(ctx, store, desk, id, 5).catch(() => {})
     } catch (err) {
       await finish({ status: 'error', platform, sourceUrl: link, error: err.message, fetchedAt: new Date().toISOString() }, tr('剪藏失败')).catch(() => {})
     } finally {
@@ -590,8 +598,8 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, { src: `media-desk/files/${name}` })
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
-    case 'clip': return json(res, 200, await startClip(store, desk, String(body.id || '')))
-    case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5))))
+    case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
+    case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5)), { force: body.force === true }))
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
     case 'tags': {
       const state = await store.mutate(tr('自定义标签'), (draft) => {
