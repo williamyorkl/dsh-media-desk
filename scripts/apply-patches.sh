@@ -24,9 +24,10 @@ if [ ${#patches[@]} -eq 0 ]; then
   exit 1
 fi
 
-if [ -d .git ] && [ -n "$(git status --porcelain)" ]; then
+# 只拦已跟踪文件的改动；未跟踪文件（例如刚拷进来的补丁本身）不影响 git apply
+if [ -d .git ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "工作区有未提交的改动，先提交或 stash 再套补丁" >&2
-  git status --short >&2
+  git status --short --untracked-files=no >&2
   exit 1
 fi
 
