@@ -108,6 +108,7 @@ export function ClipTile({ item, open, onToggle }) {
       <header className="md-tile-head">
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
+        {clip?.stage === 'transcribing' ? <span className="md-tile-meta md-shimmer">{t('转写中…')}</span> : null}
         <span className="md-grow" />
         {clip?.video && !transcript && !running ? (
           <button type="button" className="md-btn is-small" disabled={transcribing} onClick={async () => {

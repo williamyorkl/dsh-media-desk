@@ -233,7 +233,7 @@ async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings) {
  * @param {{url: string, itemId: string, filesDir: string, settings: object}} input
  * @returns {Promise<object>} 可直接存进 item.clip 的记录
  */
-export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '' }) {
+export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '', onStage }) {
   const platform = platformOf(url)
   const dir = join(tmpdir(), `desk-clip-${itemId}-${Date.now()}`)
   await mkdir(dir, { recursive: true })
@@ -267,14 +267,6 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
     if (media.video) {
       video = await shrink(media.video)
       cover = await poster(video, dir)
-      // 有视频就先把逐字稿转出来，后面的拆解用它而不是只用标题
-      if (clipSettings.asr.enabled) {
-        try {
-          transcript = await transcribe(video, { dir, model: clipSettings.asr.model, lang: clipSettings.asr.lang })
-        } catch (err) {
-          transcriptError = err.message
-        }
-      }
     } else if (imageFiles.length === 0 && info.thumbnail) {
       // 只有缩略图时把它当封面，正文还能看
       imageFiles.push(info.thumbnail)
@@ -286,17 +278,39 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       : clipSettings.storage === 'qiniu'
         ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings)
         : await storeLocal({ video, cover, imageFiles }, itemId, filesDir)
-    return {
-      status: 'done',
+
+    // 第一步（下载→压缩→上传）完成后先落一次，让视频能马上看
+    const base = {
+      status: 'running',
+      stage: video && clipSettings.asr.enabled ? 'transcribing' : 'done',
       platform: info.platform ?? platform,
       sourceUrl: url,
       title: info.title || '',
       text: info.text || '',
       socialTags: info.socialTags ?? topicsOf(info.text),
+      ...stored,
+    }
+    if (onStage) {
+      try {
+        await onStage(base)
+      } catch {}
+    }
+
+    // 第二步：本地转写
+    if (video && clipSettings.asr.enabled) {
+      try {
+        transcript = await transcribe(video, { dir, model: clipSettings.asr.model, lang: clipSettings.asr.lang })
+      } catch (err) {
+        transcriptError = err.message
+      }
+    }
+    return {
+      ...base,
+      status: 'done',
+      stage: 'done',
       ...(transcript ? { transcript } : {}),
       ...(transcriptError ? { transcriptError } : {}),
       fetchedAt: new Date().toISOString(),
-      ...stored,
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})
