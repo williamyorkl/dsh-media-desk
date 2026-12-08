@@ -147,7 +147,8 @@ async function qiniuUpload(file, key, clipSettings) {
   const { stdout } = await exec('qn', args)
   const url = JSON.parse(stdout)?.data?.url
   if (!url) throw new Error('七牛没返回访问地址')
-  return url
+  // 七牛测试域名（*.gdipper.com）没有证书，只能用 http；自定义域名保持 https
+  return /(^|\.)gdipper\.com(:\d+)?\//.test(url) ? url.replace(/^https:/, 'http:') : url
 }
 
 function storageOf(settings) {
