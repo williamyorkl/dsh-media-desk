@@ -7,7 +7,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
-  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, selectMode: false, selection: [],
+  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: true, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
   live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()
@@ -177,6 +177,30 @@ export function assignBulk(itemIds, { projectId, mode }) {
 
 export function projectPin(id, pinned) {
   return request('project', { action: 'pin', id, pinned })
+}
+
+export function postAdd(projectId, title) {
+  return request('post', { action: 'add', projectId, title })
+}
+
+export function postUpdate(id, patch) {
+  return request('post', { action: 'update', id, ...patch })
+}
+
+export function postRemove(id) {
+  return request('post', { action: 'remove', id })
+}
+
+export function postLink(id, inspirationIds) {
+  return request('post', { action: 'link', id, inspirationIds })
+}
+
+export function postAnnotate(id, annotation) {
+  return request('post', { action: 'annotate', id, ...annotation })
+}
+
+export function postUnannotate(id, annotationId) {
+  return request('post', { action: 'unannotate', id, annotationId })
 }
 
 export function projectAdd(name, note = '') {

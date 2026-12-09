@@ -126,6 +126,63 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-rail-new input { flex: 1; min-width: 0; height: 26px; border-radius: 6px; border: .5px solid var(--line-strong); background: var(--card); color: var(--ink); font-size: 12px; padding: 0 6px; }
 .md-rail-ok { border: 0; border-radius: 6px; background: var(--primary); color: var(--on-primary); font-size: 11.5px; padding: 0 8px; cursor: pointer; }
 .md-rail-empty { margin: 4px 8px; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
+.md-page-row { position: absolute; inset: 0; display: flex; }
+.md-page-body { position: relative; flex: 1; min-width: 0; }
+.md-back { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--ink3); font-size: 12px; cursor: pointer; }
+.md-back:hover { color: var(--ink); background: var(--hover); }
+.md-post-grid { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.md-post-card { position: relative; display: flex; flex-direction: column; border-radius: 14px; background: var(--card); box-shadow: var(--dsw-elevation-soft); overflow: hidden; }
+.md-post-open { flex: 1; display: flex; flex-direction: column; gap: 6px; padding: 14px 14px 12px; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.md-post-open b { font-size: 14px; line-height: 20px; font-weight: 500; }
+.md-post-open p { margin: 0; color: var(--ink3); font-size: 12px; line-height: 18px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.md-post-meta { display: flex; gap: 8px; align-items: baseline; margin-top: auto; padding-top: 8px; color: var(--ink3); font-size: 11px; }
+.md-post-date { margin-left: auto; }
+.md-post-del { position: absolute; top: 8px; right: 8px; display: flex; padding: 4px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--ink3); cursor: pointer; opacity: 0; }
+.md-post-card:hover .md-post-del { opacity: 1; }
+.md-post-del:hover { color: var(--ink); }
+.md-post-view { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.md-post-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 16px 10px; border-bottom: .5px solid var(--line); }
+.md-post-title { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font-size: 18px; font-weight: 500; outline: none; padding: 2px 4px; border-radius: 6px; }
+.md-post-title:hover, .md-post-title:focus { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.md-post-stats { flex: none; color: var(--ink3); font-size: 11.5px; }
+.md-post-trash { flex: none; display: flex; padding: 5px; border: 0; border-radius: 6px; background: none; color: var(--ink3); cursor: pointer; }
+.md-post-trash:hover { color: var(--ink); background: var(--hover); }
+.md-post-main { flex: 1; min-height: 0; display: flex; }
+.md-post-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 18px 18px; }
+.md-post-tip { flex: none; margin: 0 0 8px; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
+.md-post-draft { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; outline: none; background: none; color: var(--ink); font-size: 15px; line-height: 30px; font-family: var(--serif); letter-spacing: .01em; }
+.md-post-draft::placeholder { color: var(--ink3); }
+.md-post-side { flex: none; width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: .5px solid var(--line); background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
+.md-post-tabs { flex: none; display: flex; gap: 2px; padding: 8px 10px 0; }
+.md-post-tabs button { flex: 1; height: 28px; border: 0; border-radius: 7px 7px 0 0; background: none; color: var(--ink3); font-size: 12px; cursor: pointer; }
+.md-post-tabs button.is-on { background: var(--card); color: var(--ink); }
+.md-post-tabs b { font-weight: 500; opacity: .6; }
+.md-post-refs, .md-post-marks { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+.md-post-ref { display: flex; flex-direction: column; }
+.md-post-ref-head { display: flex; align-items: center; gap: 6px; padding: 6px 7px; border: 0; border-radius: 7px; background: none; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer; }
+.md-post-ref-head:hover { background: var(--hover); }
+.md-post-ref-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-post-ref-head small { flex: none; color: var(--ink3); font-size: 10.5px; }
+.md-post-ref-body { display: flex; flex-direction: column; gap: 3px; padding: 2px 0 6px 20px; }
+.md-post-ref-open { align-self: flex-start; border: 0; background: none; color: var(--primary); font-size: 11px; cursor: pointer; padding: 2px 4px; }
+.md-post-seg { display: flex; gap: 6px; align-items: flex-start; padding: 3px 4px; border-radius: 6px; font-size: 11.5px; line-height: 17px; color: var(--ink2); }
+.md-post-seg:hover { background: var(--hover); }
+.md-post-seg-time { flex: none; border: 0; border-radius: 5px; padding: 0 5px; height: 18px; background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--ink); font-size: 10.5px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.md-post-seg-time:hover { background: color-mix(in srgb, var(--primary) 28%, transparent); }
+.md-post-ref-empty { margin: 0; padding: 4px 6px; color: var(--ink3); font-size: 11px; line-height: 17px; }
+.md-post-add { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: .5px solid var(--line); }
+.md-post-add input { height: 28px; border-radius: 7px; border: .5px solid var(--line-strong); background: var(--card); color: var(--ink); font-size: 11.5px; padding: 0 7px; outline: none; }
+.md-post-add-list { display: flex; flex-direction: column; gap: 1px; max-height: 200px; overflow: auto; }
+.md-post-add-list button { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink2); font-size: 11.5px; text-align: left; cursor: pointer; }
+.md-post-add-list button:hover { background: var(--hover); color: var(--ink); }
+.md-post-add-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-post-add-list small { flex: none; color: var(--ink3); font-size: 10.5px; }
+.md-post-mark { display: flex; align-items: flex-start; gap: 4px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.md-post-mark-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.md-post-mark-main b { font-weight: 500; font-size: 12px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-post-mark-main small { color: var(--ink3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-post-mark-del { flex: none; display: flex; padding: 6px; border: 0; background: none; color: var(--ink3); cursor: pointer; }
+.md-post-mark-del:hover { color: var(--ink); }
 .md-project { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 22px; overflow: hidden; }
 .md-project-head { flex: none; display: flex; align-items: flex-end; gap: 14px; }
 .md-project-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }

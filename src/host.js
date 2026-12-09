@@ -690,6 +690,7 @@ async function route(ctx, store, desk, req, res) {
           for (const item of draft.items) {
             if (Array.isArray(item.projectIds)) item.projectIds = item.projectIds.filter(entry => entry !== projectId)
           }
+          if (Array.isArray(draft.posts)) draft.posts = draft.posts.filter(post => post.projectId !== projectId)
         }
         if (action === 'assign') {
           const valid = new Set(draft.projects.map(project => project.id))
@@ -715,6 +716,74 @@ async function route(ctx, store, desk, req, res) {
         return draft
       }, { undoable: false })
       return json(res, 200, { state })
+    }
+    case 'post': {
+      const action = String(body.action || '')
+      const now = new Date().toISOString()
+      let createdId = null
+      const state = await store.mutate(tr('帖子'), (draft) => {
+        if (!Array.isArray(draft.posts)) draft.posts = []
+        const post = draft.posts.find(row => row.id === String(body.id || ''))
+        if (action === 'add') {
+          const projectId = String(body.projectId || '')
+          if (!draft.projects?.some(row => row.id === projectId)) return draft
+          const id = newId('po')
+          draft.posts.push({
+            id,
+            projectId,
+            title: String(body.title || '').trim().slice(0, 80) || tr('未命名帖子'),
+            draft: '',
+            inspirationIds: [],
+            annotations: [],
+            createdAt: now,
+            updatedAt: now,
+          })
+          createdId = id
+        }
+        if (post) {
+          if (action === 'update') {
+            if (typeof body.title === 'string' && body.title.trim()) post.title = body.title.trim().slice(0, 80)
+            if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
+            post.updatedAt = now
+          }
+          if (action === 'link') {
+            const valid = new Set((draft.items ?? []).map(row => row.id))
+            const ids = Array.isArray(body.inspirationIds) ? body.inspirationIds.map(String).filter(id => valid.has(id)) : post.inspirationIds
+            post.inspirationIds = [...new Set(ids)]
+            post.updatedAt = now
+          }
+          if (action === 'annotate') {
+            const inspirationId = String(body.inspirationId || '')
+            const item = (draft.items ?? []).find(row => row.id === inspirationId)
+            if (item) {
+              post.annotations = Array.isArray(post.annotations) ? post.annotations : []
+              post.annotations.push({
+                id: newId('an'),
+                inspirationId,
+                quote: String(body.quote || '').slice(0, 400),
+                point: Number.isFinite(Number(body.point)) ? Math.max(0, Math.round(Number(body.point))) : 0,
+                segmentStart: Number.isFinite(Number(body.segmentStart)) ? Number(body.segmentStart) : null,
+                segmentEnd: Number.isFinite(Number(body.segmentEnd)) ? Number(body.segmentEnd) : null,
+                segmentText: String(body.segmentText || '').slice(0, 400),
+                note: String(body.note || '').slice(0, 120),
+                createdAt: now,
+              })
+              post.updatedAt = now
+            }
+          }
+          if (action === 'unannotate') {
+            const annotationId = String(body.annotationId || '')
+            post.annotations = (post.annotations ?? []).filter(row => row.id !== annotationId)
+            post.updatedAt = now
+          }
+        }
+        if (action === 'remove' && post) {
+          draft.posts = draft.posts.filter(row => row.id !== post.id)
+        }
+        return draft
+      }, { undoable: action !== 'update' })
+      const posts = state.posts ?? []
+      return json(res, 200, { state, posts, id: createdId })
     }
     case 'tags': {
       const state = await store.mutate(tr('自定义标签'), (draft) => {

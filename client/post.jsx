@@ -1,0 +1,251 @@
+// 帖子页：左边是我的草稿（演讲稿），右边是关联的灵感和标注。
+// 侧栏保持显示，方便随时切项目/回灵感墙。
+import React from 'react'
+import { Rail } from './rail.jsx'
+import { loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
+import { t } from './i18n.js'
+import { Icon } from './ui.jsx'
+
+const mmss = (seconds) => {
+  const total = Math.max(0, Math.round(Number(seconds) || 0))
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+function segmentList(item) {
+  const rows = item?.clip?.transcript?.segments ?? []
+  return rows.filter(row => row?.text).slice(0, 40)
+}
+
+export function PostView() {
+  const posts = useDesk(s => s.state?.posts) ?? []
+  const items = useDesk(s => s.state?.items) ?? []
+  const projects = useDesk(s => s.state?.projects) ?? []
+  const postId = useDesk(s => s.postId)
+  const post = posts.find(row => row.id === postId)
+  const project = projects.find(row => row.id === post?.projectId)
+
+  const [title, setTitle] = React.useState(post?.title ?? '')
+  const [draft, setDraft] = React.useState(post?.draft ?? '')
+  const [tab, setTab] = React.useState('refs')
+  const [openRef, setOpenRef] = React.useState(null)
+  const [picker, setPicker] = React.useState('')
+  const [sel, setSel] = React.useState({ start: 0, end: 0, text: '' })
+  const [busy, setBusy] = React.useState(false)
+  const areaRef = React.useRef(null)
+  const timer = React.useRef(null)
+
+  React.useEffect(() => {
+    setTitle(post?.title ?? '')
+    setDraft(post?.draft ?? '')
+  }, [post?.id])
+
+  // 输入后 900ms 存一次；失焦再兜一次
+  const queueSave = (patch) => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      postUpdate(post.id, patch).then(() => loadDesk()).catch(() => {})
+    }, 900)
+  }
+  const flush = () => {
+    clearTimeout(timer.current)
+    postUpdate(post.id, { title, draft }).then(() => loadDesk()).catch(() => {})
+  }
+  React.useEffect(() => () => {
+    clearTimeout(timer.current)
+    if (post?.id) postUpdate(post.id, { title, draft }).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post?.id])
+
+  if (!post) {
+    return (
+      <div className="md-page-row">
+        <Rail />
+        <div className="md-page-body"><div className="md-page"><p className="md-muted">{t('这个帖子不存在，可能已经被删除了。')}</p></div></div>
+      </div>
+    )
+  }
+
+  const refs = (post.inspirationIds ?? []).map(id => items.find(row => row.id === id)).filter(Boolean)
+  const candidates = items.filter(row => !refs.some(ref => ref.id === row.id) && ((row.projectIds ?? []).includes(post.projectId) || row.clip?.transcript))
+  const annotations = post.annotations ?? []
+
+  const captureSel = () => {
+    const area = areaRef.current
+    if (!area) return
+    setSel({ start: area.selectionStart, end: area.selectionEnd, text: draft.slice(area.selectionStart, area.selectionEnd) })
+  }
+
+  const annotate = async (item, segment) => {
+    setBusy(true)
+    try {
+      await postAnnotate(post.id, {
+        inspirationId: item.id,
+        segmentStart: segment.start,
+        segmentEnd: segment.end,
+        segmentText: segment.text,
+        quote: sel.text,
+        point: sel.start,
+      })
+      await loadDesk()
+      toast(sel.text ? t('已标注给选中的文字') : t('已标注在光标处'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const jump = (annotation) => {
+    const area = areaRef.current
+    if (!area) return
+    const point = annotation.point ?? 0
+    const quote = annotation.quote || ''
+    // 草稿可能改过，先按锚点找，找不到再全文找引用的原句
+    let start = point
+    if (quote && draft.slice(point, point + quote.length) !== quote) {
+      const index = draft.indexOf(quote)
+      if (index >= 0) start = index
+    }
+    area.focus()
+    area.setSelectionRange(start, start + (quote.length || 0))
+    const ratio = draft.length ? start / draft.length : 0
+    area.scrollTop = Math.max(0, ratio * area.scrollHeight - area.clientHeight / 2)
+  }
+
+  const toggleRef = async (id) => {
+    const ids = refs.some(ref => ref.id === id) ? refs.filter(ref => ref.id !== id).map(ref => ref.id) : [...refs.map(ref => ref.id), id]
+    try {
+      await postLink(post.id, ids)
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
+  const removePost = async () => {
+    try {
+      await postRemove(post.id)
+      await loadDesk()
+      setDesk({ view: 'project', projectId: post.projectId })
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
+  return (
+    <div className="md-page-row">
+      <Rail />
+      <div className="md-page-body">
+        <div className="md-post-view">
+          <header className="md-post-head">
+            <button type="button" className="md-back" onClick={() => setDesk({ view: 'project', projectId: post.projectId })}>
+              <Icon name="chevL" size={14} />{project?.name ?? t('项目')}
+            </button>
+            <input
+              className="md-post-title"
+              value={title}
+              onChange={event => { setTitle(event.target.value); queueSave({ title: event.target.value }) }}
+              onBlur={flush}
+              placeholder={t('帖子标题')}
+            />
+            <span className="md-post-stats">{t('{n} 条灵感', { n: refs.length })} · {t('{n} 处标注', { n: annotations.length })}</span>
+            <button type="button" className="md-post-trash" aria-label={t('删除帖子')} onClick={removePost}><Icon name="trash" size={14} /></button>
+          </header>
+
+          <div className="md-post-main">
+            <div className="md-post-editor">
+              <p className="md-post-tip">{t('语音输入或直接打字。要引用素材时：先在草稿里选中文字（或放光标），再点右边片段的「引用」。')}</p>
+              <textarea
+                ref={areaRef}
+                className="md-post-draft"
+                value={draft}
+                placeholder={t('在这里写你的演讲稿……')}
+                onChange={event => { setDraft(event.target.value); queueSave({ draft: event.target.value }) }}
+                onBlur={flush}
+                onSelect={captureSel}
+                onClick={captureSel}
+                onKeyUp={captureSel}
+              />
+            </div>
+
+            <aside className="md-post-side">
+              <div className="md-post-tabs">
+                <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('关联的灵感')} <b>{refs.length}</b></button>
+                <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length}</b></button>
+              </div>
+
+              {tab === 'refs' ? (
+                <div className="md-post-refs">
+                  {refs.map(item => {
+                    const segments = segmentList(item)
+                    const expanded = openRef === item.id
+                    return (
+                      <section key={item.id} className="md-post-ref">
+                        <button type="button" className="md-post-ref-head" onClick={() => setOpenRef(expanded ? null : item.id)}>
+                          <Icon name={expanded ? 'chevD' : 'chevR'} size={11} />
+                          <span>{item.title}</span>
+                          <small>{segments.length ? t('{n} 段', { n: segments.length }) : item.kind}</small>
+                        </button>
+                        {expanded ? (
+                          <div className="md-post-ref-body">
+                            <button type="button" className="md-post-ref-open" onClick={() => openItem(item.id)}>{t('打开素材')}</button>
+                            {segments.length ? segments.map((segment, index) => (
+                              <div key={index} className="md-post-seg">
+                                <button type="button" className="md-post-seg-time" onClick={() => annotate(item, segment)} disabled={busy}>{segment.start !== null ? mmss(segment.start) : t('引用')}</button>
+                                <span>{segment.text}</span>
+                              </div>
+                            )) : <p className="md-post-ref-empty">{t('这条素材没有逐字稿，补一份才能按段落引用。')}</p>}
+                          </div>
+                        ) : null}
+                      </section>
+                    )
+                  })}
+
+                  <div className="md-post-add">
+                    <input value={picker} onChange={event => setPicker(event.target.value)} placeholder={t('搜索要关联的灵感')} />
+                    <div className="md-post-add-list">
+                      {candidates
+                        .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
+                        .slice(0, 20)
+                        .map(row => (
+                          <button type="button" key={row.id} onClick={() => toggleRef(row.id)}>
+                            <Icon name="plus" size={11} />
+                            <span>{row.title}</span>
+                            <small>{row.clip?.transcript?.segments?.length ? t('{n} 段', { n: row.clip.transcript.segments.length }) : row.kind}</small>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="md-post-marks">
+                  {annotations.length === 0 ? <p className="md-post-ref-empty">{t('还没有标注。选中草稿里的文字，再去「关联的灵感」里点一个时间戳。')}</p> : null}
+                  {annotations.map(annotation => {
+                    const source = items.find(row => row.id === annotation.inspirationId)
+                    const segmentTime = annotation.segmentStart !== null && annotation.segmentStart !== undefined ? mmss(annotation.segmentStart) : null
+                    return (
+                      <div key={annotation.id} className="md-post-mark">
+                        <button type="button" className="md-post-mark-main" onClick={() => jump(annotation)}>
+                          <b>{annotation.quote || annotation.segmentText || t('光标处')}</b>
+                          <small>{source?.title}{segmentTime ? ` · ${segmentTime}` : ''}</small>
+                        </button>
+                        <button type="button" className="md-post-mark-del" aria-label={t('删除标注')} onClick={async () => {
+                          try {
+                            await postUnannotate(post.id, annotation.id)
+                            await loadDesk()
+                          } catch (err) {
+                            toast(err.message, { error: true })
+                          }
+                        }}><Icon name="close" size={11} /></button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
