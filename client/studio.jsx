@@ -559,6 +559,7 @@ export function Studio() {
   const live = useDesk(s => s.live[s.focusId])
   const settings = useDesk(s => s.settings)
   const chatOpen = useDesk(s => s.studioDock)
+  const chatHidden = useDesk(s => s.studioChatHidden)
   const ref = React.useRef(null)
   const production = item?.production
   const running = production?.status === 'running'
@@ -598,7 +599,7 @@ export function Studio() {
   React.useEffect(() => { if (id && !item) closeItem() }, [id, item])
   if (!item) return null
   return (
-    <div className={`md-studio ${chatOpen ? 'chat-open' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')}>
+    <div className={`md-studio ${chatOpen ? 'chat-open' : ''} ${chatHidden ? 'is-chat-hidden' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')}>
       <div className="md-studio-chat">
         <ChatPanel
           itemId={item.id}
@@ -607,6 +608,8 @@ export function Studio() {
             <>
               <IconButton icon="chevL" label={t('返回灵感')} onClick={closeItem} />
               <h2>{t('成稿')}</h2>
+              <span style={{ flex: 1 }} />
+              <IconButton icon="chevL" label={t('收起助手')} onClick={() => setDesk({ studioChatHidden: true })} />
             </>
           )}
           top={<IdeaCard item={item} live={live} settings={settings} />}
@@ -616,6 +619,12 @@ export function Studio() {
           intro={false}
         />
       </div>
+      {chatHidden ? (
+        <button type="button" className="md-studio-rail" aria-label={t('展开助手')} title={t('展开助手')} onClick={() => setDesk({ studioChatHidden: false })}>
+          <Icon name="chevR" size={14} />
+          <span>{t('助手')}</span>
+        </button>
+      ) : null}
       <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
       <Sheet key={item.id} item={item} live={live} />
     </div>

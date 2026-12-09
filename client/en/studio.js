@@ -104,6 +104,8 @@ export const STUDIO = {
   '模型未连接': 'Model offline',
   '清空对话': 'Clear chat',
   '收起对话': 'Hide chat',
+  '收起助手': 'Hide assistant',
+  '展开助手': 'Show assistant',
   '想改什么，直接说': 'Tell me what to change',
   '记一下：地铁广告牌那句「慢一点也算到达」可以当开头': 'Note: the subway ad line “Slow still gets you there” would make a great opener',
   '接下来有什么排期？': 'What’s coming up?',
@@ -133,6 +135,8 @@ export const STUDIO = {
 
   // 成稿工作区
   '查看 {name}': 'View {name}',
+  '查看原图 {n}': 'View original image {n}',
+  '原图 {n}': 'Image {n}',
   '没画成，重画': 'Failed. Try again',
   '画这张': 'Generate image',
   '没画成': 'Failed',
