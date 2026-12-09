@@ -19,6 +19,11 @@ const THREAD_SUGGESTIONS = [
   '帮我把这一段再具体一点',
 ]
 
+/** 头部的按钮别让外面把手势当成拖窗口。 */
+function stopDrag(event) {
+  event.stopPropagation()
+}
+
 function shortTime(value) {
   const stamp = Date.parse(value ?? '')
   if (!Number.isFinite(stamp)) return ''
@@ -33,10 +38,17 @@ function firstWords(thread) {
 }
 
 /** 历史抽屉：按帖子（Collection）分组，每行标着它讨论的那一段（Section）。 */
-function ChatHistory({ collections, activePostId, activeThreadId, onPick }) {
-  if (!collections.length) return <div className="md-chat-history"><p className="md-chat-history-empty">{t('还没有讨论记录。点开草稿里的圆点就会开一次新讨论。')}</p></div>
+function ChatHistory({ collections, activePostId, activeThreadId, onPick, onClose }) {
+  const total = collections.reduce((sum, group) => sum + group.threads.length, 0)
   return (
     <div className="md-chat-history" role="region" aria-label={t('历史讨论')}>
+      <div className="md-chat-history-head">
+        <b>{t('历史讨论')}</b>
+        <small>{t('{n} 条', { n: total })}</small>
+        <span style={{ flex: 1 }} />
+        <button type="button" aria-label={t('收起历史')} onClick={onClose}><Icon name="close" size={11} /></button>
+      </div>
+      {collections.length === 0 ? <p className="md-chat-history-empty">{t('还没有讨论记录。点开草稿里的圆点就会开一次新讨论。')}</p> : null}
       {collections.map(group => (
         <section key={group.id} className="md-chat-history-group">
           <h3>
@@ -175,11 +187,15 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
 
   return (
     <div className="md-chat">
-      <header className="md-dock-head" data-window-drag="">{head}</header>
+      {/* 不用 data-window-drag：桌面端会把这里的按下当成拖窗口，按钮就点不动了 */}
+      <header className="md-dock-head">{head}</header>
       {scoped ? (
         <div className="md-thread-bar">
           <span className="md-thread-bar-sec">{scope.section ? t('第 {n} 段', { n: scope.section.index }) : t('整篇')}</span>
           <span className="md-thread-bar-quote">{scope.section?.quote || post?.title || ''}</span>
+          <button type="button" className={`md-thread-bar-hist ${historyOpen ? 'is-on' : ''}`} aria-expanded={historyOpen} onClick={() => setDesk({ chatHistory: !historyOpen })}>
+            <Icon name="clock" size={11} />{t('历史')}{threads.length ? <small>{threads.length}</small> : null}
+          </button>
           <button type="button" className="md-thread-bar-new" onClick={openNewThread}>{t('新对话')}</button>
         </div>
       ) : null}
@@ -189,6 +205,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           activePostId={scope.postId}
           activeThreadId={scope.threadId}
           onPick={pickThread}
+          onClose={() => setDesk({ chatHistory: false })}
         />
       ) : null}
       <div className="md-dock-scroll" ref={scroller} aria-live="polite">
@@ -280,9 +297,9 @@ export function ChatDock() {
               <i />{!model ? t('本地规则') : modelOk === false ? t('模型调用失败') : model}
             </span>
             <span style={{ flex: 1 }} />
-            {scoped ? <IconButton icon="clock" label={t('历史讨论')} active={historyOpen} onClick={() => setDesk({ chatHistory: !historyOpen })} /> : null}
-            {!scoped && hasChat ? <IconButton icon="refresh" label={t('清空对话')} onClick={clearChat} /> : null}
-            <IconButton icon="close" label={t('收起对话')} onClick={() => setDesk({ dockOpen: false })} />
+            {scoped ? <IconButton icon="clock" label={t('历史讨论')} active={historyOpen} onPointerDown={stopDrag} onClick={() => setDesk({ chatHistory: !historyOpen })} /> : null}
+            {!scoped && hasChat ? <IconButton icon="refresh" label={t('清空对话')} onPointerDown={stopDrag} onClick={clearChat} /> : null}
+            <IconButton icon="close" label={t('收起对话')} onPointerDown={stopDrag} onClick={() => setDesk({ dockOpen: false })} />
           </>
         )}
         top={model && modelOk === false && modelError ? <ModelAlert model={model} error={modelError} /> : null}
