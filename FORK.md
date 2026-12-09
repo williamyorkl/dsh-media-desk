@@ -94,6 +94,7 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 布局存在 `settings.layout.clipGrid`（四个模块的 x/y/w/h）和 `settings.layout.chatWidth`，
   全局共用；服务端用 `src/layout.js` 的 `normalizeClipGrid` 夹范围、丢未知模块
 - 稿面宽度 < 720px 时退回上下堆叠（不启用拖拽）
+- 素材详情不再有常驻左栏（v2.13.0）：体裁/风格/一键成稿收进稿面顶栏，助手改成点顶栏图标滑出的浮层，不占布局
 
 ## 构建与装到本地 DSH
 

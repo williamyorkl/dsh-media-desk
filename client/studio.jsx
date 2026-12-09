@@ -3,10 +3,9 @@ import React from 'react'
 import { ChatPanel } from './chat.jsx'
 import { ClipTile } from './clip.jsx'
 import { downloadCover } from './cover.js'
-import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, saveSettings, setDesk, toast, useDesk, watchProduction } from './desk.js'
+import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
-import { LAYOUT_LIMITS, clampLayoutValue } from '../src/layout.js'
-import { useDragValue } from './resize.js'
+import { LAYOUT_LIMITS } from '../src/layout.js'
 import { ReferencePanel } from './reference.jsx'
 import { Icon, IconButton } from './ui.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
@@ -55,114 +54,10 @@ function Plate({ asset, paper = false, mark = null, alt = '', onOpen, onRetry })
   )
 }
 
-/** 进度：放在对话栏里，像助手在汇报。 */
-function ProgressCard({ production, live, settings }) {
-  const running = production.status === 'running'
-  const ready = settings?.imageReady && production.withImages !== false
-  const words = textLength(production.article || live?.text || '')
-  const visuals = [production.cover, ...(production.images ?? [])].filter(Boolean)
-  const shots = production.shots ?? []
-  const count = list => list.filter(a => a.src).length
-  const planned = production.stage !== 'brief'
-  const steps = [
-    { label: t('标题和封面字'), done: planned, active: !planned },
-    { label: production.article ? t('脚本 {n} 字', { n: words, s: plural(words, '', 's') }) : words ? t('正在写 {n} 字', { n: words, s: plural(words, '', 's') }) : t('脚本'), done: Boolean(production.article), active: planned && !production.article },
-    ...(ready ? [
-      { label: t('封面和配图 {done}/{total}', { done: count(visuals), total: visuals.length || 1 + (settings?.imageCount ?? 2) }), done: planned && visuals.length > 0 && !visuals.some(isBusy), active: visuals.some(isBusy) },
-      { label: t('分镜 {done}/{total}', { done: count(shots), total: shots.length || settings?.shotCount || 6 }), done: planned && shots.length > 0 && !shots.some(isBusy), active: shots.some(isBusy) },
-    ] : []),
-  ]
-  return (
-    <div className="md-progress-card">
-      {steps.map((step, index) => (
-        <div key={index} className={`md-progress-step ${step.done ? 'is-done' : step.active && running ? 'is-active' : ''}`}>
-          <i>{step.done ? <Icon name="check" size={10} stroke={2.6} /> : null}</i>
-          <span>{step.active && running ? <span className="md-shimmer">{step.label}</span> : step.label}</span>
-        </div>
-      ))}
-      {running ? <button type="button" className="md-link-btn" onClick={() => cancelProduce(production.id)}>{t('取消')}</button> : null}
-    </div>
-  )
-}
-
-/** 灵感的正文：墙上卡片里看得见的那段，进了工作区也要在。长的先收起几行。 */
-function IdeaBody({ item, disabled }) {
-  const body = item.body ?? ''
-  const long = body.length > 90 || body.split('\n').length > 4
-  const [open, setOpen] = React.useState(false)
-  React.useEffect(() => setOpen(false), [item.id])
-  if (!body) return null
-  return (
-    <div className="md-idea-body-wrap">
-      <div className={`md-idea-body-clip ${long && !open ? 'is-clipped' : ''}`} onFocus={() => setOpen(true)}>
-        <AutoText className="md-idea-body" label={t('灵感正文')} value={body} disabled={disabled} onCommit={next => dispatchOps([{ op: 'update_item', id: item.id, body: next }], { label: t('修改正文'), silent: true })} />
-      </div>
-      {long ? <button type="button" className="md-link-btn" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? t('收起') : t('展开全文')}</button> : null}
-    </div>
-  )
-}
-
 const FORMAT_OPTIONS = [
   { id: 'script', label: '脚本', hint: '口播脚本：一句话一行，一段一段' },
   { id: 'article', label: '文章', hint: '文章：一个一个自然段' },
 ]
-
-/** 对话栏顶部：这条灵感，以及唯一的入口。 */
-function IdeaCard({ item, live, settings }) {
-  const production = item.production
-  const running = production?.status === 'running'
-  const styles = useDesk(s => s.state.styles ?? [])
-  const activeId = useDesk(s => s.state.activeStyleId)
-  const [draw, setDraw] = React.useState(null)
-  React.useEffect(() => setDraw(null), [item.id])
-  // 单次选择优先，其次沿用这条成稿上次的选择，最后取设置里的默认值
-  const withImages = draw ?? (production?.withImages !== undefined ? production.withImages : settings?.generateImages !== false)
-  const canStart = !production || !['running', 'done'].includes(production.status)
-  const format = useDesk(s => s.state.draftFormat) === 'article' ? 'article' : 'script'
-  return (
-    <div className="md-idea-card">
-      <span className="md-idea-label">{t('灵感')} · {fmtDate(item.createdAt)}</span>
-      <AutoText className="md-idea-text" label={t('灵感')} value={item.title} disabled={running} onCommit={title => dispatchOps([{ op: 'update_item', id: item.id, title }], { label: t('修改灵感'), silent: true })} />
-      <IdeaBody item={item} disabled={running} />
-      {!running ? (
-        <div className="md-style-pick" role="radiogroup" aria-label={t('体裁')}>
-          <span>{t('体裁')}</span>
-          <div className="md-format-seg">
-            {FORMAT_OPTIONS.map(option => (
-              <button type="button" key={option.id} role="radio" aria-checked={format === option.id} className={format === option.id ? 'is-on' : ''} title={t(option.hint)}
-                onClick={() => { if (format !== option.id) dispatchOps([{ op: 'set_format', format: option.id }], { label: t('切换体裁'), silent: true }) }}>{t(option.label)}</button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {!running && production?.status === 'done' && (production.format ?? 'script') !== format ? <p className="md-idea-hint">{t('这篇是按另一种体裁写的，重新成稿后生效。')}</p> : null}
-      {!running ? (
-        <label className="md-style-pick is-follow">
-          <span>{t('风格')}</span>
-          <select aria-label={t('风格')} value={activeId ?? ''} onChange={e => dispatchOps([{ op: 'set_style', id: e.target.value || null }], { label: t('切换风格'), silent: true })}>
-            <option value="">{t('默认')}</option>
-            {styles.some(style => !style.preset) ? <optgroup label={t('我的风格')}>{styles.filter(style => !style.preset).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup> : null}
-            {STYLE_CATEGORIES.map(name => <optgroup key={name} label={t(name)}>{styles.filter(style => style.preset && style.category === name).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup>)}
-          </select>
-        </label>
-      ) : null}
-      {canStart ? (
-        <div className="md-go-row">
-          <button type="button" className="md-go" onClick={() => runProduce(item.id, { withImages })}>{t('一键成稿')}</button>
-          <label className="md-go-option">
-            <input type="checkbox" checked={withImages} onChange={e => setDraw(e.target.checked)} />
-            {t('生成图片')}
-          </label>
-        </div>
-      ) : null}
-      {running ? <ProgressCard production={{ ...production, id: item.id }} live={live} settings={settings} /> : null}
-      {production?.status === 'failed' ? <p className="md-idea-hint is-error">{production.error}</p> : null}
-      {canStart && !withImages ? <p className="md-idea-hint">{t('这次只出文字版，之后仍可以单张补画。')}</p> : null}
-      {canStart && withImages && !settings?.imageReady ? <p className="md-idea-hint">{t('接入生图模型后，封面和分镜也会画好。')}<button type="button" onClick={() => setDesk({ settingsOpen: true })}>{t('去接入')}</button></p> : null}
-      {production?.notice ? <p className="md-idea-hint">{production.notice}</p> : null}
-    </div>
-  )
-}
 
 /** 视频封面：画面叠大字。没有画面时是一张渐变的纯文字封面。 */
 function Poster({ production, item, onOpen, onRetry }) {
@@ -552,6 +447,59 @@ function Sheet({ item, live }) {
   )
 }
 
+/** 稿面顶栏：返回、体裁、风格、一键成稿。左边那栏去掉后，这些只留必要的一行。 */
+function SheetBar({ item, running, chatOpen }) {
+  const production = item.production
+  const done = production?.status === 'done'
+  const styles = useDesk(s => s.state.styles ?? [])
+  const activeId = useDesk(s => s.state.activeStyleId)
+  const format = useDesk(s => s.state.draftFormat) === 'article' ? 'article' : 'script'
+  const settings = useDesk(s => s.settings)
+  const [draw, setDraw] = React.useState(null)
+  React.useEffect(() => setDraw(null), [item.id])
+  const withImages = draw ?? (production?.withImages !== undefined ? production.withImages : settings?.generateImages !== false)
+  return (
+    <div className="md-sheet-bar">
+      <IconButton icon="chevL" label={t('返回灵感')} onClick={closeItem} />
+      <span className="md-sheet-bar-title" title={item.title}>{item.title || t('未命名素材')}</span>
+      <span className="md-grow" />
+      {running ? (
+        <>
+          <span className="md-sheet-bar-status">{t('正在成稿…')}</span>
+          <button type="button" className="md-btn is-small" onClick={() => cancelProduce(item.id)}>{t('取消')}</button>
+        </>
+      ) : (
+        <>
+          <div className="md-format-seg" role="radiogroup" aria-label={t('体裁')}>
+            {FORMAT_OPTIONS.map(option => (
+              <button type="button" key={option.id} role="radio" aria-checked={format === option.id} className={format === option.id ? 'is-on' : ''} title={t(option.hint)}
+                onClick={() => { if (format !== option.id) dispatchOps([{ op: 'set_format', format: option.id }], { label: t('切换体裁'), silent: true }) }}>{t(option.label)}</button>
+            ))}
+          </div>
+          <label className="md-bar-style">
+            <Icon name="spark" size={12} />
+            <select aria-label={t('风格')} value={activeId ?? ''} onChange={e => dispatchOps([{ op: 'set_style', id: e.target.value || null }], { label: t('切换风格'), silent: true })}>
+              <option value="">{t('默认风格')}</option>
+              {styles.some(style => !style.preset) ? <optgroup label={t('我的风格')}>{styles.filter(style => !style.preset).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup> : null}
+              {STYLE_CATEGORIES.map(name => <optgroup key={name} label={t(name)}>{styles.filter(style => style.preset && style.category === name).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup>)}
+            </select>
+          </label>
+          <label className="md-go-option">
+            <input type="checkbox" checked={withImages} onChange={e => setDraw(e.target.checked)} />
+            {t('生成图片')}
+          </label>
+          {done ? null : (
+            <button type="button" className="md-btn is-primary is-small" onClick={() => runProduce(item.id, { withImages })}>
+              <Icon name="bolt" size={13} />{t('一键成稿')}
+            </button>
+          )}
+        </>
+      )}
+      <IconButton icon="chat" label={t('助手')} active={chatOpen} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))} />
+    </div>
+  )
+}
+
 const DONE_SUGGESTIONS = ['标题再短一点', '语气轻松一点', '开场再抓人一点', '封面大字更有冲击力']
 
 export function Studio() {
@@ -561,21 +509,8 @@ export function Studio() {
   const live = useDesk(s => s.live[s.focusId])
   const settings = useDesk(s => s.settings)
   const chatOpen = useDesk(s => s.studioDock)
-  const chatHidden = useDesk(s => s.studioChatHidden)
+  const chatWidth = useDesk(s => s.settings?.layout?.chatWidth) ?? LAYOUT_LIMITS.chatWidth.fallback
   const ref = React.useRef(null)
-  // 助手栏宽度：拖右边框调整，松手存进全局设置
-  const savedChat = useDesk(s => s.settings?.layout?.chatWidth) ?? LAYOUT_LIMITS.chatWidth.fallback
-  const chatGrip = useDragValue({
-    value: savedChat,
-    step: 16,
-    range: [LAYOUT_LIMITS.chatWidth.min, LAYOUT_LIMITS.chatWidth.max],
-    compute: (event) => {
-      const box = ref.current?.getBoundingClientRect()
-      if (!box) return savedChat
-      return clampLayoutValue('chatWidth', event.clientX - box.left)
-    },
-    onCommit: value => saveSettings({ layout: { chatWidth: value } }, { silent: true }),
-  })
   const production = item?.production
   const running = production?.status === 'running'
   const watching = running || [production?.cover, ...(production?.images ?? []), ...(production?.shots ?? [])].some(isBusy)
@@ -614,45 +549,29 @@ export function Studio() {
   React.useEffect(() => { if (id && !item) closeItem() }, [id, item])
   if (!item) return null
   return (
-    <div className={`md-studio ${chatOpen ? 'chat-open' : ''} ${chatHidden ? 'is-chat-hidden' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')} style={{ '--chat-w': `${chatGrip.value}px` }}>
-      <div className="md-studio-chat">
-        <ChatPanel
-          itemId={item.id}
-          threadMode={false}
-          head={(
-            <>
-              <IconButton icon="chevL" label={t('返回灵感')} onClick={closeItem} />
-              <h2>{t('成稿')}</h2>
-              <span style={{ flex: 1 }} />
-              <IconButton icon="chevL" label={t('收起助手')} onClick={() => setDesk({ studioChatHidden: true })} />
-            </>
-          )}
-          top={<IdeaCard item={item} live={live} settings={settings} />}
-          suggestions={production?.status === 'done' ? DONE_SUGGESTIONS.map(row => t(row)) : []}
-          placeholder={running ? t('正在成稿，马上就好') : production?.status === 'done' ? t('想怎么改，直接说') : t('补充点想法，或者直接说要什么')}
-          disabled={running}
-          intro={false}
-        />
+    <div className={`md-studio ${chatOpen ? 'chat-open' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')} style={{ '--chat-w': `${chatWidth}px` }}>
+      <div className="md-sheet-col">
+        <SheetBar item={item} running={running} chatOpen={chatOpen} />
+        <Sheet key={item.id} item={item} live={live} />
       </div>
-      {chatHidden ? null : (
-        <div
-          className={`md-studio-grip ${chatGrip.dragging ? 'is-dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('拖动调整助手栏宽度')}
-          tabIndex={0}
-          onPointerDown={chatGrip.onPointerDown}
-          onKeyDown={chatGrip.onKeyDown}
-        />
-      )}
-      {chatHidden ? (
-        <button type="button" className="md-studio-rail" aria-label={t('展开助手')} title={t('展开助手')} onClick={() => setDesk({ studioChatHidden: false })}>
-          <Icon name="chevR" size={14} />
-          <span>{t('助手')}</span>
-        </button>
+      {chatOpen ? (
+        <div className="md-studio-chat">
+          <ChatPanel
+            itemId={item.id}
+            threadMode={false}
+            head={(
+              <>
+                <h2>{t('助手')}</h2>
+                <span style={{ flex: 1 }} />
+                <IconButton icon="close" label={t('收起助手')} onClick={() => setDesk({ studioDock: false })} />
+              </>
+            )}
+            suggestions={production?.status === 'done' ? DONE_SUGGESTIONS.map(row => t(row)) : []}
+            placeholder={running ? t('正在成稿，马上就好') : production?.status === 'done' ? t('想怎么改，直接说') : t('补充点想法，或者直接说要什么')}
+            disabled={running}
+          />
+        </div>
       ) : null}
-      <button type="button" className="md-chat-toggle" aria-label={t('打开对话')} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))}><Icon name="chat" size={16} /></button>
-      <Sheet key={item.id} item={item} live={live} />
     </div>
   )
 }

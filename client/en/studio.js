@@ -105,6 +105,8 @@ export const STUDIO = {
   '清空对话': 'Clear chat',
   '收起对话': 'Hide chat',
   '收起助手': 'Hide assistant',
+  '默认风格': 'Default style',
+  '正在成稿…': 'Writing the draft…',
   '展开助手': 'Show assistant',
   '拖动调整宽度': 'Drag to resize',
   '拖动调整助手栏宽度': 'Drag to resize the assistant panel',
