@@ -49,3 +49,27 @@ export function useDragValue({ value, compute, onCommit, step = 0.02, range = nu
 
   return { value: live, dragging: draft !== null, onPointerDown, onKeyDown }
 }
+
+/**
+ * 量一个元素的内容宽度（扣掉左右内边距，滚动条不算），窗口和侧栏变化都能跟上。
+ * @param {React.RefObject<HTMLElement>} ref - 要量的容器。
+ * @returns {number} 宽度（px），还没挂载时是 0。
+ */
+export function useElementWidth(ref) {
+  const [width, setWidth] = React.useState(0)
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return undefined
+    const update = () => {
+      const style = getComputedStyle(el)
+      const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0)
+      setWidth(Math.max(0, el.clientWidth - padding))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}

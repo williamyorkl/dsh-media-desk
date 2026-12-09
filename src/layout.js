@@ -1,9 +1,50 @@
 // 界面比例：素材区和助手栏的宽窄，拖一下就记住，存进全局设置（所有素材共用）。
 
-/** 两条可拖的边：素材区宽度按比例（占素材区+文字区），助手栏按像素。 */
+/** 助手栏宽度（像素）的允许范围。 */
 export const LAYOUT_LIMITS = {
-  clipMedia: { min: 0.2, max: 0.65, fallback: 0.34 },
   chatWidth: { min: 240, max: 520, fallback: 320 },
+}
+
+/** 素材详情的四个模块，网格里按 id 对位。 */
+export const CLIP_MODULES = ['media', 'meta', 'transcript', 'insight']
+
+/** 默认网格：原素材在左，标题正文和逐字稿在右，拆解整行在下面。 */
+export const DEFAULT_CLIP_GRID = [
+  { i: 'media', x: 0, y: 0, w: 8, h: 12 },
+  { i: 'meta', x: 8, y: 0, w: 16, h: 6 },
+  { i: 'transcript', x: 8, y: 6, w: 16, h: 6 },
+  { i: 'insight', x: 0, y: 12, w: 24, h: 10 },
+]
+
+const GRID_BOUNDS = { x: [0, 23], y: [0, 999], w: [1, 24], h: [1, 60] }
+
+function clampInt(value, [min, max], fallback) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(max, Math.max(min, Math.round(number)))
+}
+
+/**
+ * 把存下来的网格夹回可用范围：未知模块丢掉、缺的补默认、重复的只留第一个。
+ * @param {unknown} value - 设置里存的数组。
+ * @returns {{i: string, x: number, y: number, w: number, h: number}[]} 四个模块的完整布局。
+ */
+export function normalizeClipGrid(value) {
+  const saved = new Map()
+  for (const row of Array.isArray(value) ? value : []) {
+    if (!row || typeof row !== 'object') continue
+    const id = CLIP_MODULES.includes(row.i) ? row.i : null
+    if (!id || saved.has(id)) continue
+    const fallback = DEFAULT_CLIP_GRID.find(def => def.i === id)
+    saved.set(id, {
+      i: id,
+      x: clampInt(row.x, GRID_BOUNDS.x, fallback.x),
+      y: clampInt(row.y, GRID_BOUNDS.y, fallback.y),
+      w: clampInt(row.w, GRID_BOUNDS.w, fallback.w),
+      h: clampInt(row.h, GRID_BOUNDS.h, fallback.h),
+    })
+  }
+  return DEFAULT_CLIP_GRID.map(def => saved.get(def.i) ?? { ...def })
 }
 
 /**
@@ -17,20 +58,5 @@ export function clampLayoutValue(key, value) {
   if (!limit) return null
   const number = Number(value)
   if (!Number.isFinite(number)) return null
-  const clamped = Math.min(limit.max, Math.max(limit.min, number))
-  return key === 'chatWidth' ? Math.round(clamped) : Math.round(clamped * 100) / 100
-}
-
-/**
- * 指针位置换成比例：从左边缘到指针的距离，除以可用的内容宽度。
- * @param {{left: number, width: number, clientX: number, padding?: number}} box - 容器位置和内边距。
- * @returns {number} 0–1 的比例（没算夹取，调用方要 clamp）。
- */
-export function ratioFromPointer({ left, width, clientX, padding = 0 }) {
-  const size = Number(width)
-  if (!Number.isFinite(size) || size <= 0) return 0
-  const usable = Math.max(1, size - padding * 2)
-  const ratio = (Number(clientX) - Number(left) - padding) / usable
-  if (!Number.isFinite(ratio)) return 0
-  return Math.min(1, Math.max(0, ratio))
+  return Math.round(Math.min(limit.max, Math.max(limit.min, number)))
 }

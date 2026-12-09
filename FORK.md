@@ -84,6 +84,17 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 老数据 `post.chat` 在 `migrateState` 里自动迁成一条 `th_legacy` 会话，可重复调用
 - 纯数据部分在 `src/threads.js`（前端也用），调模型的那一步在 `src/post-chat.js`
 
+## 素材详情的模块网格（v2.12.0）
+
+- 用了 `react-grid-layout`（依赖 react-draggable / react-resizable）：素材详情拆成
+  `media / meta / transcript / insight` 四个模块，可拖动、可拉右下角改大小
+- **`react-dom` 必须 alias 到 `client/shims/react-dom.js`**：RGL 会 import `flushSync`，
+  react-draggable 在传了 `nodeRef` 时不会用 `findDOMNode`；alias 掉就不会打进第二份 ReactDOM
+  （打包配置在 `scripts/build.mjs`）
+- 布局存在 `settings.layout.clipGrid`（四个模块的 x/y/w/h）和 `settings.layout.chatWidth`，
+  全局共用；服务端用 `src/layout.js` 的 `normalizeClipGrid` 夹范围、丢未知模块
+- 稿面宽度 < 720px 时退回上下堆叠（不启用拖拽）
+
 ## 构建与装到本地 DSH
 
 ```bash

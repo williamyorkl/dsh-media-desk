@@ -1,8 +1,11 @@
 // 把 client/ 打包成 DSH 的 lazy CommonJS 模块：react 留给宿主提供，CSS 内联成字符串。
 import { build, context } from 'esbuild'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+// react-grid-layout 会 import react-dom；插件里只能有宿主那一份，换成轻量 shim
+const reactDomShim = fileURLToPath(new URL('../client/shims/react-dom.js', import.meta.url))
 
 const options = {
   entryPoints: ['client/index.jsx'],
@@ -15,6 +18,7 @@ const options = {
   jsxFactory: 'React.createElement',
   jsxFragment: 'React.Fragment',
   external: ['react'],
+  alias: { 'react-dom': reactDomShim },
   loader: { '.css': 'text' },
   minify: !process.argv.includes('--watch'),
   legalComments: 'none',
