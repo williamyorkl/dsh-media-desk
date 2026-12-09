@@ -1,6 +1,6 @@
 // 侧边对话：一句话改一切。解析和执行都在 Host，这里只负责展示回执。
 import React from 'react'
-import { clearChat, getDesk, openItem, sendChat, setDesk, undo, useDesk } from './desk.js'
+import { clearChat, getDesk, openItem, sendChat, setDesk, toast, undo, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Icon, IconButton } from './ui.jsx'
 
@@ -109,7 +109,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           key={message.id}
           message={message}
           canUndoThis={message === lastBot && message.undoable}
-          onApply={scope?.postId && message.role === 'assistant' ? (text) => setDesk({ pendingRewrite: { postId: scope.postId, text, messageText: message.text, selection: scope.selection ?? null } }) : null}
+          onApply={scope?.postId && message.role === 'assistant' ? (text) => { toast(t('正在按段落重写…')); setDesk({ pendingRewrite: { postId: scope.postId, text, messageText: message.text, selection: scope.selection ?? null } }) } : null}
         />
       ))}
         {thinking ? <div className="md-msg is-bot"><span className="md-shimmer">{t('正在处理……')}</span></div> : null}
