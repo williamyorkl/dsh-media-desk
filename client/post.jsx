@@ -3,7 +3,8 @@
 import React from 'react'
 import { Rail } from './rail.jsx'
 import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
-import { locateQuote, rebaseRanges, sectionOf } from '../src/draft.js'
+import { locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
+import { threadForMark } from '../src/threads.js'
 import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
 import { createTipLinger, REF_LINGER_MS, TIP_LINGER_MS } from './tip.js'
@@ -326,14 +327,21 @@ export function PostView() {
 
   const runGenerate = async () => {
     setGenBusy(true)
+    const replacing = Boolean(draft.trim())
+    // 先把还没存的改动落库，再整篇重写：不然 900ms 的定时器会把旧草稿写回去
+    clearTimeout(timer.current)
     try {
+      await persist({ ...latest.current }).catch(() => {})
       const result = await generateDraft(post.id)
       if (result?.post) {
         setDraft(result.post.draft ?? '')
         setCites(result.post.citations ?? [])
+        setAiMarks(result.post.aiMarks ?? [])
         if (result.post.title) setTitle(result.post.title)
       }
       await loadDesk()
+      // 整篇换过：旧的 AI 标记和分节讨论都清掉了，对话从这一篇重新开始
+      if (replacing) setDesk({ chatScope: { postId: post.id, threadId: newThreadId(), section: null, selection: null }, chatHistory: false })
       toast(t('初稿已生成，含 {n} 处引用', { n: result?.post?.citations?.length ?? 0 }))
     } catch (err) {
       toast(err.message, { error: true })
@@ -397,9 +405,19 @@ export function PostView() {
     return parts
   }, [draft, markRanges, showTip, lingerTip])
 
-  const jump = (annotation) => {
+  // 正文滚到某一段并选中它：标注、AI 标记都走这一个动作
+  const reveal = (start, end) => {
     const area = areaRef.current
     if (!area) return
+    const from = Math.max(0, Math.min(Number(start) || 0, draft.length))
+    const to = Math.max(from, Math.min(Number(end) || from, draft.length))
+    area.focus()
+    area.setSelectionRange(from, to)
+    const ratio = draft.length ? from / draft.length : 0
+    area.scrollTop = Math.max(0, ratio * area.scrollHeight - area.clientHeight / 2)
+  }
+
+  const jump = (annotation) => {
     const point = annotation.point ?? 0
     const quote = String(annotation.quote || '')
     // 草稿可能改过：先按锚点，再容错定位
@@ -408,10 +426,22 @@ export function PostView() {
       const located = locateQuote(draft, quote)
       if (located) start = located.start
     }
-    area.focus()
-    area.setSelectionRange(start, start + (quote.length || 0))
-    const ratio = draft.length ? start / draft.length : 0
-    area.scrollTop = Math.max(0, ratio * area.scrollHeight - area.clientHeight / 2)
+    reveal(start, start + (quote.length || 0))
+  }
+
+  // 点 AI 标记回到产生这次改写的那次讨论（不是新开一个空会话）
+  const openMarkThread = (mark) => {
+    const section = sectionForMark(draft, mark)
+    const thread = threadForMark(post, mark, section)
+    // 区间对不上段落（比如整篇重写过）时不要乱跳位置，只把那次讨论打开
+    const resolved = section.index > 0
+    if (resolved) reveal(section.start, section.end)
+    openChatThread({
+      postId: post.id,
+      threadId: thread?.id ?? null,
+      // 对不上段落时交给后台沿用会话自己的节，别把它重新算成另一段
+      section: resolved ? section : null,
+    })
   }
 
   const toggleRef = async (id) => {
@@ -502,7 +532,7 @@ export function PostView() {
                       showTip({ left: Math.min(rect.right + 8, window.innerWidth - TIP_WIDTH - 8), top: rect.top, aiMark: dot.mark })
                     }}
                     onBlur={() => lingerTip(TIP_LINGER_MS)}
-                    onClick={() => { hideTip(); openChatThread({ postId: post.id, section: sectionOf(draft, dot.mark.start, dot.mark.end) }) }}
+                    onClick={() => { hideTip(); openMarkThread(dot.mark) }}
                   />
                 ))}
                 {hover?.aiMark ? (
@@ -512,7 +542,7 @@ export function PostView() {
                     style={{ left: hover.left, top: hover.top }}
                     onMouseEnter={keepTip}
                     onMouseLeave={() => lingerTip(TIP_LINGER_MS)}
-                    onClick={() => { hideTip(); openChatThread({ postId: post.id, section: sectionOf(draft, hover.aiMark.start, hover.aiMark.end) }) }}
+                    onClick={() => { hideTip(); openMarkThread(hover.aiMark) }}
                   >
                     <div className="md-draft-tip-head">
                       <span className="md-draft-tip-badge">AI</span>
@@ -620,6 +650,7 @@ export function PostView() {
                     }}>
                       {genBusy ? t('正在梳理…') : confirmGen ? t('确认覆盖当前草稿') : draft.trim() ? t('重新生成初稿') : t('生成初稿')}
                     </button>
+                    {confirmGen ? <small className="md-post-suggest-stat">{t('覆盖会清空这篇稿子的 AI 标记、标注和讨论记录。')}</small> : null}
                   </div>
                   {refs.map(item => {
                     const segments = segmentList(item)
@@ -667,12 +698,7 @@ export function PostView() {
                   {annotations.length === 0 ? <p className="md-post-ref-empty">{t('还没有标注。选中草稿里的文字，再去「关联的灵感」里点一个时间戳。')}</p> : null}
                   {aiMarks.map((mark, index) => (
                     <div key={`ai-${index}`} className="md-post-mark is-ai">
-                      <button type="button" className="md-post-mark-main" onClick={() => {
-                        const area = areaRef.current
-                        if (!area) return
-                        area.focus()
-                        area.setSelectionRange(mark.start, mark.end)
-                      }}>
+                      <button type="button" className="md-post-mark-main" onClick={() => openMarkThread(mark)}>
                         <b>{t('AI 讨论过的段落')}</b>
                         <small>{new Date(mark.at).toLocaleString('zh-CN')}{mark.question ? ` · ${mark.question.slice(0, 40)}` : ''}</small>
                         {mark.answer ? <em className="md-post-mark-why">{mark.answer.slice(0, 90)}</em> : null}

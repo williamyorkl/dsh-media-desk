@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, rebaseRanges } from '../src/draft.js'
+import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, overwriteDraft, rebaseRanges, sectionForMark } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -134,4 +134,70 @@ test('应用段落改写：替换区间并追加 AI 标记，引用随之重定�
   assert.equal(out.aiMarks[0].start, start)
   assert.equal(out.aiMarks[0].question, '能拓展吗')
   assert.equal(out.citations.length, 1)
+})
+
+test('AI 标记带上是哪次讨论：点标记才回得到原来的会话', () => {
+  const draft = '第一段。\n\n第二段原文。'
+  const start = draft.indexOf('第二段原文。')
+  const out = applyParagraphRewrite({
+    draft,
+    start,
+    end: start + '第二段原文。'.length,
+    paragraph: '第二段重写后的完整段落。',
+    at: '2026-12-09T00:00:00.000Z',
+    sectionId: 'sec_abc',
+    threadId: 'th_1',
+  })
+  assert.equal(out.aiMarks[0].sectionId, 'sec_abc')
+  assert.equal(out.aiMarks[0].threadId, 'th_1')
+  // 改写后的开头留着，整篇重写过、区间错位时用得上
+  assert.equal(out.aiMarks[0].paragraph, '第二段重写后的完整段落。')
+})
+
+test('标记落在哪一段：区间正常时直接返回那一段', () => {
+  const draft = '第一段。\n\n第二段。\n\n第三段。'
+  const start = draft.indexOf('第二段')
+  const sec = sectionForMark(draft, { start, end: start + 3 })
+  assert.equal(sec.index, 2)
+  assert.equal(draft.slice(sec.start, sec.end), '第二段。')
+})
+
+test('整篇重写过、区间错位时按改写后那段话的开头重新定位', () => {
+  const draft = '新的一段。\n\n改过之后的那一段话。\n\n收尾。'
+  // 旧标记的偏移跨到了别的段落里
+  const sec = sectionForMark(draft, { start: 2, end: 40, paragraph: '改过之后的那一段话。' })
+  assert.equal(sec.index, 2)
+  assert.equal(draft.slice(sec.start, sec.end), '改过之后的那一段话。')
+})
+
+test('对不上段落、也没有原文可找时如实返回 index 0，不硬套', () => {
+  const draft = '第一段。\n\n第二段。\n\n第三段。'
+  assert.equal(sectionForMark(draft, { start: 2, end: 20 }).index, 0)
+  assert.equal(sectionForMark(draft, { start: 2, end: 20, paragraph: '这篇里没有的一句话。' }).index, 0)
+})
+
+test('整篇重写：正文和引用换新，锚在旧正文上的标记、标注和讨论一起清掉', () => {
+  const post = {
+    id: 'p1',
+    title: '未命名帖子',
+    draft: '旧正文。',
+    aiMarks: [{ start: 0, end: 3 }],
+    annotations: [{ id: 'an_1' }],
+    threads: [{ id: 'th_1' }],
+    chat: [{ id: 'c1' }],
+    citations: [{ start: 0, end: 1 }],
+  }
+  const next = overwriteDraft(post, { text: '新正文。', citations: [], stats: { blocks: 1 }, title: '真标题' }, { at: '2026-12-09T00:00:00.000Z', model: 'deepseek-flash' })
+  assert.equal(next.draft, '新正文。')
+  assert.deepEqual(next.citations, [])
+  assert.deepEqual(next.aiMarks, [])
+  assert.deepEqual(next.annotations, [])
+  assert.deepEqual(next.threads, [])
+  assert.deepEqual(next.chat, [])
+  assert.equal(next.title, '真标题')
+  assert.equal(next.draftedAt, '2026-12-09T00:00:00.000Z')
+  assert.equal(next.updatedAt, '2026-12-09T00:00:00.000Z')
+  assert.equal(next.draftModel, 'deepseek-flash')
+  // 作者自己起的标题不被模型给的标题顶掉
+  assert.equal(overwriteDraft({ title: '我的标题' }, { text: 'x', title: '模型标题' }).title, undefined)
 })

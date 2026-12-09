@@ -3,7 +3,7 @@ import { callModel, modelStatus } from './ai.js'
 import { digestOf } from './draft.js'
 import { tr } from './i18n.js'
 import { newId } from './ops.js'
-import { ensureThreads, normalizeSection, normalizeThread, normalizeSelection, pruneThreads, pushMessages, threadId, threadOf, threadsOf } from './threads.js'
+import { alignThread, ensureThreads, normalizeSection, normalizeThread, normalizeSelection, pruneThreads, pushMessages, threadId, threadOf, threadsOf } from './threads.js'
 
 const MAX_HISTORY = 12
 
@@ -23,7 +23,8 @@ export async function postChatTurn(ctx, store, { postId, message, threadId: want
 
   const id = String(wanted ?? '').trim().slice(0, 48) || threadId()
   const existing = threadOf(post, id)
-  const sec = existing?.section ?? normalizeSection(section, post.draft)
+  // 客户端带来的是现在的这一段：作者改过之后以它为准，旧会话跟着挪过去
+  const sec = normalizeSection(section, post.draft) ?? existing?.section ?? null
   const picked = normalizeSelection(selection) ?? existing?.selection ?? null
   const history = (existing?.messages ?? []).slice(-MAX_HISTORY)
 
@@ -74,6 +75,8 @@ export async function postChatTurn(ctx, store, { postId, message, threadId: want
     if (!target) {
       target = normalizeThread({ id, section: sec, selection: picked, at })
       row.threads.push(target)
+    } else {
+      alignThread(target, sec)
     }
     const sectionId = target.sectionId ?? null
     pushMessages(target, [
