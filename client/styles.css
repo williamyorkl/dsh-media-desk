@@ -163,6 +163,7 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-suggest b { font-size: 12.5px; font-weight: 500; color: var(--ink); }
 .md-post-suggest p { margin: 0; color: var(--ink3); font-size: 11px; line-height: 16px; }
 .md-post-suggest button { align-self: flex-start; margin-top: 2px; }
+.md-post-suggest-stat { color: var(--ink3); font-size: 10.5px; }
 .md-post-draft:focus, .md-post-draft:focus-visible { outline: none; box-shadow: none; border: 0; }
 .md-post-draft::placeholder { color: var(--ink3); }
 .md-post-side { flex: none; width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: .5px solid var(--line); background: color-mix(in srgb, var(--ink) 2.5%, transparent); }

@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { composeDraft, digestOf, draftPrompt, rebaseRanges } from '../src/draft.js'
+import { bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, rebaseRanges } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -72,4 +72,34 @@ test('编辑后区间重定位：区间后的插入不影响前面', () => {
   const moved = rebaseRanges('abcdefghij', 'abcXdefghij', ranges)
   assert.equal(moved[0].end, 3)
   assert.equal(moved[1].start, 7)
+})
+
+test('引用定位：忽略标点与空格差异', () => {
+  const body = '他说：「中世纪已经结束了几百年。」这句话很关键。'
+  const located = locateQuote(body, '中世纪已经结束了几百年')
+  assert.ok(located)
+  assert.equal(body.slice(located.start, located.end), '中世纪已经结束了几百年')
+  const spaced = locateQuote('中世纪 已经 结束了 几百年', '中世纪已经结束了几百年')
+  assert.ok(spaced)
+})
+
+test('兜底：只给 source 时挑最像的一句', () => {
+  const body = '开头一句无关的话。中世纪已经结束了几百年，可人们仍然怀念它。最后再总结一下。'
+  const best = bestSentenceFor(body, '欧洲的中世纪已经结束了几百年')
+  assert.ok(best)
+  assert.match(best.text, /中世纪已经结束了几百年/)
+})
+
+test('兜底：完全不相关时不硬标', () => {
+  const best = bestSentenceFor('完全无关的一句话在这里。', '中世纪骑士与龙')
+  assert.equal(best, null)
+})
+
+test('统计：模型没给引用时记 missing', () => {
+  const out = composeDraft({
+    blocks: [{ text: '正文里没有这句话。', quotes: [{ text: '素材里的原句', source: { m: 1, from: 10, to: 20 } }] }],
+  }, [{ id: 'm1', segments: [{ start: 10, end: 20, text: '素材里的原句。' }] }])
+  assert.equal(out.stats.quotesSeen, 1)
+  assert.equal(out.stats.missing, 1)
+  assert.equal(out.citations.length, 0)
 })

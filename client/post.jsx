@@ -126,7 +126,7 @@ export function PostView() {
         if (result.post.title) setTitle(result.post.title)
       }
       await loadDesk()
-      toast(t('初稿已生成，可以直接改'))
+      toast(t('初稿已生成，含 {n} 处引用', { n: result?.post?.citations?.length ?? 0 }))
     } catch (err) {
       toast(err.message, { error: true })
     } finally {
@@ -270,6 +270,7 @@ export function PostView() {
                   <div className="md-post-suggest">
                     <b>{t('梳理并生成初稿')}</b>
                     <p>{t('读这 {n} 条灵感，提炼线索，生成一篇可编辑的初稿。', { n: refs.length })}</p>
+                    {post.draftStats ? <small className="md-post-suggest-stat">{t('上次：{used} 处引用（模型标了 {seen} 处）', { used: post.draftStats.quotesUsed ?? 0, seen: post.draftStats.quotesSeen ?? 0 })}</small> : null}
                     <button type="button" className="md-btn is-primary is-small" disabled={!refs.length || genBusy} onClick={() => {
                       // 已经有草稿时，先确认再覆盖
                       if (draft.trim() && !confirmGen) {
