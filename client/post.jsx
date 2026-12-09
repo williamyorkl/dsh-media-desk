@@ -70,10 +70,10 @@ export function PostView() {
       const rect = probe.getBoundingClientRect()
       const top = rect.top - wrapRect.top - area.scrollTop
       if (top < -4 || top > area.clientHeight) continue
-      next.push({ mark, left: 3, top: top + 4 })
+      next.push({ mark, left: 2, top: top + Math.max(6, fontSize * 0.55) })
     }
     setAiDots(next)
-  }, [draft, aiMarks])
+  }, [draft, aiMarks, fontSize])
 
   React.useEffect(() => { syncMarks() }, [draft, cites, syncMarks])
   React.useEffect(() => {
@@ -433,11 +433,15 @@ export function PostView() {
                   />
                 ))}
                 {hover?.aiMark ? (
-                  <div className="md-draft-tip" style={{ left: hover.left, top: hover.top }}>
-                    <b>{t('这段和 AI 讨论过')}</b>
-                    <small>{new Date(hover.aiMark.at).toLocaleString('zh-CN')}</small>
-                    {hover.aiMark.question ? <p>{t('你问：{q}', { q: hover.aiMark.question })}</p> : null}
-                    {hover.aiMark.answer ? <p>{hover.aiMark.answer}</p> : null}
+                  <div className="md-draft-tip is-ai" style={{ left: hover.left, top: hover.top }}>
+                    <div className="md-draft-tip-head">
+                      <span className="md-draft-tip-badge">AI</span>
+                      <b>{t('这段由助手改写过')}</b>
+                      <small>{new Date(hover.aiMark.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</small>
+                    </div>
+                    {hover.aiMark.question ? <p className="md-draft-tip-q">{String(hover.aiMark.question).slice(0, 60)}</p> : null}
+                    {hover.aiMark.answer ? <p className="md-draft-tip-a">{String(hover.aiMark.answer).slice(0, 140)}</p> : null}
+                    <span className="md-draft-tip-hint">{t('点击打开这段讨论')}</span>
                   </div>
                 ) : hover ? (() => {
                   const row = hover.range
