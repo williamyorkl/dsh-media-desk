@@ -124,9 +124,61 @@ function replyFromText(text) {
   return raw.slice(0, 1200)
 }
 
+/**
+ * 帖子内的助手对话：上下文只包含这一个帖子（草稿、关联素材、选中句和本帖子历史），
+ * 不碰其它帖子和工作台的全局对话。
+ */
+async function postChatTurn(ctx, store, desk, { postId, message, selection }) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const history = (post.chat ?? []).slice(-12)
+  const materials = (post.inspirationIds ?? [])
+    .map(id => state.items.find(item => item.id === id))
+    .filter(Boolean)
+    .map(item => {
+      const digest = digestOf(item)
+      const texts = digest.segments.map(seg => seg.text).join(' ').slice(0, 700)
+      return { title: item.title, text: texts }
+    })
+  const selected = selection?.text ? String(selection.text).slice(0, 600) : ''
+  const system = '你是作者这篇帖子的写作助手。只根据这篇草稿、它关联的素材、选中的句子和本帖子之前的对话回答；不要引用其它帖子的内容。'
+  const user = `<draft>${String(post.draft || '').slice(0, 5000)}</draft>
+<selected>${selected || '（未选中）'}</selected>
+<materials>${JSON.stringify(materials)}</materials>
+<history>${JSON.stringify(history.map(row => ({ role: row.role, text: String(row.text || '').slice(0, 800) })))}</history>
+<question>${message}</question>
+要求：
+- 中文，先给结论，再给 2–4 条可执行的拓展或引入点
+- 如果选中的句子能和某条素材建立引用关系，说明是哪条、哪个观点、为什么成立
+- 如果给出可直接替换选中句的改写，只给一版，并用 【改写】...【/改写】 包住；保持原意和语气，不要解释
+- 不要输出 JSON，不要客套`
+  let reply = ''
+  let model = ''
+  try {
+    const result = await callModel(ctx, { system, user, maxTokens: 1400, light: true, signal: AbortSignal.timeout(90_000) })
+    reply = String(result.text || '').trim()
+    model = result.model
+  } catch {
+    reply = tr('模型暂时不可用，稍后再试。')
+  }
+  const at = new Date().toISOString()
+  const next = await store.mutate(tr('帖子对话'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return draft
+    row.chat = Array.isArray(row.chat) ? row.chat : []
+    row.chat.push({ id: newId('pc'), at, role: 'user', text: message })
+    row.chat.push({ id: newId('pc'), at, role: 'assistant', text: reply, engine: model })
+    row.chat = row.chat.slice(-100)
+    return draft
+  }, { undoable: false })
+  return { chat: next.posts.find(row => row.id === postId)?.chat ?? [], state: next, modelOk: modelStatus.ok, modelError: modelStatus.error }
+}
+
 async function chatTurn(ctx, store, desk, body) {
   const message = String(body.message || '').trim()
   if (!message) throw Object.assign(new Error(tr('消息为空')), { status: 400 })
+  if (body.postId) return postChatTurn(ctx, store, desk, { postId: String(body.postId), message, selection: body.selection || null })
   const focusId = typeof body.focusId === 'string' ? body.focusId : undefined
   const state = await store.read()
   const snapshot = JSON.parse(JSON.stringify(state))
