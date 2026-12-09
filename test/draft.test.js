@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, rebaseRanges } from '../src/draft.js'
+import { bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, rebaseRanges } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -102,4 +102,15 @@ test('统计：模型没给引用时记 missing', () => {
   assert.equal(out.stats.quotesSeen, 1)
   assert.equal(out.stats.missing, 1)
   assert.equal(out.citations.length, 0)
+})
+
+test('自动关联：在素材片段里找最匹配的一句', () => {
+  const segments = [
+    { start: 0, end: 5, text: '完全不相关的内容在这里出现' },
+    { start: 12, end: 20, text: '空间是你的意志和信念投射出来的' },
+  ]
+  const hit = bestSegmentFor('空间是你生成的吗？是你的意志投射出来的吗？', segments)
+  assert.ok(hit)
+  assert.equal(hit.start, 12)
+  assert.equal(bestSegmentFor('量子力学与股票期权定价', segments), null)
 })

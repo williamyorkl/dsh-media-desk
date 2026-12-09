@@ -3,7 +3,7 @@
 import React from 'react'
 import { Rail } from './rail.jsx'
 import { generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
-import { rebaseRanges } from '../src/draft.js'
+import { bestSegmentFor, rebaseRanges } from '../src/draft.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -38,6 +38,7 @@ export function PostView() {
   const [menu, setMenu] = React.useState(null)
   const [menuSource, setMenuSource] = React.useState(null)
   const marksRef = React.useRef(null)
+  const mirrorRef = React.useRef(null)
   const [busy, setBusy] = React.useState(false)
   const areaRef = React.useRef(null)
   const timer = React.useRef(null)
@@ -101,21 +102,47 @@ export function PostView() {
     return next
   }
 
-  // 鼠标松开时，如果选中了文字，就在指针旁边弹一个小菜单
-  const openMenu = (event) => {
+  // 用隐藏镜像量出「选区末尾」的坐标，菜单放在这句下面
+  const placeMenu = (offset) => {
+    const area = areaRef.current
+    const mirror = mirrorRef.current
+    if (!area || !mirror) return
+    mirror.style.width = `${area.clientWidth}px`
+    mirror.style.height = `${area.clientHeight}px`
+    mirror.textContent = draft.slice(0, Math.max(0, offset))
+    const marker = document.createElement('span')
+    marker.textContent = '\u200b'
+    mirror.appendChild(marker)
+    mirror.scrollTop = area.scrollTop
+    const rect = marker.getBoundingClientRect()
+    const width = 300
+    const height = 320
+    setMenu({
+      left: Math.min(Math.max(8, rect.left), window.innerWidth - width - 8),
+      top: Math.min(Math.max(8, rect.bottom + 6), window.innerHeight - height - 8),
+    })
+  }
+
+  // 鼠标松开时，如果选中了文字，就在选中句末尾的下方弹出菜单
+  const openMenu = () => {
     const picked = captureSel()
     if (!picked || !picked.text.trim()) {
       setMenu(null)
       setMenuSource(null)
       return
     }
-    const width = 300
-    const height = 320
-    setMenu({
-      left: Math.min(Math.max(8, event.clientX), window.innerWidth - width - 8),
-      top: Math.min(Math.max(8, event.clientY + 10), window.innerHeight - height - 8),
-    })
+    placeMenu(picked.end)
     setMenuSource(null)
+  }
+
+  const autoLink = async (item) => {
+    const segment = bestSegmentFor(sel.text, segmentList(item))
+    if (!segment) {
+      toast(t('这条素材里没找到匹配的片段'))
+      return
+    }
+    setMenu(null)
+    await annotate(item, segment)
   }
 
   const annotate = async (item, segment) => {
@@ -262,11 +289,12 @@ export function PostView() {
                   onBlur={flush}
                   onSelect={captureSel}
                   onClick={captureSel}
-                  onMouseUp={openMenu}
+                  onMouseUp={() => openMenu()}
                   onKeyUp={(event) => { captureSel(); if (event.key === 'Escape') setMenu(null) }}
                   onScroll={() => { syncMarks(); setMenu(null) }}
                 />
                 <div ref={marksRef} className="md-draft-marks" aria-hidden="true">{markParts}</div>
+                <div ref={mirrorRef} className="md-draft-mirror" aria-hidden="true" />
                 {hover ? (() => {
                   const source = items.find(row => row.id === hover.cite.inspirationId)
                   const time = hover.cite.segmentStart !== null && hover.cite.segmentStart !== undefined
@@ -306,10 +334,13 @@ export function PostView() {
                 ) : (
                   <div className="md-sel-menu-list">
                     {refs.length ? refs.map(item => (
-                      <button type="button" key={item.id} className="md-sel-menu-item" onClick={() => setMenuSource(item.id)}>
-                        <span>{item.title}</span>
-                        <Icon name="chevR" size={11} />
-                      </button>
+                      <div key={item.id} className="md-sel-menu-item">
+                        <button type="button" className="md-sel-menu-pick" onClick={() => setMenuSource(item.id)}>
+                          <span>{item.title}</span>
+                          <Icon name="chevR" size={11} />
+                        </button>
+                        <button type="button" className="md-sel-menu-auto" onClick={() => autoLink(item)}>{t('自动关联')}</button>
+                      </div>
                     )) : <p className="md-sel-menu-empty">{t('先关联一条灵感，再来引用')}</p>}
                   </div>
                 )}

@@ -230,3 +230,21 @@ export function rebaseRanges(prev, next, ranges) {
     })
     .filter(range => range.end > range.start && range.start < next.length)
 }
+
+/** 给定一句草稿文字，在这条素材的片段里找最匹配的一句。 */
+export function bestSegmentFor(quote, segments) {
+  const target = gramsOf(quote)
+  if (!target.size) return null
+  let best = null
+  for (const seg of segments ?? []) {
+    const text = String(seg?.text ?? '')
+    if (!text) continue
+    const own = gramsOf(text)
+    if (!own.size) continue
+    let hit = 0
+    for (const gram of own) if (target.has(gram)) hit += 1
+    const score = hit / Math.sqrt(own.size)
+    if (!best || score > best.score) best = { ...seg, score }
+  }
+  return best && best.score >= 0.2 ? best : null
+}
