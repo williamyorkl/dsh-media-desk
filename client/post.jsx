@@ -35,6 +35,8 @@ export function PostView() {
   const [genBusy, setGenBusy] = React.useState(false)
   const [confirmGen, setConfirmGen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
+  const [menu, setMenu] = React.useState(null)
+  const [menuSource, setMenuSource] = React.useState(null)
   const marksRef = React.useRef(null)
   const [busy, setBusy] = React.useState(false)
   const areaRef = React.useRef(null)
@@ -93,7 +95,27 @@ export function PostView() {
   const captureSel = () => {
     const area = areaRef.current
     if (!area) return
-    setSel({ start: area.selectionStart, end: area.selectionEnd, text: draft.slice(area.selectionStart, area.selectionEnd) })
+    const next = { start: area.selectionStart, end: area.selectionEnd, text: draft.slice(area.selectionStart, area.selectionEnd) }
+    setSel(next)
+    if (next.text.trim().length < 2) setMenu(null)
+    return next
+  }
+
+  // 鼠标松开时，如果选中了文字，就在指针旁边弹一个小菜单
+  const openMenu = (event) => {
+    const picked = captureSel()
+    if (!picked || !picked.text.trim()) {
+      setMenu(null)
+      setMenuSource(null)
+      return
+    }
+    const width = 300
+    const height = 320
+    setMenu({
+      left: Math.min(Math.max(8, event.clientX), window.innerWidth - width - 8),
+      top: Math.min(Math.max(8, event.clientY + 10), window.innerHeight - height - 8),
+    })
+    setMenuSource(null)
   }
 
   const annotate = async (item, segment) => {
@@ -240,8 +262,9 @@ export function PostView() {
                   onBlur={flush}
                   onSelect={captureSel}
                   onClick={captureSel}
-                  onKeyUp={captureSel}
-                  onScroll={syncMarks}
+                  onMouseUp={openMenu}
+                  onKeyUp={(event) => { captureSel(); if (event.key === 'Escape') setMenu(null) }}
+                  onScroll={() => { syncMarks(); setMenu(null) }}
                 />
                 <div ref={marksRef} className="md-draft-marks" aria-hidden="true">{markParts}</div>
                 {hover ? (() => {
@@ -258,6 +281,41 @@ export function PostView() {
                 })() : null}
               </div>
             </div>
+
+            {menu ? (
+              <div className="md-sel-menu" style={{ left: menu.left, top: menu.top }} onMouseDown={event => event.preventDefault()}>
+                <div className="md-sel-menu-head">
+                  <b>{menuSource ? (refs.find(ref => ref.id === menuSource)?.title || t('灵感')) : t('引用选中的文字')}</b>
+                  <button type="button" aria-label={t('关闭')} onClick={() => setMenu(null)}><Icon name="close" size={12} /></button>
+                </div>
+                {menuSource ? (
+                  <div className="md-sel-menu-list">
+                    {segmentList(refs.find(ref => ref.id === menuSource)).map((segment, index) => (
+                      <button type="button" key={index} className="md-sel-menu-seg" onClick={async () => {
+                        const item = refs.find(ref => ref.id === menuSource)
+                        if (!item) return
+                        setMenu(null)
+                        await annotate(item, segment)
+                      }}>
+                        <span className="md-sel-menu-time">{segment.start !== null ? mmss(segment.start) : t('正文')}</span>
+                        <span className="md-sel-menu-text">{segment.text}</span>
+                      </button>
+                    ))}
+                    <button type="button" className="md-sel-menu-back" onClick={() => setMenuSource(null)}>{t('返回')}</button>
+                  </div>
+                ) : (
+                  <div className="md-sel-menu-list">
+                    {refs.length ? refs.map(item => (
+                      <button type="button" key={item.id} className="md-sel-menu-item" onClick={() => setMenuSource(item.id)}>
+                        <span>{item.title}</span>
+                        <Icon name="chevR" size={11} />
+                      </button>
+                    )) : <p className="md-sel-menu-empty">{t('先关联一条灵感，再来引用')}</p>}
+                  </div>
+                )}
+                <div className="md-sel-menu-quote">“{sel.text.slice(0, 60)}{sel.text.length > 60 ? '…' : ''}”</div>
+              </div>
+            ) : null}
 
             <aside className="md-post-side">
               <div className="md-post-tabs">
