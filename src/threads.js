@@ -119,6 +119,55 @@ export function sectionThreads(post, sectionId, excludeId = null) {
   return threadsOf(post).filter(row => row.sectionId === sectionId && row.id !== excludeId)
 }
 
+/**
+ * 作者改过这一段之后，会话跟着挪到现在的这一段：下次提问带进模型的才是当前正文。
+ * 段落没变时什么都不动。
+ * @param {object} thread - 已存在的会话。
+ * @param {Section|null} section - 重新对过草稿的节。
+ * @returns {object} 同一个会话。
+ */
+export function alignThread(thread, section) {
+  if (!thread || !section) return thread
+  const same = thread.sectionId === section.id
+    && thread.section?.start === section.start
+    && thread.section?.end === section.end
+    && thread.section?.quote === section.quote
+  if (same) return thread
+  thread.section = section
+  thread.sectionId = section.id
+  return thread
+}
+
+/**
+ * 一条 AI 标记对应哪次讨论：先认标记上留的会话 id，再按这一段身份；
+ * 老标记（改版前写的、没有 id）拿改写原文去对会话里的【改写】。
+ * @param {object} post - 帖子。
+ * @param {object} mark - AI 标记。
+ * @param {Section|null} [section] - 这条标记现在落在的节。
+ * @returns {object|null} 那次讨论；找不到时为 null。
+ */
+export function threadForMark(post, mark, section = null) {
+  const threads = threadsOf(post)
+  const wanted = String(mark?.threadId ?? '')
+  if (wanted) {
+    const found = threads.find(row => row.id === wanted)
+    if (found) return found
+  }
+  const bySection = String(mark?.sectionId ?? '')
+  if (bySection) {
+    const found = threads.find(row => row.sectionId === bySection)
+    if (found) return found
+  }
+  const answer = String(mark?.answer ?? '').trim()
+  if (answer.length >= 8) {
+    const head = answer.slice(0, 80)
+    const found = threads.find(row => (row.messages ?? []).some(message => message.role === 'assistant' && String(message.text ?? '').includes(head)))
+    if (found) return found
+  }
+  if (section && section.index > 0) return threads.find(row => row.sectionId === section.id) ?? null
+  return null
+}
+
 /** 这条讨论里作者最后问的一句话：应用改写时记到标记上。 */
 export function lastQuestion(post, threadId = null) {
   const threads = threadsOf(post)

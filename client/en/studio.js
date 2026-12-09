@@ -134,6 +134,7 @@ export const STUDIO = {
   '这段由助手改写过': 'The assistant rewrote this paragraph',
   '点击打开这段讨论': 'Click to open this discussion',
   '未命名帖子': 'Untitled post',
+  '覆盖会清空这篇稿子的 AI 标记、标注和讨论记录。': 'Overwriting clears this draft\'s AI marks, annotations and discussion history.',
   '草稿选段': 'Draft selection',
   '工作台后台还是旧版本，重启 DSH 后这段讨论才会生效。': 'The workbench backend is still an older version. Restart DSH for this discussion to take effect.',
 

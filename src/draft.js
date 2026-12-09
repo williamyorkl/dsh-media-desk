@@ -317,8 +317,9 @@ export function bestParagraphFor(text, target) {
 }
 
 /** 应用段落改写：替换区间、重定位引用与已有 AI 标记、追加这次讨论的标记。 */
-export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], start, end, paragraph, at, question = '', answer = '', sectionId = null }) {
+export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], start, end, paragraph, at, question = '', answer = '', sectionId = null, threadId = null }) {
   const next = String(draft ?? '').slice(0, start) + paragraph + String(draft ?? '').slice(end)
+  const applied = String(paragraph ?? '')
   return {
     draft: next,
     citations: rebaseRanges(String(draft ?? ''), next, citations),
@@ -326,14 +327,35 @@ export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], sta
       ...rebaseRanges(String(draft ?? ''), next, aiMarks),
       {
         start,
-        end: start + paragraph.length,
+        end: start + applied.length,
         at,
         question: String(question || '').slice(0, 200),
         answer: String(answer || '').slice(0, 400),
+        // 这段身份（改写前）和这次讨论：点标记要能回到那次对话
         ...(sectionId ? { sectionId } : {}),
+        ...(threadId ? { threadId } : {}),
+        // 改写后的段落开头：整篇重写过、区间对不上段落时，按它重新找这一段
+        ...(applied ? { paragraph: applied.slice(0, 80) } : {}),
       },
     ],
   }
+}
+
+/**
+ * 一条 AI 标记落在当前草稿的哪一段。
+ * 标记的区间优先；整篇重写过、区间已经对不上段落时，按改写后那段话的开头重新找。
+ * @param {string} text - 整篇草稿。
+ * @param {{start?: number, end?: number, paragraph?: string}} mark - AI 标记。
+ * @returns {{id: string, index: number, start: number, end: number, quote: string}} 节信息；index 从 1 开始，对不上段落时为 0。
+ */
+export function sectionForMark(text, mark) {
+  const body = String(text ?? '')
+  const start = Math.max(0, Number(mark?.start) || 0)
+  const end = Math.max(start, Number.isFinite(Number(mark?.end)) ? Number(mark.end) : start)
+  const own = sectionOf(body, start, end)
+  if (own.index > 0) return own
+  const found = locateQuote(body, mark?.paragraph)
+  return found ? sectionOf(body, found.start, found.end) : own
 }
 
 /**
@@ -372,4 +394,31 @@ export function sectionOf(text, start, end) {
     end: bounds.end,
     quote: clean.length > 48 ? `${clean.slice(0, 48)}…` : clean,
   }
+}
+
+/**
+ * 整篇重写：正文和引用换成新的一版，锚在旧正文上的记录一起清掉。
+ * AI 标记、标注、分节讨论存的都是旧正文的字符区间，整篇换过之后它们只会指向
+ * 已经不存在（或者完全错位）的段落——留着就是「覆盖了但没真覆盖」。
+ * @param {object} post - 帖子（只看标题，用来判断要不要换成模型给的新标题）。
+ * @param {{text: string, citations?: object[], stats?: object, title?: string}} composed - composeDraft 的结果。
+ * @param {{at?: string, model?: string}} [meta] - 落库时间和模型。
+ * @returns {object} 要合并进帖子的字段。
+ */
+export function overwriteDraft(post, composed, { at, model } = {}) {
+  const now = at || new Date().toISOString()
+  const next = {
+    draft: String(composed?.text ?? ''),
+    citations: Array.isArray(composed?.citations) ? composed.citations : [],
+    draftStats: composed?.stats ?? null,
+    draftedAt: now,
+    updatedAt: now,
+    aiMarks: [],
+    annotations: [],
+    threads: [],
+    chat: [],
+  }
+  if (model) next.draftModel = model
+  if (composed?.title && /^未命名/.test(String(post?.title ?? ''))) next.title = composed.title
+  return next
 }

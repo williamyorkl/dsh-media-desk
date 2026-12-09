@@ -19,7 +19,7 @@ import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeParagraph, paragraphBounds, sectionOf } from './draft.js'
+import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -446,6 +446,7 @@ async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected
       question,
       answer: String(replacement || ''),
       sectionId: section.id,
+      threadId,
     })
     row.draft = applied.draft
     row.citations = applied.citations
@@ -515,13 +516,8 @@ async function generateDraft(ctx, store, desk, id) {
   const next = await store.mutate(tr('生成初稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === id)
     if (!row) return draft
-    row.draft = composed.text
-    row.citations = composed.citations
-    row.draftStats = composed.stats
-    row.draftedAt = now
-    row.draftModel = model
-    row.updatedAt = now
-    if (composed.title && /^未命名/.test(row.title)) row.title = composed.title
+    // 整篇换掉：锚在旧正文上的 AI 标记、标注和分节讨论不跟着留
+    Object.assign(row, overwriteDraft(row, composed, { at: now, model }))
     return draft
   })
   return { post: (next.posts ?? []).find(row => row.id === id), state: next }

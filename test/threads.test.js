@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { buildSeed } from '../src/seed.js'
 import { Store } from '../src/store.js'
-import { ensureThreads, lastQuestion, normalizeSection, sectionThreads, threadOf, threadId, threadsOf } from '../src/threads.js'
+import { alignThread, ensureThreads, lastQuestion, normalizeSection, sectionThreads, threadForMark, threadOf, threadId, threadsOf } from '../src/threads.js'
 import { postChatTurn } from '../src/post-chat.js'
 import { sectionIdOf, sectionOf } from '../src/draft.js'
 
@@ -178,4 +178,67 @@ test('找不到帖子时说人话，不写脏数据', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('alignThread：段落没变就不动，改过之后跟着挪到新的一段', () => {
+  const before = sectionOf(DRAFT, 0, 2)
+  const thread = { id: 'th_1', sectionId: before.id, section: before }
+  assert.equal(alignThread(thread, { ...before }), thread)
+  assert.equal(thread.sectionId, before.id)
+  const moved = { ...before, id: 'sec_next', start: before.start + 3, end: before.end + 3, quote: '改过之后的第一段' }
+  alignThread(thread, moved)
+  assert.equal(thread.sectionId, 'sec_next')
+  assert.equal(thread.section.start, moved.start)
+  // 没有节时什么都不做
+  assert.equal(alignThread(thread, null), thread)
+  assert.equal(alignThread(null, moved), null)
+})
+
+test('作者改过这一段之后继续讨论：会话跟着新的一段，带进模型的是当前正文', async () => {
+  const { dir, store } = await setup()
+  try {
+    const prompts = []
+    const ctx = fakeCtx(prompts)
+    const before = sectionOf(DRAFT, DRAFT.indexOf('第二段'), DRAFT.indexOf('第二段') + 3)
+    await postChatTurn(ctx, store, { postId: 'post_1', message: '这一段怎么改？', threadId: 'th_a', section: before })
+    // 这一段整段被改写过
+    const rewritten = '第二段改写之后：真正走过去的感受，高原和平原都不一样。'
+    const draft = DRAFT.replace('第二段讲真正走过去的感受，高原和平原都不一样。', rewritten)
+    await store.mutate('改写', (state) => {
+      state.posts[0].draft = draft
+      return state
+    }, { undoable: false })
+    const after = sectionOf(draft, draft.indexOf('第二段改写之后'), draft.indexOf('第二段改写之后') + 3)
+    assert.notEqual(after.id, before.id)
+
+    const result = await postChatTurn(ctx, store, { postId: 'post_1', message: '再具体一点', threadId: 'th_a', section: after })
+    assert.equal(result.thread.sectionId, after.id)
+    assert.equal(result.thread.section.start, after.start)
+    // 同一个会话，历史还接得上；<section> 里是新正文
+    assert.equal(result.thread.messages.length, 4)
+    assert.match(prompts[1].user, /<section>第二段改写之后/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('点 AI 标记回到那次讨论：先认会话 id，再按段落身份，老标记靠改写原文认回来', () => {
+  const sec = sectionOf(DRAFT, 0, 2)
+  const base = { createdAt: '2026-12-09T00:00:00.000Z', updatedAt: '2026-12-09T00:00:00.000Z' }
+  const post = {
+    id: 'post_1',
+    draft: DRAFT,
+    threads: [
+      { ...base, id: 'th_a', sectionId: sec.id, section: sec, messages: [{ role: 'assistant', text: '结论……【改写】改写后的第二段。\n【/改写】' }] },
+      { ...base, id: 'th_b', sectionId: 'sec_other', section: null, messages: [] },
+    ],
+  }
+  // 新标记带着会话 id
+  assert.equal(threadForMark(post, { threadId: 'th_a', sectionId: 'sec_x' }, sec).id, 'th_a')
+  // 只有段落身份
+  assert.equal(threadForMark(post, { sectionId: sec.id }, sec).id, 'th_a')
+  // 改版前写的老标记：两个 id 都没有，用改写原文认回那次讨论
+  assert.equal(threadForMark(post, { start: 0, end: 5, answer: '改写后的第二段。' }, sec).id, 'th_a')
+  // 都对不上时不给（界面才会开新会话）
+  assert.equal(threadForMark(post, { start: 0, end: 5, answer: '这篇里没有的改写。' }, sectionOf(DRAFT, 0, 999)), null)
 })
