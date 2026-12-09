@@ -1,6 +1,6 @@
 // 帖子内的一次讨论：上下文只有这一段、整篇草稿、关联素材和这个会话自己的历史。
 import { callModel, modelStatus } from './ai.js'
-import { digestOf } from './draft.js'
+import { digestText, tagNamesOf } from './draft.js'
 import { tr } from './i18n.js'
 import { newId } from './ops.js'
 import { alignThread, ensureThreads, normalizeSection, normalizeThread, normalizeSelection, pruneThreads, pushMessages, threadId, threadOf, threadsOf } from './threads.js'
@@ -31,7 +31,7 @@ export async function postChatTurn(ctx, store, { postId, message, threadId: want
   const materials = (post.inspirationIds ?? [])
     .map(refId => state.items.find(item => item.id === refId))
     .filter(Boolean)
-    .map(item => ({ title: item.title, text: digestOf(item).segments.map(seg => seg.text).join(' ').slice(0, 700) }))
+    .map(item => ({ title: item.title, text: digestText(item, { tags: tagNamesOf(item, state) }) }))
 
   const draft = String(post.draft ?? '')
   const sectionText = sec ? draft.slice(Math.max(0, sec.start), Math.max(0, sec.end)).slice(0, 1200) : ''

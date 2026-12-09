@@ -19,7 +19,7 @@ import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf } from './draft.js'
+import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -499,7 +499,8 @@ async function generateDraft(ctx, store, desk, id) {
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
   const refs = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
   if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条灵感，再生成初稿')), { status: 400 })
-  const materials = refs.map(item => digestOf(item))
+  // 初稿把每条素材的逐字稿、原话/原帖、图片文字、拆解一起交给模型
+  const materials = refs.map(item => digestOf(item, 60, tagNamesOf(item, state)))
   let parsed = null
   let model = ''
   try {
