@@ -2,7 +2,8 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
+import { generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
+import { rebaseRanges } from '../src/draft.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -30,6 +31,10 @@ export function PostView() {
   const [openRef, setOpenRef] = React.useState(null)
   const [picker, setPicker] = React.useState('')
   const [sel, setSel] = React.useState({ start: 0, end: 0, text: '' })
+  const [cites, setCites] = React.useState(post?.citations ?? [])
+  const [genBusy, setGenBusy] = React.useState(false)
+  const [hover, setHover] = React.useState(null)
+  const marksRef = React.useRef(null)
   const [busy, setBusy] = React.useState(false)
   const areaRef = React.useRef(null)
   const timer = React.useRef(null)
@@ -37,7 +42,22 @@ export function PostView() {
   React.useEffect(() => {
     setTitle(post?.title ?? '')
     setDraft(post?.draft ?? '')
+    setCites(post?.citations ?? [])
   }, [post?.id])
+
+  // 高亮层要和 textarea 的排版完全对齐：同宽、同滚动
+  const syncMarks = React.useCallback(() => {
+    const area = areaRef.current
+    const marks = marksRef.current
+    if (!area || !marks) return
+    marks.style.width = `${area.clientWidth}px`
+    marks.scrollTop = area.scrollTop
+  }, [])
+  React.useEffect(() => { syncMarks() }, [draft, cites, syncMarks])
+  React.useEffect(() => {
+    window.addEventListener('resize', syncMarks)
+    return () => window.removeEventListener('resize', syncMarks)
+  }, [syncMarks])
 
   // 输入后 900ms 存一次；失焦再兜一次
   const queueSave = (patch) => {
@@ -48,11 +68,11 @@ export function PostView() {
   }
   const flush = () => {
     clearTimeout(timer.current)
-    postUpdate(post.id, { title, draft }).then(() => loadDesk()).catch(() => {})
+    postUpdate(post.id, { title, draft, citations: cites }).then(() => loadDesk()).catch(() => {})
   }
   React.useEffect(() => () => {
     clearTimeout(timer.current)
-    if (post?.id) postUpdate(post.id, { title, draft }).catch(() => {})
+    if (post?.id) postUpdate(post.id, { title, draft, citations: cites }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post?.id])
 
@@ -94,6 +114,60 @@ export function PostView() {
       setBusy(false)
     }
   }
+
+  const runGenerate = async () => {
+    setGenBusy(true)
+    try {
+      const result = await generateDraft(post.id)
+      if (result?.post) {
+        setDraft(result.post.draft ?? '')
+        setCites(result.post.citations ?? [])
+        if (result.post.title) setTitle(result.post.title)
+      }
+      await loadDesk()
+      toast(t('初稿已生成，可以直接改'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setGenBusy(false)
+    }
+  }
+
+  const editDraft = (next) => {
+    setCites(current => rebaseRanges(draft, next, current))
+    setDraft(next)
+    queueSave({ draft: next, citations: rebaseRanges(draft, next, cites) })
+  }
+
+  const markParts = React.useMemo(() => {
+    const valid = cites.filter(cite => cite.end > cite.start && cite.end <= draft.length).sort((a, b) => a.start - b.start)
+    if (!valid.length) return [draft]
+    const parts = []
+    let at = 0
+    valid.forEach((cite, index) => {
+      if (cite.start > at) parts.push(draft.slice(at, cite.start))
+      parts.push(
+        <mark
+          key={`cite-${index}`}
+          className="md-draft-mark"
+          onMouseEnter={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            setHover({ left: rect.left, top: rect.bottom + 8, cite })
+          }}
+          onMouseLeave={() => setHover(null)}
+          onClick={() => {
+            const area = areaRef.current
+            if (!area) return
+            area.focus()
+            area.setSelectionRange(cite.start, cite.end)
+          }}
+        >{draft.slice(cite.start, cite.end)}</mark>,
+      )
+      at = cite.end
+    })
+    if (at < draft.length) parts.push(draft.slice(at))
+    return parts
+  }, [draft, cites])
 
   const jump = (annotation) => {
     const area = areaRef.current
@@ -155,17 +229,33 @@ export function PostView() {
           <div className="md-post-main">
             <div className="md-post-editor">
               <p className="md-post-tip">{t('语音输入或直接打字。要引用素材时：先在草稿里选中文字（或放光标），再点右边片段的「引用」。')}</p>
-              <textarea
-                ref={areaRef}
-                className="md-post-draft"
-                value={draft}
-                placeholder={t('在这里写你的演讲稿……')}
-                onChange={event => { setDraft(event.target.value); queueSave({ draft: event.target.value }) }}
-                onBlur={flush}
-                onSelect={captureSel}
-                onClick={captureSel}
-                onKeyUp={captureSel}
-              />
+              <div className="md-draft-wrap">
+                <textarea
+                  ref={areaRef}
+                  className="md-post-draft"
+                  value={draft}
+                  placeholder={t('在这里写你的演讲稿……')}
+                  onChange={event => editDraft(event.target.value)}
+                  onBlur={flush}
+                  onSelect={captureSel}
+                  onClick={captureSel}
+                  onKeyUp={captureSel}
+                  onScroll={syncMarks}
+                />
+                <div ref={marksRef} className="md-draft-marks" aria-hidden="true">{markParts}</div>
+                {hover ? (() => {
+                  const source = items.find(row => row.id === hover.cite.inspirationId)
+                  const time = hover.cite.segmentStart !== null && hover.cite.segmentStart !== undefined
+                    ? `${mmss(hover.cite.segmentStart)}–${mmss(hover.cite.segmentEnd)}` : ''
+                  return (
+                    <div className="md-draft-tip" style={{ left: hover.left, top: hover.top }}>
+                      <b>{source?.title || t('来源')}</b>
+                      {time ? <small>{time}</small> : null}
+                      <p>{hover.cite.segmentText || t('这段正文引用自这条素材')}</p>
+                    </div>
+                  )
+                })() : null}
+              </div>
             </div>
 
             <aside className="md-post-side">
@@ -176,6 +266,13 @@ export function PostView() {
 
               {tab === 'refs' ? (
                 <div className="md-post-refs">
+                  <div className="md-post-suggest">
+                    <b>{t('梳理并生成初稿')}</b>
+                    <p>{t('读这 {n} 条灵感，提炼线索，生成一篇可编辑的初稿。', { n: refs.length })}</p>
+                    <button type="button" className="md-btn is-primary is-small" disabled={!refs.length || genBusy} onClick={runGenerate}>
+                      {genBusy ? t('正在梳理…') : t('生成初稿')}
+                    </button>
+                  </div>
                   {refs.map(item => {
                     const segments = segmentList(item)
                     const expanded = openRef === item.id

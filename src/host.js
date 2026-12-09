@@ -18,6 +18,7 @@ import { transcribe } from './asr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
+import { composeDraft, digestOf, draftPrompt } from './draft.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -333,6 +334,44 @@ async function analyzeItem(ctx, store, desk, id, limit = 5, { force = false } = 
     return draft
   }, { undoable: false })
   return { insight, state: updated }
+}
+
+/**
+ * 生成初稿：把关联的灵感压成摘要交给模型，产出带出处的可编辑初稿。
+ * 出处换算成正文的字符区间，前端负责高亮和悬停溯源。
+ */
+async function generateDraft(ctx, store, desk, id) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === id)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const refs = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
+  if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条灵感，再生成初稿')), { status: 400 })
+  const materials = refs.map(item => digestOf(item))
+  let parsed = null
+  let model = ''
+  try {
+    const { system, user } = draftPrompt(post, materials)
+    const result = await callModel(ctx, { system, user, maxTokens: 2400, light: true, signal: AbortSignal.timeout(180_000) })
+    model = result.model
+    parsed = extractJson(result.text)
+  } catch (err) {
+    throw Object.assign(new Error(tr('生成失败：{error}', { error: err.message })), { status: 502 })
+  }
+  const composed = composeDraft(parsed, materials)
+  if (!composed.text) throw Object.assign(new Error(tr('模型没有返回正文，请重试')), { status: 502 })
+  const now = new Date().toISOString()
+  const next = await store.mutate(tr('生成初稿'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === id)
+    if (!row) return draft
+    row.draft = composed.text
+    row.citations = composed.citations
+    row.draftedAt = now
+    row.draftModel = model
+    row.updatedAt = now
+    if (composed.title && /^未命名/.test(row.title)) row.title = composed.title
+    return draft
+  })
+  return { post: (next.posts ?? []).find(row => row.id === id), state: next }
 }
 
 /**
@@ -669,6 +708,7 @@ async function route(ctx, store, desk, req, res) {
     case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5)), { force: body.force === true }))
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
+    case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
     case 'project': {
       const state = await store.mutate(tr('项目'), (draft) => {
         if (!Array.isArray(draft.projects)) draft.projects = []
@@ -744,6 +784,16 @@ async function route(ctx, store, desk, req, res) {
           if (action === 'update') {
             if (typeof body.title === 'string' && body.title.trim()) post.title = body.title.trim().slice(0, 80)
             if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
+            if (Array.isArray(body.citations)) {
+              post.citations = body.citations.slice(0, 200).map(row => ({
+                start: Math.max(0, Math.round(Number(row?.start) || 0)),
+                end: Math.max(0, Math.round(Number(row?.end) || 0)),
+                inspirationId: String(row?.inspirationId || ''),
+                segmentStart: row?.segmentStart ?? null,
+                segmentEnd: row?.segmentEnd ?? null,
+                segmentText: String(row?.segmentText || '').slice(0, 240),
+              })).filter(row => row.end > row.start)
+            }
             post.updatedAt = now
           }
           if (action === 'link') {
