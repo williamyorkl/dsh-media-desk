@@ -549,6 +549,30 @@ export function PostView() {
               ) : (
                 <div className="md-post-marks">
                   {annotations.length === 0 ? <p className="md-post-ref-empty">{t('还没有标注。选中草稿里的文字，再去「关联的灵感」里点一个时间戳。')}</p> : null}
+                  {aiMarks.map((mark, index) => (
+                    <div key={`ai-${index}`} className="md-post-mark is-ai">
+                      <button type="button" className="md-post-mark-main" onClick={() => {
+                        const area = areaRef.current
+                        if (!area) return
+                        area.focus()
+                        area.setSelectionRange(mark.start, mark.end)
+                      }}>
+                        <b>{t('AI 讨论过的段落')}</b>
+                        <small>{new Date(mark.at).toLocaleString('zh-CN')}{mark.question ? ` · ${mark.question.slice(0, 40)}` : ''}</small>
+                        {mark.answer ? <em className="md-post-mark-why">{mark.answer.slice(0, 90)}</em> : null}
+                      </button>
+                      <button type="button" className="md-post-mark-del" aria-label={t('删除标记')} onClick={async () => {
+                        try {
+                          const next = aiMarks.filter((_, i) => i !== index)
+                          setAiMarks(next)
+                          await postUpdate(post.id, { aiMarks: next })
+                          await loadDesk()
+                        } catch (err) {
+                          toast(err.message, { error: true })
+                        }
+                      }}><Icon name="close" size={11} /></button>
+                    </div>
+                  ))}
                   {annotations.map(annotation => {
                     const source = items.find(row => row.id === annotation.inspirationId)
                     const segmentTime = annotation.segmentStart !== null && annotation.segmentStart !== undefined ? mmss(annotation.segmentStart) : null
