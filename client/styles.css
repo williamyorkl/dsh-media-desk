@@ -176,6 +176,8 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-sel-menu-pick:hover { color: var(--ink); }
 .md-sel-menu-auto { flex: none; border: 0; border-radius: 6px; padding: 3px 7px; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--ink2); font-size: 10.5px; cursor: pointer; white-space: nowrap; }
 .md-sel-menu-auto:hover { background: color-mix(in srgb, var(--primary) 26%, transparent); color: var(--ink); }
+.md-sel-menu-auto:disabled { opacity: .6; cursor: default; }
+.md-post-mark-why { color: var(--ink3); font-size: 10.5px; font-style: normal; line-height: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .md-sel-menu-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-sel-menu-seg { display: flex; gap: 7px; align-items: flex-start; padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 11.5px; line-height: 17px; text-align: left; cursor: pointer; }
 .md-sel-menu-seg:hover { background: var(--hover); color: var(--ink); }

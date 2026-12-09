@@ -19,6 +19,7 @@ import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, so
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
 import { composeDraft, digestOf, draftPrompt } from './draft.js'
+import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -334,6 +335,31 @@ async function analyzeItem(ctx, store, desk, id, limit = 5, { force = false } = 
     return draft
   }, { undoable: false })
   return { insight, state: updated }
+}
+
+/**
+ * 自动关联：把选中的草稿句子和一条灵感的逐字稿交给模型判断能不能引。
+ * 返回片段编号、理由；判断不成立时返回 match: null。
+ */
+async function autolinkItem(ctx, store, desk, postId, itemId, quote) {
+  const text = String(quote || '').trim()
+  if (text.length < 2) throw Object.assign(new Error(tr('先选中一句草稿')), { status: 400 })
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  const item = state.items.find(row => row.id === itemId)
+  if (!post || !item) throw Object.assign(new Error(tr('找不到帖子或素材')), { status: 404 })
+  if (!(post.inspirationIds ?? []).includes(itemId)) throw Object.assign(new Error(tr('这条灵感还没关联到这个帖子')), { status: 400 })
+  const segments = candidateSegments(item)
+  if (!segments.length) return { match: null, reason: tr('这条素材没有可引用的内容') }
+  let parsed = null
+  try {
+    const { system, user } = autolinkPrompt(text, item, segments)
+    const result = await callModel(ctx, { system, user, maxTokens: 500, light: true, signal: AbortSignal.timeout(60_000) })
+    parsed = extractJson(result.text)
+  } catch {
+    parsed = null
+  }
+  return { match: parsed ? normalizeMatch(parsed, segments) : null }
 }
 
 /**
@@ -710,6 +736,7 @@ async function route(ctx, store, desk, req, res) {
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
+    case 'autolink': return json(res, 200, await autolinkItem(ctx, store, desk, String(body.postId || ''), String(body.itemId || ''), String(body.quote || '')))
     case 'project': {
       const state = await store.mutate(tr('项目'), (draft) => {
         if (!Array.isArray(draft.projects)) draft.projects = []

@@ -2,8 +2,8 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
-import { bestSegmentFor, rebaseRanges } from '../src/draft.js'
+import { autolinkItem, generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
+import { rebaseRanges } from '../src/draft.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -37,6 +37,7 @@ export function PostView() {
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
   const [menuSource, setMenuSource] = React.useState(null)
+  const [autoBusy, setAutoBusy] = React.useState(null)
   const marksRef = React.useRef(null)
   const mirrorRef = React.useRef(null)
   const [busy, setBusy] = React.useState(false)
@@ -136,13 +137,31 @@ export function PostView() {
   }
 
   const autoLink = async (item) => {
-    const segment = bestSegmentFor(sel.text, segmentList(item))
-    if (!segment) {
-      toast(t('这条素材里没找到匹配的片段'))
-      return
+    setAutoBusy(item.id)
+    try {
+      const result = await autolinkItem(post.id, item.id, sel.text)
+      const match = result?.match
+      if (!match) {
+        toast(t('AI 判断这条素材没有合适的关联'))
+        return
+      }
+      await postAnnotate(post.id, {
+        inspirationId: item.id,
+        segmentStart: match.segmentStart,
+        segmentEnd: match.segmentEnd,
+        segmentText: match.segmentText,
+        quote: sel.text,
+        point: sel.start,
+        note: match.why,
+      })
+      await loadDesk()
+      setMenu(null)
+      toast(match.why ? t('已关联：{why}', { why: match.why }) : t('已关联'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setAutoBusy(null)
     }
-    setMenu(null)
-    await annotate(item, segment)
   }
 
   const annotate = async (item, segment) => {
@@ -339,7 +358,7 @@ export function PostView() {
                           <span>{item.title}</span>
                           <Icon name="chevR" size={11} />
                         </button>
-                        <button type="button" className="md-sel-menu-auto" onClick={() => autoLink(item)}>{t('自动关联')}</button>
+                        <button type="button" className="md-sel-menu-auto" disabled={autoBusy === item.id} onClick={() => autoLink(item)}>{autoBusy === item.id ? t('分析中…') : t('自动关联')}</button>
                       </div>
                     )) : <p className="md-sel-menu-empty">{t('先关联一条灵感，再来引用')}</p>}
                   </div>
@@ -425,6 +444,7 @@ export function PostView() {
                         <button type="button" className="md-post-mark-main" onClick={() => jump(annotation)}>
                           <b>{annotation.quote || annotation.segmentText || t('光标处')}</b>
                           <small>{source?.title}{segmentTime ? ` · ${segmentTime}` : ''}</small>
+                          {annotation.note ? <em className="md-post-mark-why">{annotation.note}</em> : null}
                         </button>
                         <button type="button" className="md-post-mark-del" aria-label={t('删除标注')} onClick={async () => {
                           try {
