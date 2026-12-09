@@ -129,6 +129,7 @@ export const STUDIO = {
   '点击打开这段讨论': 'Click to open this discussion',
   '未命名帖子': 'Untitled post',
   '草稿选段': 'Draft selection',
+  '工作台后台还是旧版本，重启 DSH 后这段讨论才会生效。': 'The workbench backend is still an older version. Restart DSH for this discussion to take effect.',
 
   // 成稿工作区
   '查看 {name}': 'View {name}',

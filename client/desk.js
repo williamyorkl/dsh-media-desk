@@ -359,6 +359,13 @@ export async function sendChat(text) {
     setDesk(s => ({ thinking: true, chatQuote: null, state: pushLocalMessage(s.state, { postId, threadId, section, text: message }) }))
     try {
       const data = await request('chat', { message, postId, threadId, section, selection })
+      const saved = (data.state?.posts ?? []).find(row => row.id === postId)
+      if (Array.isArray(data.chat) && !saved?.threads?.some(row => row.id === threadId)) {
+        // 后台还是旧版本（对话写进了 post.chat）：说清楚，别留一条发不出去的半截消息
+        await loadDesk()
+        toast(t('工作台后台还是旧版本，重启 DSH 后这段讨论才会生效。'), { error: true })
+        return
+      }
       setDesk({ state: data.state, modelOk: data.modelOk, modelError: data.modelError })
     } catch (err) {
       report(err)
