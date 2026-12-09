@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, candidateMaterials, composeDraft, digestOf, digestText, draftPrompt, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark, tagNamesOf } from '../src/draft.js'
+import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, candidateMaterials, composeDraft, digestOf, digestText, draftPrompt, draftSourcesOf, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark, tagNamesOf } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -68,6 +68,33 @@ test('素材摘要带上四类材料：逐字稿、原话/原帖、图片文字�
   const imageOnly = digestOf({ id: 'm2', title: '图文', clip: { ocr: { text: '第一句。第二句。' } } })
   assert.equal(imageOnly.segments.length, 2)
   assert.equal(imageOnly.segments[0].start, null)
+})
+
+test('生成依据：记下每条素材贡献了什么，方便核对', () => {
+  const video = {
+    id: 'v1', title: '视频素材',
+    clip: { text: '原帖', transcript: { segments: [{ start: 1, end: 2, text: '逐字稿一。' }, { start: 2, end: 3, text: '逐字稿二。' }] } },
+    insight: { viewpoints: [{ point: 'p' }, { point: 'p2' }], knowledge: [{ title: 'k' }], ideas: [{ title: 'i' }] },
+  }
+  const image = {
+    id: 'i1', title: '图文素材',
+    body: '作者原话',
+    clip: { ocr: { text: '图片文字一二三四五' } },
+  }
+  const sources = draftSourcesOf([digestOf(video), digestOf(image)], { promptChars: 1234, model: 'm', at: '2026-12-09T13:27:34.235Z' })
+  assert.equal(sources.at, '2026-12-09T13:27:34.235Z')
+  assert.equal(sources.model, 'm')
+  assert.equal(sources.promptChars, 1234)
+  assert.deepEqual(sources.refs[0], {
+    id: 'v1', title: '视频素材',
+    transcript: 2, textSegments: 0, ocr: 0, clipText: 2, body: 0, tags: 0,
+    insight: { viewpoints: 2, knowledge: 1, ideas: 1 },
+  })
+  assert.equal(sources.refs[1].transcript, 0)
+  assert.ok(sources.refs[1].textSegments > 0, '图文素材的 OCR 会切成可引用段落')
+  assert.equal(sources.refs[1].ocr, 9)
+  assert.equal(sources.refs[1].body, 4)
+  assert.equal(sources.refs[1].insight, null)
 })
 
 test('初稿提示词把四类材料都交出去，还是只能从逐字稿引原话', () => {

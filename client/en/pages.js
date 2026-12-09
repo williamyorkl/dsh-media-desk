@@ -314,6 +314,12 @@ export const PAGES = {
   '换个关键词试试。': 'Try another keyword.',
   '到灵感页记下第一条。': 'Add your first idea on the Ideas page.',
 
+  // 生成依据（post.jsx）
+  '本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点': 'Basis: {n} sources · {seg} transcript segments · {ocr} OCR characters · {vp} viewpoints',
+  '逐字稿 {a} 段 · 图片文字 {b} 字 · 原帖 {c} 字': '{a} transcript segments · {b} OCR characters · {c} post characters',
+  '拆解 {v} 观点 · {k} 知识点 · {i} 选题': '{v} viewpoints · {k} facts · {i} ideas',
+  '还没拆解': 'not broken down yet',
+
   // 口播时长（duration.jsx）
   口播: 'Speech',
   '3–5 分钟约 {min}–{max} 字': '3–5 min takes about {min}–{max} characters',
