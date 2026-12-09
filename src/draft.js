@@ -42,8 +42,9 @@ export function draftPrompt(post, materials) {
 输出 JSON：{"title":"可选的新标题","blocks":[{"text":"一段正文","quotes":[{"text":"正文里引用素材原话的精确片段","source":{"m":1,"from":23,"to":31}}]}]}
 规则：
 - blocks 5–10 段，合计 800–1200 字；不要小标题、不要列表符号
-- quotes 是可选的，只标真正引用/转述素材原话的**短句**：必须是 text 的连续子串，
-  20–60 字，一段最多 1 处，全文 3–6 处、最多不超过 8 处
+- quotes 是可选的，只标真正引用/转述素材原话的**短句**：必须从 text 里逐字复制
+  （标点、空格都要和 text 一致），20–60 字，一段最多 1 处，全文 3–6 处、最多 8 处
+- 示例：{"text":"…中世纪已经结束了几百年。这提示我们…","quotes":[{"text":"中世纪已经结束了几百年","source":{"m":1,"from":23,"to":31}}]}
 - 不要整段引用；纯观点归纳、自己的判断、过渡句、总结都不标
 - source 只能引用上面给出的素材编号和秒数；拿不准就不标
 - 不要编造素材里没有的事实、数字、人名；可以组织、衔接、下判断
@@ -51,32 +52,97 @@ export function draftPrompt(post, materials) {
   return { system, user }
 }
 
+const PUNCT = /[\s\u3000“”"'‘’'`，,。.、；;：:！!？?（）()【】\[\]…—–\-·《》<>]/u
+
+/** 去掉标点和空白，返回压缩后的字符串和到原文本的映射。 */
+function plainOf(text) {
+  let plain = ''
+  const map = []
+  for (let i = 0; i < String(text).length; i += 1) {
+    const ch = String(text)[i]
+    if (PUNCT.test(ch)) continue
+    plain += ch.toLowerCase()
+    map.push(i)
+  }
+  return { plain, map }
+}
+
+/** 在段落里定位引用句：先精确匹配，再忽略标点/空格匹配。 */
+export function locateQuote(body, snippet) {
+  const text = String(body ?? '')
+  const quote = String(snippet ?? '').trim()
+  if (!text || !quote) return null
+  const exact = text.indexOf(quote)
+  if (exact >= 0) return { start: exact, end: exact + quote.length }
+  const haystack = plainOf(text)
+  const needle = plainOf(quote)
+  if (!needle.plain) return null
+  const index = haystack.plain.indexOf(needle.plain)
+  if (index < 0) return null
+  return { start: haystack.map[index], end: haystack.map[index + needle.plain.length - 1] + 1 }
+}
+
+function sentenceRanges(body) {
+  const ranges = []
+  let start = 0
+  for (let i = 0; i < body.length; i += 1) {
+    if ('。！？!?；;\n'.includes(body[i])) {
+      ranges.push({ start, end: i + 1 })
+      start = i + 1
+    }
+  }
+  if (start < body.length) ranges.push({ start, end: body.length })
+  return ranges
+    .map(range => ({ ...range, text: body.slice(range.start, range.end).trim() }))
+    .filter(range => range.text.length >= 6 && range.text.length <= 120)
+}
+
+function gramsOf(text) {
+  const clean = String(text).replace(/[^\p{Script=Han}a-z0-9]+/gu, '')
+  const set = new Set()
+  for (const run of clean.match(/\p{Script=Han}+/gu) ?? []) {
+    for (let i = 0; i < run.length - 1; i += 1) set.add(run.slice(i, i + 2))
+  }
+  return set
+}
+
+/** 兜底：段落只给了 source、没给引用句时，挑和素材原文最像的一句。 */
+export function bestSentenceFor(body, sourceText) {
+  const target = gramsOf(sourceText)
+  if (!target.size) return null
+  let best = null
+  for (const range of sentenceRanges(body)) {
+    const own = gramsOf(range.text)
+    if (!own.size) continue
+    let hit = 0
+    for (const gram of own) if (target.has(gram)) hit += 1
+    const score = hit / Math.sqrt(own.size)
+    if (!best || score > best.score) best = { ...range, score }
+  }
+  return best && best.score >= 0.22 ? best : null
+}
+
 /** 把模型返回的 blocks 拼成正文，并换算成字符区间形式的引用。 */
 export function composeDraft(parsed, materials) {
   const blocks = Array.isArray(parsed?.blocks) ? parsed.blocks : []
   const text = blocks.map(block => String(block?.text ?? '').trim()).filter(Boolean).join('\n\n')
   const citations = []
+  const stats = { blocks: 0, quotesSeen: 0, quotesUsed: 0, missing: 0, tooLong: 0, noSource: 0, fallback: 0 }
   let offset = 0
   for (const block of blocks) {
     const body = String(block?.text ?? '').trim()
     if (!body) continue
+    stats.blocks += 1
     const quotes = Array.isArray(block?.quotes) ? block.quotes : []
-    for (const quote of quotes.slice(0, 2)) {
-      const snippet = String(quote?.text ?? '').trim()
-      if (snippet.length < 6 || snippet.length > 120) continue
-      // 只接受段落的连续子串，且不超过段落一半，避免整段糊成高亮
-      const index = body.indexOf(snippet)
-      if (index < 0) continue
-      if (snippet.length > 80) continue
-      if (snippet.length >= body.length * 0.9) continue
-      const source = quote?.source
-      const material = source ? materials[Number(source.m) - 1] : null
+    stats.quotesSeen += quotes.length
+    let used = 0
+
+    const add = (range, source, material) => {
+      const start = offset + range.start
+      const end = offset + range.end
+      if (citations.some(row => row.start < end && row.end > start)) return
       const from = Number(source?.from)
       const to = Number(source?.to)
-      if (!material || !Number.isFinite(from) || !Number.isFinite(to) || to < from) continue
-      const start = offset + index
-      const end = start + snippet.length
-      if (citations.some(range => range.start < end && range.end > start)) continue
       const hit = material.segments.filter(seg => seg.start !== null && seg.end !== null && seg.end > from && seg.start < to)
       citations.push({
         start,
@@ -86,13 +152,59 @@ export function composeDraft(parsed, materials) {
         segmentEnd: to,
         segmentText: hit.map(seg => seg.text).join('').slice(0, 240),
       })
+      used += 1
+    }
+
+    for (const quote of quotes.slice(0, 2)) {
+      const snippet = String(quote?.text ?? '').trim()
+      if (snippet.length > 80) {
+        stats.tooLong += 1
+        continue
+      }
+      const located = locateQuote(body, snippet)
+      if (!located) {
+        stats.missing += 1
+        continue
+      }
+      if (located.end - located.start >= Math.max(6, body.length * 0.9)) {
+        stats.tooLong += 1
+        continue
+      }
+      const source = quote?.source
+      const material = source ? materials[Number(source.m) - 1] : null
+      if (!material || !Number.isFinite(Number(source?.from)) || !Number.isFinite(Number(source?.to))) {
+        stats.noSource += 1
+        continue
+      }
+      add(located, source, material)
+    }
+
+    // 兜底：整段给了 source 但没给（可定位的）引用句
+    if (!used && block?.source) {
+      const source = block.source
+      const material = materials[Number(source.m) - 1]
+      if (material) {
+        const from = Number(source.from)
+        const to = Number(source.to)
+        const original = material.segments
+          .filter(seg => seg.start !== null && seg.end !== null && seg.end > from && seg.start < to)
+          .map(seg => seg.text)
+          .join('')
+        const sentence = original ? bestSentenceFor(body, original) : null
+        if (sentence) {
+          add(sentence, source, material)
+          stats.fallback += 1
+        }
+      }
     }
     offset += body.length + 2
   }
+  stats.quotesUsed = citations.length
   return {
     title: typeof parsed?.title === 'string' ? parsed.title.slice(0, 80) : '',
     text,
     citations,
+    stats,
   }
 }
 

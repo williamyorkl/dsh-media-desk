@@ -351,7 +351,7 @@ async function generateDraft(ctx, store, desk, id) {
   let model = ''
   try {
     const { system, user } = draftPrompt(post, materials)
-    const result = await callModel(ctx, { system, user, maxTokens: 2400, light: true, signal: AbortSignal.timeout(180_000) })
+    const result = await callModel(ctx, { system, user, maxTokens: 3200, light: true, signal: AbortSignal.timeout(180_000) })
     model = result.model
     parsed = extractJson(result.text)
   } catch (err) {
@@ -365,6 +365,7 @@ async function generateDraft(ctx, store, desk, id) {
     if (!row) return draft
     row.draft = composed.text
     row.citations = composed.citations
+    row.draftStats = composed.stats
     row.draftedAt = now
     row.draftModel = model
     row.updatedAt = now
