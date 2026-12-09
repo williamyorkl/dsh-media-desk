@@ -195,6 +195,10 @@ export function postLink(id, inspirationIds) {
   return request('post', { action: 'link', id, inspirationIds })
 }
 
+export function generateDraft(id) {
+  return request('draft', { id })
+}
+
 export function postAnnotate(id, annotation) {
   return request('post', { action: 'annotate', id, ...annotation })
 }
