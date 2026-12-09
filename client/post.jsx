@@ -48,6 +48,46 @@ export function PostView() {
   const areaRef = React.useRef(null)
   const timer = React.useRef(null)
 
+  // 高亮层与 AI 圆点都靠镜像层对齐：宽度、滚动、字体一起同步
+  const syncMarks = React.useCallback(() => {
+    const area = areaRef.current
+    const marks = marksRef.current
+    if (!area || !marks) return
+    marks.style.width = `${area.clientWidth}px`
+    marks.scrollTop = area.scrollTop
+    const mirror = mirrorRef.current
+    const wrap = wrapRef.current
+    if (!mirror || !wrap) return
+    const wrapRect = wrap.getBoundingClientRect()
+    mirror.style.width = `${area.clientWidth}px`
+    mirror.style.height = `${area.clientHeight}px`
+    const next = []
+    for (const mark of aiMarks) {
+      mirror.textContent = draft.slice(0, Math.max(0, mark.start))
+      const probe = document.createElement('span')
+      probe.textContent = '\u200b'
+      mirror.appendChild(probe)
+      const rect = probe.getBoundingClientRect()
+      const top = rect.top - wrapRect.top - area.scrollTop
+      if (top < -4 || top > area.clientHeight) continue
+      next.push({ mark, left: 3, top: top + 4 })
+    }
+    setAiDots(next)
+  }, [draft, aiMarks])
+
+  React.useEffect(() => { syncMarks() }, [draft, cites, syncMarks])
+  React.useEffect(() => {
+    window.addEventListener('resize', syncMarks)
+    return () => window.removeEventListener('resize', syncMarks)
+  }, [syncMarks])
+  React.useEffect(() => {
+    const area = areaRef.current
+    if (!area || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => syncMarks())
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [syncMarks])
+
   React.useEffect(() => {
     setTitle(post?.title ?? '')
     setDraft(post?.draft ?? '')
