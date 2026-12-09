@@ -3,7 +3,7 @@ import React from 'react'
 import GridLayout from 'react-grid-layout'
 import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
-import { normalizeClipGrid } from '../src/layout.js'
+import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, PORTRAIT_RATIO, normalizeClipGrid } from '../src/layout.js'
 import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
@@ -96,17 +96,45 @@ export function ClipTile({ item, open, onToggle }) {
   const [limit, setLimit] = React.useState(item.insight?.count ?? 5)
   const videoRef = React.useRef(null)
   const wrapRef = React.useRef(null)
-  // 模块格子：拖过/拉过就存进全局设置，所有素材共用同一套
-  const savedGrid = useDesk(s => s.settings?.layout?.clipGrid)
-  const layout = React.useMemo(() => normalizeClipGrid(savedGrid), [savedGrid])
+  // 画幅：竖屏和横屏用两套网格，按素材自己的宽高比挑
+  const layoutSettings = useDesk(s => s.settings?.layout)
+  const [ratio, setRatio] = React.useState(null)
+  const videoSize = item.clip?.video
+  React.useEffect(() => {
+    setRatio(null)
+    if (videoSize?.w && videoSize?.h) {
+      setRatio(videoSize.w / videoSize.h)
+      return undefined
+    }
+    if (item.media?.w && item.media?.h) {
+      setRatio(item.media.w / item.media.h)
+      return undefined
+    }
+    // 图文笔记没有尺寸：拿第一张图量一下，量不到就当横屏
+    const first = (item.clip?.images ?? [])[0]?.src
+    if (!first) return undefined
+    let alive = true
+    const probe = new Image()
+    probe.onload = () => {
+      if (alive && probe.naturalWidth && probe.naturalHeight) setRatio(probe.naturalWidth / probe.naturalHeight)
+    }
+    probe.src = first
+    return () => { alive = false }
+  }, [item.id, videoSize?.w, videoSize?.h, item.media?.w, item.media?.h, item.clip?.images])
+  const portrait = ratio !== null && ratio < PORTRAIT_RATIO
+  const gridKey = portrait ? 'clipGridPortrait' : 'clipGrid'
+  const gridDefaults = portrait ? DEFAULT_CLIP_GRID_PORTRAIT : DEFAULT_CLIP_GRID
+  const savedGrid = layoutSettings?.[gridKey]
+  const layout = React.useMemo(() => normalizeClipGrid(savedGrid, gridDefaults), [savedGrid, gridDefaults])
   const gridWidth = useElementWidth(wrapRef)
   const layoutRef = React.useRef(layout)
   layoutRef.current = layout
   const saveGrid = React.useCallback((next) => {
-    const clean = normalizeClipGrid(next.map(row => ({ i: row.i, x: row.x, y: row.y, w: row.w, h: row.h })))
+    const clean = normalizeClipGrid(next.map(row => ({ i: row.i, x: row.x, y: row.y, w: row.w, h: row.h })), gridDefaults)
     if (JSON.stringify(clean) === JSON.stringify(layoutRef.current)) return
-    saveSettings({ layout: { clipGrid: clean } }, { silent: true })
-  }, [])
+    saveSettings({ layout: { [gridKey]: clean } }, { silent: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gridKey])
   const seek = (start) => {
     const video = videoRef.current
     if (!video) return
@@ -360,7 +388,7 @@ export function ClipTile({ item, open, onToggle }) {
         </div>
       ) : null}
 
-      <div className="md-clip-grid-wrap" ref={wrapRef}>
+      <div className={`md-clip-grid-wrap ${portrait ? 'is-portrait' : 'is-landscape'}`} ref={wrapRef}>
         {gridWidth >= 720 ? (
           <GridLayout
             className="md-clip-grid"

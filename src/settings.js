@@ -2,7 +2,7 @@
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tr } from './i18n.js'
-import { clampLayoutValue, DEFAULT_CLIP_GRID, LAYOUT_LIMITS, normalizeClipGrid } from './layout.js'
+import { clampLayoutValue, DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, LAYOUT_LIMITS, normalizeClipGrid } from './layout.js'
 
 const DEFAULTS = {
   image: { source: 'http', protocol: 'openai', baseUrl: '', model: '', apiKey: '', size: '1536x1024', quality: '', toolSize: '1536x1024', toolQuality: '', extra: '' },
@@ -15,8 +15,12 @@ const DEFAULTS = {
   imageCount: 2,
   shotCount: 6,
   language: 'auto',
-  // 界面布局：助手栏宽度（像素）和素材详情的格子（拖过就记住，所有素材共用）
-  layout: { chatWidth: LAYOUT_LIMITS.chatWidth.fallback, clipGrid: DEFAULT_CLIP_GRID.map(row => ({ ...row })) },
+  // 界面布局：助手栏宽度 + 素材详情的格子（横屏 / 竖屏各一套，拖过就记住）
+  layout: {
+    chatWidth: LAYOUT_LIMITS.chatWidth.fallback,
+    clipGrid: DEFAULT_CLIP_GRID.map(row => ({ ...row })),
+    clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT.map(row => ({ ...row })),
+  },
 }
 
 function clamp(value, min, max, fallback) {
@@ -40,7 +44,12 @@ export class Settings {
         image: { ...DEFAULTS.image, ...saved.image },
         assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) },
         clip: { ...DEFAULTS.clip, ...(saved.clip ?? {}) },
-        layout: { ...DEFAULTS.layout, ...(saved.layout ?? {}), clipGrid: normalizeClipGrid(saved.layout?.clipGrid ?? DEFAULT_CLIP_GRID) },
+        layout: {
+          ...DEFAULTS.layout,
+          ...(saved.layout ?? {}),
+          clipGrid: normalizeClipGrid(saved.layout?.clipGrid ?? DEFAULT_CLIP_GRID),
+          clipGridPortrait: normalizeClipGrid(saved.layout?.clipGridPortrait ?? DEFAULT_CLIP_GRID_PORTRAIT, DEFAULT_CLIP_GRID_PORTRAIT),
+        },
       }
     } catch (err) {
       if (err.code !== 'ENOENT') throw err
@@ -131,9 +140,10 @@ export class Settings {
     if (patch.imageCount !== undefined) next.imageCount = clamp(patch.imageCount, 0, 4, current.imageCount)
     if (['auto', 'zh', 'en'].includes(patch.language)) next.language = patch.language
     if (patch.layout && typeof patch.layout === 'object') {
-      if (patch.layout.clipGrid !== undefined) {
-        if (!Array.isArray(patch.layout.clipGrid)) throw Object.assign(new Error(tr('界面布局无效')), { status: 400 })
-        next.layout = { ...next.layout, clipGrid: normalizeClipGrid(patch.layout.clipGrid) }
+      for (const [key, defaults] of [['clipGrid', DEFAULT_CLIP_GRID], ['clipGridPortrait', DEFAULT_CLIP_GRID_PORTRAIT]]) {
+        if (patch.layout[key] === undefined) continue
+        if (!Array.isArray(patch.layout[key])) throw Object.assign(new Error(tr('界面布局无效')), { status: 400 })
+        next.layout = { ...next.layout, [key]: normalizeClipGrid(patch.layout[key], defaults) }
       }
       if (patch.layout.chatWidth !== undefined) {
         const value = clampLayoutValue('chatWidth', patch.layout.chatWidth)
