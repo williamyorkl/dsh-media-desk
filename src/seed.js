@@ -1,6 +1,7 @@
 // 首次打开时的示例数据。全部带 sample 标记，界面上有一键清空入口。
 import { currentLang, normalizeLang } from './i18n.js'
 import { PRESET_VERSION, migratePresets, presetText, seedPresets } from './style-presets.js'
+import { ensureThreads } from './threads.js'
 
 const A = name => `media-desk/assets/${name}`
 
@@ -114,6 +115,8 @@ export function migrateState(state) {
   // 加入英文之前的数据都是中文示例
   if (state.sampleLang === undefined) state.sampleLang = 'zh'
   if (state.sampleLang === 'en') stashChineseLeftovers(state)
+  // 帖子里的对话从「一篇一条」迁成「一次点击一条」，可重复调用
+  for (const post of state.posts ?? []) ensureThreads(post)
   return migratePresets(state)
 }
 

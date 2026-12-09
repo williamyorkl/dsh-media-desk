@@ -602,6 +602,7 @@ export function Studio() {
       <div className="md-studio-chat">
         <ChatPanel
           itemId={item.id}
+          threadMode={false}
           head={(
             <>
               <IconButton icon="chevL" label={t('返回灵感')} onClick={closeItem} />

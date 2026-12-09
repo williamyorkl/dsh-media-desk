@@ -317,7 +317,7 @@ export function bestParagraphFor(text, target) {
 }
 
 /** 应用段落改写：替换区间、重定位引用与已有 AI 标记、追加这次讨论的标记。 */
-export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], start, end, paragraph, at, question = '', answer = '' }) {
+export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], start, end, paragraph, at, question = '', answer = '', sectionId = null }) {
   const next = String(draft ?? '').slice(0, start) + paragraph + String(draft ?? '').slice(end)
   return {
     draft: next,
@@ -330,7 +330,46 @@ export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], sta
         at,
         question: String(question || '').slice(0, 200),
         answer: String(answer || '').slice(0, 400),
+        ...(sectionId ? { sectionId } : {}),
       },
     ],
+  }
+}
+
+/**
+ * 段落指纹：同一段文字算出同一个 id，作者把这段改写掉之后自然变成新的一段。
+ * @param {string} text - 段落正文。
+ * @returns {string} 形如 sec_1a2b3c4d 的节 id。
+ */
+export function sectionIdOf(text) {
+  const body = String(text ?? '').replace(/\s+/g, ' ').trim()
+  let hash = 0x811c9dc5
+  for (let i = 0; i < body.length; i += 1) {
+    hash ^= body.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `sec_${hash.toString(36).slice(0, 8)}`
+}
+
+/**
+ * 草稿里某一段的「节」：讨论按它归组，记录上带着同一个 sectionId。
+ * 传进来的区间会扩到所在的自然段，跟「应用改写」替换的区间一致。
+ * @param {string} text - 整篇草稿。
+ * @param {number} start - 选中的起点。
+ * @param {number} [end] - 选中的终点。
+ * @returns {{id: string, index: number, start: number, end: number, quote: string}} 节信息；index 从 1 开始，找不到段落时为 0。
+ */
+export function sectionOf(text, start, end) {
+  const body = String(text ?? '')
+  const from = Math.max(0, Math.min(Number(start) || 0, body.length))
+  const bounds = paragraphBounds(body, from, Number.isFinite(Number(end)) ? Number(end) : from)
+  const found = paragraphList(body).findIndex(row => row.start === bounds.start && row.end === bounds.end)
+  const clean = String(bounds.text ?? '').trim()
+  return {
+    id: sectionIdOf(clean),
+    index: found < 0 ? 0 : found + 1,
+    start: bounds.start,
+    end: bounds.end,
+    quote: clean.length > 48 ? `${clean.slice(0, 48)}…` : clean,
   }
 }

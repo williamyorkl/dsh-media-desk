@@ -2,8 +2,8 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { applyRewrite, autolinkItem, generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
-import { locateQuote, rebaseRanges } from '../src/draft.js'
+import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
+import { locateQuote, rebaseRanges, sectionOf } from '../src/draft.js'
 import { t } from './i18n.js'
 import { createTipLinger, REF_LINGER_MS, TIP_LINGER_MS } from './tip.js'
 import { Icon } from './ui.jsx'
@@ -124,12 +124,13 @@ export function PostView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post?.id])
 
-  // 助手上下文跟着帖子走：只保留这个帖子的线程
+  // 每次打开帖子都从空白会话开始；从「历史」跳回来时保留选中的那条
   React.useEffect(() => {
-    if (!post?.id) return undefined
-    setDesk({ chatScope: { postId: post.id, selection: null } })
-    return () => setDesk({ chatScope: null })
+    if (!post?.id) return
+    if (getDesk().chatScope?.postId === post.id) return
+    setDesk({ chatScope: { postId: post.id, threadId: newThreadId(), section: null, selection: null } })
   }, [post?.id])
+  React.useEffect(() => () => setDesk({ chatScope: null }), [])
 
   // 助手给出的改写 → 按段落重写后应用，并留下 AI 标记
   const pendingRewrite = useDesk(s => s.pendingRewrite)
@@ -144,6 +145,7 @@ export function PostView() {
           end: selection?.end ?? 0,
           selected: selection?.text ?? '',
           replacement: pendingRewrite.text,
+          threadId: pendingRewrite.threadId ?? null,
         })
         // 服务端已经落了库，这里只把本地状态对齐
         if (result?.post) {
@@ -213,8 +215,8 @@ export function PostView() {
     }
     placeMenu(picked.end)
     setMenuSource(null)
-    // 让助手知道当前选中的是哪一句
-    setDesk({ chatScope: { postId: post.id, selection: { start: picked.start, end: picked.end, text: picked.text } } })
+    // 让助手知道当前选中的是哪一句（不动这次讨论本身）
+    setChatSelection(post.id, { start: picked.start, end: picked.end, text: picked.text })
   }
 
   const autoLink = async (item) => {
@@ -445,7 +447,7 @@ export function PostView() {
                       showTip({ left: Math.min(rect.right + 8, window.innerWidth - TIP_WIDTH - 8), top: rect.top, aiMark: dot.mark })
                     }}
                     onBlur={() => lingerTip(TIP_LINGER_MS)}
-                    onClick={() => { hideTip(); setDesk({ dockOpen: true, chatScope: { postId: post.id, selection: null } }) }}
+                    onClick={() => { hideTip(); openChatThread({ postId: post.id, section: sectionOf(draft, dot.mark.start, dot.mark.end) }) }}
                   />
                 ))}
                 {hover?.aiMark ? (
@@ -455,7 +457,7 @@ export function PostView() {
                     style={{ left: hover.left, top: hover.top }}
                     onMouseEnter={keepTip}
                     onMouseLeave={() => lingerTip(TIP_LINGER_MS)}
-                    onClick={() => { hideTip(); setDesk({ dockOpen: true, chatScope: { postId: post.id, selection: null } }) }}
+                    onClick={() => { hideTip(); openChatThread({ postId: post.id, section: sectionOf(draft, hover.aiMark.start, hover.aiMark.end) }) }}
                   >
                     <div className="md-draft-tip-head">
                       <span className="md-draft-tip-badge">AI</span>
@@ -514,10 +516,11 @@ export function PostView() {
                   <div className="md-sel-menu-list">
                     <button type="button" className="md-sel-menu-ask" onClick={() => {
                       setMenu(null)
-                      setDesk({
-                        chatScope: { postId: post.id, selection: { start: sel.start, end: sel.end, text: sel.text } },
-                        chatQuote: { label: t('草稿选段'), text: sel.text },
-                        dockOpen: true,
+                      openChatThread({
+                        postId: post.id,
+                        section: sectionOf(draft, sel.start, sel.end),
+                        selection: { start: sel.start, end: sel.end, text: sel.text },
+                        quote: { label: t('草稿选段'), text: sel.text },
                         pendingAsk: t('我选中了草稿里的这句：「{quote}」。1）它能不能和已关联的灵感建立引用关系？2）这句还能引出哪些拓展或引入点？如果值得改，给一版可直接替换的改写。', { quote: sel.text }),
                       })
                     }}>

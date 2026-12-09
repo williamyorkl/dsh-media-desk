@@ -76,6 +76,14 @@ scripts/apply-patches.sh revert   # 反向撤销
 git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > patches/0001-chat-json-tolerance.patch
 ```
 
+## 帖子内讨论的会话模型（v2.8.0）
+
+- 每次点 AI 圆点或选中一句问助手 = 一个会话（`post.threads[]`），只带这个会话自己的历史进模型；
+  换一段就是干净上下文，旧的在「历史」抽屉里按帖子分组、按段（`sectionId`）标记
+- `sectionId` 是段落文字指纹（`src/draft.js: sectionIdOf/sectionOf`）：同一段同一个 id，改写后自然变成新的一段
+- 老数据 `post.chat` 在 `migrateState` 里自动迁成一条 `th_legacy` 会话，可重复调用
+- 纯数据部分在 `src/threads.js`（前端也用），调模型的那一步在 `src/post-chat.js`
+
 ## 构建与装到本地 DSH
 
 ```bash

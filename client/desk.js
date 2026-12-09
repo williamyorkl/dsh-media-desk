@@ -7,7 +7,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
-  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
+  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
   live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()
@@ -91,6 +91,34 @@ export function openItem(id, origin = null) {
 
 export function closeItem() {
   setDesk({ focusId: null, sheetOrigin: null, studioDock: false, chatQuote: null })
+}
+
+/** 新的讨论会话 id：同一段话每点开一次就是一个新会话。 */
+export function newThreadId() {
+  return `th_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+}
+
+/**
+ * 打开一次讨论。默认开新会话；要回到旧会话就传 threadId。
+ * @param {{postId: string, section?: object|null, selection?: object|null, threadId?: string, quote?: object|null, pendingAsk?: string|null}} options - 讨论对象。
+ */
+export function openChatThread({ postId, section = null, selection = null, threadId = null, quote = null, pendingAsk = null } = {}) {
+  setDesk({
+    dockOpen: true,
+    chatScope: { postId, threadId: threadId ?? newThreadId(), section, selection },
+    chatQuote: quote,
+    pendingAsk,
+    chatHistory: false,
+  })
+}
+
+/**
+ * 只换当前会话知道的选中句，不动会话本身（在下一次提问时带上）。
+ * @param {string} postId - 帖子 id。
+ * @param {{start: number, end: number, text: string}} selection - 选区。
+ */
+export function setChatSelection(postId, selection) {
+  setDesk(state => ({ chatScope: { ...(state.chatScope ?? { threadId: newThreadId() }), postId, selection } }))
 }
 
 /** 一键成稿。任务在 Host 里跑，这里只负责启动和看进度。 */
@@ -305,22 +333,32 @@ function runActions(actions) {
   }
 }
 
+/** 乐观写入：把作者这句话先挂到当前会话上，等服务端回执再对齐。 */
+function pushLocalMessage(state, { postId, threadId, section, text }) {
+  const at = new Date().toISOString()
+  const message = { id: `tmp_${Date.now()}`, at, role: 'user', text, sectionId: section?.id ?? null }
+  const posts = (state.posts ?? []).map(row => {
+    if (row.id !== postId) return row
+    const threads = Array.isArray(row.threads) ? row.threads.slice() : []
+    const found = threads.findIndex(entry => entry.id === threadId)
+    if (found < 0) threads.push({ id: threadId, sectionId: section?.id ?? null, section: section ?? null, selection: null, createdAt: at, updatedAt: at, messages: [message] })
+    else threads[found] = { ...threads[found], updatedAt: at, messages: [...(threads[found].messages ?? []), message] }
+    return { ...row, threads }
+  })
+  return { ...state, posts }
+}
+
 export async function sendChat(text) {
   const { chatQuote: quote, focusId, chatScope } = snapshot
   // 选中的段落或某一镜，随消息一起交给模型
   const message = quote ? (quote.text ? t('关于{label}「{quote}」：{text}', { label: quote.label, quote: quote.text, text }) : t('关于{label}：{text}', { label: quote.label, text })) : text
 
-  // 帖子内对话：只走这个帖子的线程，追加到 post.chat
+  // 帖子内对话：只走这次点击打开的会话，历史按帖子收着
   if (chatScope?.postId) {
-    const postId = chatScope.postId
-    const selection = chatScope.selection ?? null
-    setDesk(s => ({
-      thinking: true,
-      chatQuote: null,
-      state: { ...s.state, posts: (s.state.posts ?? []).map(row => (row.id === postId ? { ...row, chat: [...(row.chat ?? []), { id: `tmp_${Date.now()}`, role: 'user', text: message }] } : row)) },
-    }))
+    const { postId, threadId, section, selection } = chatScope
+    setDesk(s => ({ thinking: true, chatQuote: null, state: pushLocalMessage(s.state, { postId, threadId, section, text: message }) }))
     try {
-      const data = await request('chat', { message, postId, selection })
+      const data = await request('chat', { message, postId, threadId, section, selection })
       setDesk({ state: data.state, modelOk: data.modelOk, modelError: data.modelError })
     } catch (err) {
       report(err)
