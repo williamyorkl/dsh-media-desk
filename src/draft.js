@@ -359,6 +359,25 @@ export function sectionForMark(text, mark) {
 }
 
 /**
+ * 客户端存回来的 AI 标记：区间和这次讨论的线索都要留下。
+ * 整篇保存会把标记原样写回，少留一个字段，点标记就找不到原来的会话了。
+ * @param {object[]} marks - 客户端传来的标记。
+ * @returns {object[]} 可以落库的标记。
+ */
+export function normalizeMarks(marks) {
+  return (Array.isArray(marks) ? marks : []).slice(0, 200).map(row => ({
+    start: Math.max(0, Math.round(Number(row?.start) || 0)),
+    end: Math.max(0, Math.round(Number(row?.end) || 0)),
+    at: String(row?.at || new Date().toISOString()),
+    question: String(row?.question || '').slice(0, 200),
+    answer: String(row?.answer || '').slice(0, 400),
+    ...(row?.sectionId ? { sectionId: String(row.sectionId).slice(0, 40) } : {}),
+    ...(row?.threadId ? { threadId: String(row.threadId).slice(0, 48) } : {}),
+    ...(row?.paragraph ? { paragraph: String(row.paragraph).slice(0, 80) } : {}),
+  })).filter(row => row.end > row.start)
+}
+
+/**
  * 段落指纹：同一段文字算出同一个 id，作者把这段改写掉之后自然变成新的一段。
  * @param {string} text - 段落正文。
  * @returns {string} 形如 sec_1a2b3c4d 的节 id。

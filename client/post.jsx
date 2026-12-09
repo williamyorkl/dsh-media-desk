@@ -454,6 +454,22 @@ export function PostView() {
     }
   }
 
+  // 把一条素材移出这篇稿子：只断开关联，正文、标注和讨论都不动（再加回来就都还在）
+  const removeRef = async (item) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await postLink(post.id, refs.filter(ref => ref.id !== item.id).map(ref => ref.id))
+      setOpenRef(current => (current === item.id ? null : current))
+      await loadDesk()
+      toast(t('已把「{title}」移出这篇稿子', { title: item.title }))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const removePost = async () => {
     try {
       await postRemove(post.id)
@@ -567,7 +583,7 @@ export function PostView() {
                       onMouseEnter={keepTip}
                       onMouseLeave={() => lingerTip(REF_LINGER_MS)}
                     >
-                      <b>{source?.title || t('来源')}</b>
+                      <b>{source?.title || t('已移出的素材')}</b>
                       {time ? <small>{time}</small> : null}
                       <p>{note ? (note.note || note.segmentText || t('已标注')) : (row.segmentText || t('这段正文引用自这条素材'))}</p>
                     </div>
@@ -657,11 +673,16 @@ export function PostView() {
                     const expanded = openRef === item.id
                     return (
                       <section key={item.id} className="md-post-ref">
-                        <button type="button" className="md-post-ref-head" onClick={() => setOpenRef(expanded ? null : item.id)}>
-                          <Icon name={expanded ? 'chevD' : 'chevR'} size={11} />
-                          <span>{item.title}</span>
-                          <small>{segments.length ? t('{n} 段', { n: segments.length }) : item.kind}</small>
-                        </button>
+                        <div className="md-post-ref-row">
+                          <button type="button" className="md-post-ref-head" onClick={() => setOpenRef(expanded ? null : item.id)}>
+                            <Icon name={expanded ? 'chevD' : 'chevR'} size={11} />
+                            <span>{item.title}</span>
+                            <small>{segments.length ? t('{n} 段', { n: segments.length }) : item.kind}</small>
+                          </button>
+                          <button type="button" className="md-post-ref-del" aria-label={t('移出「{title}」', { title: item.title })} title={t('移出「{title}」', { title: item.title })} disabled={busy} onClick={() => removeRef(item)}>
+                            <Icon name="close" size={11} />
+                          </button>
+                        </div>
                         {expanded ? (
                           <div className="md-post-ref-body">
                             <button type="button" className="md-post-ref-open" onClick={() => openItem(item.id)}>{t('打开素材')}</button>
@@ -722,7 +743,7 @@ export function PostView() {
                       <div key={annotation.id} className="md-post-mark">
                         <button type="button" className="md-post-mark-main" onClick={() => jump(annotation)}>
                           <b>{annotation.quote || annotation.segmentText || t('光标处')}</b>
-                          <small>{source?.title}{segmentTime ? ` · ${segmentTime}` : ''}</small>
+                          <small>{source?.title || t('已移出的素材')}{segmentTime ? ` · ${segmentTime}` : ''}</small>
                           {annotation.note ? <em className="md-post-mark-why">{annotation.note}</em> : null}
                         </button>
                         <button type="button" className="md-post-mark-del" aria-label={t('删除标注')} onClick={async () => {

@@ -19,7 +19,7 @@ import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf } from './draft.js'
+import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -937,15 +937,7 @@ async function route(ctx, store, desk, req, res) {
             if (typeof body.title === 'string' && body.title.trim()) post.title = body.title.trim().slice(0, 80)
             if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
             if (Number.isFinite(Number(body.fontSize))) post.fontSize = Math.max(13, Math.min(24, Math.round(Number(body.fontSize))))
-            if (Array.isArray(body.aiMarks)) {
-              post.aiMarks = body.aiMarks.slice(0, 200).map(row => ({
-                start: Math.max(0, Math.round(Number(row?.start) || 0)),
-                end: Math.max(0, Math.round(Number(row?.end) || 0)),
-                at: String(row?.at || new Date().toISOString()),
-                question: String(row?.question || '').slice(0, 200),
-                answer: String(row?.answer || '').slice(0, 400),
-              })).filter(row => row.end > row.start)
-            }
+            if (Array.isArray(body.aiMarks)) post.aiMarks = normalizeMarks(body.aiMarks)
             if (Array.isArray(body.citations)) {
               post.citations = body.citations.slice(0, 200).map(row => ({
                 start: Math.max(0, Math.round(Number(row?.start) || 0)),
