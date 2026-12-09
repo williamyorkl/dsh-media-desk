@@ -3,7 +3,7 @@
 import React from 'react'
 import { Rail } from './rail.jsx'
 import { autolinkItem, generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
-import { rebaseRanges } from '../src/draft.js'
+import { locateQuote, rebaseRanges } from '../src/draft.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -208,46 +208,64 @@ export function PostView() {
     queueSave({ draft: next, citations: rebaseRanges(draft, next, cites) })
   }
 
+  // 高亮区间 = AI 生成时写入的引用 + 手动/自动关联的标注（标注按引用原文在草稿里定位）
+  const markRanges = React.useMemo(() => {
+    const ranges = []
+    for (const cite of cites) {
+      if (cite.end > cite.start && cite.end <= draft.length) ranges.push({ ...cite, kind: 'cite' })
+    }
+    for (const note of annotations) {
+      const quote = String(note.quote || '').trim()
+      if (quote.length < 2) continue
+      const point = Math.max(0, Number(note.point) || 0)
+      const exact = draft.slice(point, point + quote.length) === quote ? { start: point, end: point + quote.length } : locateQuote(draft, quote)
+      if (!exact) continue
+      ranges.push({ ...exact, kind: 'note', note })
+    }
+    return ranges
+      .sort((a, b) => a.start - b.start)
+      .filter((range, index, list) => index === 0 || range.start >= list[index - 1].end)
+  }, [draft, cites, annotations])
+
   const markParts = React.useMemo(() => {
-    const valid = cites.filter(cite => cite.end > cite.start && cite.end <= draft.length).sort((a, b) => a.start - b.start)
-    if (!valid.length) return [draft]
+    if (!markRanges.length) return [draft]
     const parts = []
     let at = 0
-    valid.forEach((cite, index) => {
-      if (cite.start > at) parts.push(draft.slice(at, cite.start))
+    markRanges.forEach((range, index) => {
+      if (range.start > at) parts.push(draft.slice(at, range.start))
       parts.push(
         <mark
-          key={`cite-${index}`}
-          className="md-draft-mark"
+          key={`mark-${index}`}
+          className={`md-draft-mark ${range.kind === 'note' ? 'is-note' : ''}`}
           onMouseEnter={(event) => {
             const rect = event.currentTarget.getBoundingClientRect()
-            setHover({ left: rect.left, top: rect.bottom + 8, cite })
+            setHover({ left: rect.left, top: rect.bottom + 8, range })
           }}
           onMouseLeave={() => setHover(null)}
           onClick={() => {
             const area = areaRef.current
             if (!area) return
             area.focus()
-            area.setSelectionRange(cite.start, cite.end)
+            area.setSelectionRange(range.start, range.end)
           }}
-        >{draft.slice(cite.start, cite.end)}</mark>,
+        >{draft.slice(range.start, range.end)}</mark>,
       )
-      at = cite.end
+      at = range.end
     })
     if (at < draft.length) parts.push(draft.slice(at))
     return parts
-  }, [draft, cites])
+  }, [draft, markRanges])
 
   const jump = (annotation) => {
     const area = areaRef.current
     if (!area) return
     const point = annotation.point ?? 0
-    const quote = annotation.quote || ''
-    // 草稿可能改过，先按锚点找，找不到再全文找引用的原句
+    const quote = String(annotation.quote || '')
+    // 草稿可能改过：先按锚点，再容错定位
     let start = point
     if (quote && draft.slice(point, point + quote.length) !== quote) {
-      const index = draft.indexOf(quote)
-      if (index >= 0) start = index
+      const located = locateQuote(draft, quote)
+      if (located) start = located.start
     }
     area.focus()
     area.setSelectionRange(start, start + (quote.length || 0))
@@ -315,14 +333,17 @@ export function PostView() {
                 <div ref={marksRef} className="md-draft-marks" aria-hidden="true">{markParts}</div>
                 <div ref={mirrorRef} className="md-draft-mirror" aria-hidden="true" />
                 {hover ? (() => {
-                  const source = items.find(row => row.id === hover.cite.inspirationId)
-                  const time = hover.cite.segmentStart !== null && hover.cite.segmentStart !== undefined
-                    ? `${mmss(hover.cite.segmentStart)}–${mmss(hover.cite.segmentEnd)}` : ''
+                  const row = hover.range
+                  const note = row.note
+                  const source = items.find(entry => entry.id === (note ? note.inspirationId : row.inspirationId))
+                  const start = note ? note.segmentStart : row.segmentStart
+                  const end = note ? note.segmentEnd : row.segmentEnd
+                  const time = start !== null && start !== undefined ? `${mmss(start)}–${mmss(end)}` : ''
                   return (
                     <div className="md-draft-tip" style={{ left: hover.left, top: hover.top }}>
                       <b>{source?.title || t('来源')}</b>
                       {time ? <small>{time}</small> : null}
-                      <p>{hover.cite.segmentText || t('这段正文引用自这条素材')}</p>
+                      <p>{note ? (note.note || note.segmentText || t('已标注')) : (row.segmentText || t('这段正文引用自这条素材'))}</p>
                     </div>
                   )
                 })() : null}
