@@ -313,4 +313,12 @@ export const PAGES = {
   还没有内容: 'No content yet',
   '换个关键词试试。': 'Try another keyword.',
   '到灵感页记下第一条。': 'Add your first idea on the Ideas page.',
+
+  // 口播时长（duration.jsx）
+  口播: 'Speech',
+  '3–5 分钟约 {min}–{max} 字': '3–5 min takes about {min}–{max} characters',
+  '约 {time} · 在 3–5 分钟内': 'About {time} · fits 3–5 min',
+  '约 {time} · 偏短，还差 {n} 字': 'About {time} · too short, add {n} characters',
+  '约 {time} · 偏长，超出约 {n} 字': 'About {time} · too long, cut about {n} characters',
+  '按 {rate} 字/分钟估算：全文 {chars} 字 ≈ {time}；3–5 分钟约 {min}–{max} 字，目标区间 {from}–{to}': 'At {rate} characters/min: {chars} characters ≈ {time}; 3–5 min is about {min}–{max} characters (target {from}–{to})',
 }
