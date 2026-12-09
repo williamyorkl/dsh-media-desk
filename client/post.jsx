@@ -2,7 +2,7 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { autolinkItem, generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
+import { applyRewrite, autolinkItem, generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
 import { locateQuote, rebaseRanges } from '../src/draft.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
@@ -34,6 +34,8 @@ export function PostView() {
   const [cites, setCites] = React.useState(post?.citations ?? [])
   const [genBusy, setGenBusy] = React.useState(false)
   const [fontSize, setFontSize] = React.useState(post?.fontSize ?? 15)
+  const [aiMarks, setAiMarks] = React.useState(post?.aiMarks ?? [])
+  const [aiDots, setAiDots] = React.useState([])
   const [confirmGen, setConfirmGen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
@@ -50,6 +52,7 @@ export function PostView() {
     setDraft(post?.draft ?? '')
     setCites(post?.citations ?? [])
     setFontSize(post?.fontSize ?? 15)
+    setAiMarks(post?.aiMarks ?? [])
   }, [post?.id])
 
   // 助手上下文跟着帖子走：只保留这个帖子的线程
@@ -59,7 +62,7 @@ export function PostView() {
     return () => setDesk({ chatScope: null })
   }, [post?.id])
 
-  // 助手给出的改写 → 替换草稿里选中的句子
+  // 助手给出的改写 → 按段落重写后应用，并留下 AI 标记
   const pendingRewrite = useDesk(s => s.pendingRewrite)
   React.useEffect(() => {
     if (!pendingRewrite || pendingRewrite.postId !== post?.id) return
@@ -69,65 +72,38 @@ export function PostView() {
       toast(t('请先选中要替换的句子，再应用改写'))
       return
     }
-    let start = selection.start
-    let end = selection.end
-    const quote = String(selection.text || '')
-    if (quote && draft.slice(start, end) !== quote) {
-      const located = locateQuote(draft, quote)
-      if (!located) {
-        toast(t('找不到原来选中的句子，可能已经改过了'))
-        return
+    ;(async () => {
+      try {
+        const result = await applyRewrite(post.id, {
+          start: selection.start,
+          end: selection.end,
+          selected: selection.text,
+          replacement: pendingRewrite.text,
+        })
+        const next = draft.slice(0, result.start) + result.paragraph + draft.slice(result.end)
+        const rebasedCites = rebaseRanges(draft, next, cites)
+        const rebasedMarks = rebaseRanges(draft, next, aiMarks)
+        const question = [...(post.chat ?? [])].reverse().find(row => row.role === 'user')?.text ?? ''
+        const mark = {
+          start: result.start,
+          end: result.start + result.paragraph.length,
+          at: new Date().toISOString(),
+          question: String(question).slice(0, 200),
+          answer: String(pendingRewrite.messageText || pendingRewrite.text).slice(0, 400),
+        }
+        const nextMarks = [...rebasedMarks, mark]
+        setDraft(next)
+        setCites(rebasedCites)
+        setAiMarks(nextMarks)
+        await postUpdate(post.id, { draft: next, citations: rebasedCites, aiMarks: nextMarks })
+        await loadDesk()
+        toast(t('已按段落重写并应用'))
+      } catch (err) {
+        toast(err.message, { error: true })
       }
-      start = located.start
-      end = located.end
-    }
-    const next = draft.slice(0, start) + pendingRewrite.text + draft.slice(end)
-    const rebased = rebaseRanges(draft, next, cites)
-    setDraft(next)
-    setCites(rebased)
-    postUpdate(post.id, { draft: next, citations: rebased }).then(() => loadDesk()).catch(() => {})
-    toast(t('已应用到选中句子'))
+    })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRewrite])
-
-  // 高亮层要和 textarea 的排版完全对齐：同宽、同滚动
-  const syncMarks = React.useCallback(() => {
-    const area = areaRef.current
-    const marks = marksRef.current
-    if (!area || !marks) return
-    marks.style.width = `${area.clientWidth}px`
-    marks.scrollTop = area.scrollTop
-  }, [])
-  React.useEffect(() => { syncMarks() }, [draft, cites, syncMarks])
-  React.useEffect(() => {
-    window.addEventListener('resize', syncMarks)
-    return () => window.removeEventListener('resize', syncMarks)
-  }, [syncMarks])
-  // 侧栏/助手开合会改变编辑器宽度，必须重新对齐高亮层
-  React.useEffect(() => {
-    const area = areaRef.current
-    if (!area || typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(() => syncMarks())
-    observer.observe(area)
-    return () => observer.disconnect()
-  }, [syncMarks])
-
-  // 输入后 900ms 存一次；失焦再兜一次
-  const queueSave = (patch) => {
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => {
-      postUpdate(post.id, patch).then(() => loadDesk()).catch(() => {})
-    }, 900)
-  }
-  const flush = () => {
-    clearTimeout(timer.current)
-    postUpdate(post.id, { title, draft, citations: cites }).then(() => loadDesk()).catch(() => {})
-  }
-  React.useEffect(() => () => {
-    clearTimeout(timer.current)
-    if (post?.id) postUpdate(post.id, { title, draft, citations: cites }).catch(() => {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [post?.id])
 
   if (!post) {
     return (
@@ -261,8 +237,9 @@ export function PostView() {
 
   const editDraft = (next) => {
     setCites(current => rebaseRanges(draft, next, current))
+    setAiMarks(current => rebaseRanges(draft, next, current))
     setDraft(next)
-    queueSave({ draft: next, citations: rebaseRanges(draft, next, cites) })
+    queueSave({ draft: next, citations: rebaseRanges(draft, next, cites), aiMarks: rebaseRanges(draft, next, aiMarks) })
   }
 
   // 高亮区间 = AI 生成时写入的引用 + 手动/自动关联的标注（标注按引用原文在草稿里定位）
@@ -380,7 +357,7 @@ export function PostView() {
                   <button type="button" onClick={() => changeFont(1)} disabled={fontSize >= 24} aria-label={t('增大字号')}>A＋</button>
                 </div>
               </div>
-              <div className="md-draft-wrap" style={{ '--draft-size': `${fontSize}px` }}>
+              <div className="md-draft-wrap" ref={wrapRef} style={{ '--draft-size': `${fontSize}px` }}>
                 <textarea
                   ref={areaRef}
                   className="md-post-draft"
@@ -396,7 +373,29 @@ export function PostView() {
                 />
                 <div ref={marksRef} className="md-draft-marks" aria-hidden="true">{markParts}</div>
                 <div ref={mirrorRef} className="md-draft-mirror" aria-hidden="true" />
-                {hover ? (() => {
+                {aiDots.map((dot, index) => (
+                  <button
+                    type="button"
+                    key={`ai-${index}`}
+                    className="md-draft-ai"
+                    style={{ left: dot.left, top: dot.top }}
+                    aria-label={t('这段和 AI 讨论过')}
+                    onMouseEnter={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      setHover({ left: rect.right + 8, top: rect.top, aiMark: dot.mark })
+                    }}
+                    onMouseLeave={() => setHover(null)}
+                    onClick={() => setDesk({ dockOpen: true, chatScope: { postId: post.id, selection: null } })}
+                  />
+                ))}
+                {hover?.aiMark ? (
+                  <div className="md-draft-tip" style={{ left: hover.left, top: hover.top }}>
+                    <b>{t('这段和 AI 讨论过')}</b>
+                    <small>{new Date(hover.aiMark.at).toLocaleString('zh-CN')}</small>
+                    {hover.aiMark.question ? <p>{t('你问：{q}', { q: hover.aiMark.question })}</p> : null}
+                    {hover.aiMark.answer ? <p>{hover.aiMark.answer}</p> : null}
+                  </div>
+                ) : hover ? (() => {
                   const row = hover.range
                   const note = row.note
                   const source = items.find(entry => entry.id === (note ? note.inspirationId : row.inspirationId))

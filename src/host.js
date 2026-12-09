@@ -18,7 +18,7 @@ import { transcribe } from './asr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { composeDraft, digestOf, draftPrompt } from './draft.js'
+import { applyRewritePrompt, composeDraft, digestOf, draftPrompt, normalizeParagraph, paragraphBounds } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -387,6 +387,37 @@ async function analyzeItem(ctx, store, desk, id, limit = 5, { force = false } = 
     return draft
   }, { undoable: false })
   return { insight, state: updated }
+}
+
+/**
+ * 应用改写：以段落为单位重写，保证应用后这一段完整、连贯。
+ * 返回新的整段文本和它在草稿里的区间。
+ */
+async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected, replacement }) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const draft = String(post.draft || '')
+  const bounds = paragraphBounds(draft, start, end)
+  const prevBounds = paragraphBounds(draft, Math.max(0, bounds.start - 1), Math.max(0, bounds.start - 1))
+  const nextBounds = paragraphBounds(draft, Math.min(draft.length, bounds.end + 1), Math.min(draft.length, bounds.end + 1))
+  let paragraph = bounds.text
+  try {
+    const { system, user } = applyRewritePrompt({
+      paragraph: bounds.text,
+      selected: String(selected || '').slice(0, 600),
+      replacement: String(replacement || '').slice(0, 1200),
+      prev: prevBounds.text.slice(0, 400),
+      next: nextBounds.text.slice(0, 400),
+    })
+    const result = await callModel(ctx, { system, user, maxTokens: 1600, light: true, signal: AbortSignal.timeout(120_000) })
+    const rewritten = normalizeParagraph(extractJson(result.text))
+    if (rewritten) paragraph = rewritten
+  } catch {
+    // 模型失败时退回「只替换选中的句子」，至少不阻断
+    paragraph = draft.slice(bounds.start, start) + String(replacement || '') + draft.slice(end, bounds.end)
+  }
+  return { paragraph, start: bounds.start, end: bounds.end }
 }
 
 /**
@@ -789,6 +820,7 @@ async function route(ctx, store, desk, req, res) {
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
     case 'autolink': return json(res, 200, await autolinkItem(ctx, store, desk, String(body.postId || ''), String(body.itemId || ''), String(body.quote || '')))
+    case 'apply-rewrite': return json(res, 200, await applyRewriteTurn(ctx, store, desk, body))
     case 'project': {
       const state = await store.mutate(tr('项目'), (draft) => {
         if (!Array.isArray(draft.projects)) draft.projects = []
@@ -865,6 +897,15 @@ async function route(ctx, store, desk, req, res) {
             if (typeof body.title === 'string' && body.title.trim()) post.title = body.title.trim().slice(0, 80)
             if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
             if (Number.isFinite(Number(body.fontSize))) post.fontSize = Math.max(13, Math.min(24, Math.round(Number(body.fontSize))))
+            if (Array.isArray(body.aiMarks)) {
+              post.aiMarks = body.aiMarks.slice(0, 200).map(row => ({
+                start: Math.max(0, Math.round(Number(row?.start) || 0)),
+                end: Math.max(0, Math.round(Number(row?.end) || 0)),
+                at: String(row?.at || new Date().toISOString()),
+                question: String(row?.question || '').slice(0, 200),
+                answer: String(row?.answer || '').slice(0, 400),
+              })).filter(row => row.end > row.start)
+            }
             if (Array.isArray(body.citations)) {
               post.citations = body.citations.slice(0, 200).map(row => ({
                 start: Math.max(0, Math.round(Number(row?.start) || 0)),

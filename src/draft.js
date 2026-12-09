@@ -248,3 +248,36 @@ export function bestSegmentFor(quote, segments) {
   }
   return best && best.score >= 0.2 ? best : null
 }
+
+/** 找出选区所在的自然段边界（按空行/换行切）。 */
+export function paragraphBounds(text, start, end) {
+  const body = String(text ?? '')
+  const from = Math.max(0, Math.min(Number(start) || 0, body.length))
+  const to = Math.max(from, Math.min(Number(end) || 0, body.length))
+  let pStart = body.lastIndexOf('\n', from - 1)
+  pStart = pStart === -1 ? 0 : pStart + 1
+  let pEnd = body.indexOf('\n', to)
+  pEnd = pEnd === -1 ? body.length : pEnd
+  return { start: pStart, end: pEnd, text: body.slice(pStart, pEnd) }
+}
+
+/** 段落级重写：把改写建议揉进整段，保证篇幅完整、衔接流畅。 */
+export function applyRewritePrompt({ paragraph, selected, replacement, prev = '', next = '' }) {
+  const system = '你是中文写作编辑。把一句改写建议自然融入所在的段落，重写整段。只返回 JSON。'
+  const user = `<paragraph>${paragraph}</paragraph>
+<selected>${selected}</selected>
+<replacement>${replacement}</replacement>
+<prev>${prev}</prev>
+<next>${next}</next>
+要求：
+- 以段落为单位重写：把 replacement 的意思融进去，不要原样粘贴在句子里
+- 保持原意、语气和叙述人称；不要改变段落主题，不要扩写成多段
+- 保证这一段读起来完整：有起句、有落点，句与句衔接自然；篇幅和原段落接近（±30%）
+- 不要加入素材之外的具体事实、数字、人名
+- 只返回 {"paragraph":"重写后的整段"}`
+  return { system, user }
+}
+
+export function normalizeParagraph(parsed) {
+  return String(parsed?.paragraph ?? '').replace(/^\n+|\n+$/g, '').trim()
+}

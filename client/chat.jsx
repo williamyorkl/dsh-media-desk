@@ -109,7 +109,7 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
           key={message.id}
           message={message}
           canUndoThis={message === lastBot && message.undoable}
-          onApply={scope?.postId && message.role === 'assistant' ? (text) => setDesk({ pendingRewrite: { postId: scope.postId, text, selection: scope.selection ?? null } }) : null}
+          onApply={scope?.postId && message.role === 'assistant' ? (text) => setDesk({ pendingRewrite: { postId: scope.postId, text, messageText: message.text, selection: scope.selection ?? null } }) : null}
         />
       ))}
         {thinking ? <div className="md-msg is-bot"><span className="md-shimmer">{t('正在处理……')}</span></div> : null}
