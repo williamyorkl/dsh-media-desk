@@ -1,7 +1,44 @@
 // 生成初稿：把关联的灵感压成素材摘要，让模型写成一篇带出处的初稿。
 // 出处用「素材编号 + 秒数区间」表达，服务端负责换算成正文里的字符区间。
 
-export function digestOf(item, maxSegments = 30) {
+/**
+ * 自定义标签 + 平台话题，给提示词用的人话标签。
+ * @param {object} item - 灵感。
+ * @param {object} [state] - 用来把 customTags 的 id 换成名字。
+ * @returns {string[]} 去重后的标签。
+ */
+export function tagNamesOf(item, state = null) {
+  const custom = (item.customTags ?? [])
+    .map(id => (state?.customTags ?? []).find(tag => tag.id === id)?.name)
+    .filter(Boolean)
+  const social = Array.isArray(item.clip?.socialTags) ? item.clip.socialTags : []
+  return [...new Set([...custom, ...social])].slice(0, 12)
+}
+
+/**
+ * 拆解里对写作最有用的部分：核心结论、观点、知识点、可做选题。
+ * @param {object|null} insight - 思维拆解。
+ * @returns {{core: string, viewpoints: object[], knowledge: object[], ideas: object[]}|null}
+ */
+function insightBrief(insight) {
+  if (!insight) return null
+  const brief = {
+    core: String(insight.core || '').slice(0, 400),
+    viewpoints: (insight.viewpoints ?? []).slice(0, 6).map(row => ({ point: String(row.point || '').slice(0, 140), why: String(row.why || '').slice(0, 180) })),
+    knowledge: (insight.knowledge ?? []).slice(0, 8).map(row => ({ title: String(row.title || '').slice(0, 80), detail: String(row.detail || '').slice(0, 220) })),
+    ideas: (insight.ideas ?? []).slice(0, 6).map(row => ({ title: String(row.title || '').slice(0, 80), hook: String(row.hook || '').slice(0, 120) })),
+  }
+  return brief.core || brief.viewpoints.length || brief.knowledge.length || brief.ideas.length ? brief : null
+}
+
+/**
+ * 一条素材的完整摘要：逐字稿（可引用）+ 原话 / 原帖 / 图片文字 + 拆解。
+ * @param {object} item - 灵感。
+ * @param {number} [maxSegments] - 逐字稿最多几段。
+ * @param {string[]|null} [tags] - 已经解析好的标签；不传就用平台话题。
+ * @returns {object} 摘要。
+ */
+export function digestOf(item, maxSegments = 30, tags = null) {
   const segments = []
   const transcript = item.clip?.transcript
   if (transcript?.segments?.length) {
@@ -20,13 +57,46 @@ export function digestOf(item, maxSegments = 30) {
     const chunks = text.split(/(?<=[。！？!?；;\n])/).map(part => part.trim()).filter(Boolean).slice(0, maxSegments)
     for (const chunk of chunks) segments.push({ start: null, end: null, text: chunk.slice(0, 200) })
   }
+  const clip = item.clip ?? {}
+  const body = String(item.body || '').trim()
+  const clipText = String(clip.text || '').trim()
+  const ocr = String(clip.ocr?.text || '').trim()
   return {
     id: item.id,
     title: item.title || '',
     kind: item.kind || '',
-    platform: item.clip?.platform || '',
+    platform: clip.platform || '',
+    tags: Array.isArray(tags) ? tags : tagNamesOf(item),
+    // 作者自己写的原话、原帖正文、图片里识别出的文字：都是生成时要读懂的一手材料
+    body: body.slice(0, 1200),
+    clipText: clipText && clipText !== body ? clipText.slice(0, 1600) : '',
+    ocr: ocr.slice(0, 2000),
+    insight: insightBrief(item.insight),
     segments,
   }
+}
+
+/**
+ * 把一条素材的全部材料压成一段文字，给对话和策划案当上下文。
+ * @param {object} item - 灵感。
+ * @param {{limit?: number, maxSegments?: number, tags?: string[]|null}} [options] - 截断长度等。
+ * @returns {string} 人话摘要，最多 limit 字。
+ */
+export function digestText(item, { limit = 1400, maxSegments = 60, tags = null } = {}) {
+  const digest = digestOf(item, maxSegments, tags)
+  const parts = []
+  if (digest.body) parts.push(`原话：${digest.body}`)
+  if (digest.clipText) parts.push(`原帖：${digest.clipText}`)
+  if (digest.ocr) parts.push(`图片文字：${digest.ocr}`)
+  if (digest.segments.length) parts.push(`逐字稿：${digest.segments.map(seg => seg.text).join(' ').slice(0, 1200)}`)
+  const insight = digest.insight
+  if (insight) {
+    if (insight.core) parts.push(`拆解：${insight.core}`)
+    if (insight.viewpoints.length) parts.push(`观点：${insight.viewpoints.map(row => row.point).join('；')}`)
+    if (insight.knowledge.length) parts.push(`知识点：${insight.knowledge.map(row => row.title).join('；')}`)
+    if (insight.ideas.length) parts.push(`可做选题：${insight.ideas.map(row => row.title).join('；')}`)
+  }
+  return parts.join('\n').slice(0, limit)
 }
 
 export function draftPrompt(post, materials) {
@@ -37,10 +107,17 @@ export function draftPrompt(post, materials) {
     m: index + 1,
     title: material.title,
     kind: material.kind,
+    tags: material.tags?.length ? material.tags : undefined,
+    body: material.body || undefined,
+    clipText: material.clipText || undefined,
+    ocr: material.ocr || undefined,
+    insight: material.insight || undefined,
     segments: material.segments.map(seg => ({ t: seg.start === null ? null : Math.round(seg.start), text: seg.text })),
   })))}</materials>
 输出 JSON：{"title":"可选的新标题","blocks":[{"text":"一段正文","quotes":[{"text":"正文里引用素材原话的精确片段","source":{"m":1,"from":23,"to":31}}]}]}
 规则：
+- 每条素材里：segments 是逐字稿（带秒数，quotes 只能引这里）；body 是作者自己写的原话；clipText 是原帖正文；ocr 是图片里识别出的文字；insight 是已经拆解过的核心结论、观点、知识点和可做选题
+- 把这些放在一起读懂：用 insight 定角度和拓展，用 ocr / clipText / body 补事实、细节和例子，用 segments 引原话；不要只挑其中一类
 - blocks 5–10 段，合计 800–1200 字；不要小标题、不要列表符号
 - quotes 是可选的，只标真正引用/转述素材原话的**短句**：必须从 text 里逐字复制
   （标点、空格都要和 text 一致），20–60 字，一段最多 1 处，全文 3–6 处、最多 8 处

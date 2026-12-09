@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, candidateMaterials, composeDraft, digestOf, draftPrompt, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark } from '../src/draft.js'
+import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, candidateMaterials, composeDraft, digestOf, digestText, draftPrompt, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark, tagNamesOf } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -24,6 +24,65 @@ test('提示词：编号素材、要求 JSON 与出处', () => {
   assert.match(system, /JSON/)
   assert.match(user, /"m":1/)
   assert.match(user, /source/)
+})
+
+test('素材摘要带上四类材料：逐字稿、原话/原帖、图片文字、拆解', () => {
+  const rich = {
+    id: 'm9',
+    title: '标题',
+    body: '作者自己写的一句原话',
+    customTags: ['t1'],
+    clip: {
+      platform: 'xiaohongshu',
+      text: '原帖正文',
+      socialTags: ['话题一', '话题二'],
+      ocr: { text: '图片里的字' },
+      transcript: { segments: [{ start: 3, end: 5, text: '逐字稿一句。' }] },
+    },
+    insight: {
+      core: '这条素材的核心结论',
+      viewpoints: [{ point: '观点一', why: '为什么成立' }],
+      knowledge: [{ title: '知识点一', detail: '讲清楚一点' }],
+      ideas: [{ title: '选题一', hook: '切入角度' }],
+    },
+  }
+  const digest = digestOf(rich, 30, tagNamesOf(rich, { customTags: [{ id: 't1', name: '自定义标签' }] }))
+  assert.deepEqual(digest.tags, ['自定义标签', '话题一', '话题二'])
+  assert.equal(digest.body, '作者自己写的一句原话')
+  assert.equal(digest.clipText, '原帖正文')
+  assert.equal(digest.ocr, '图片里的字')
+  assert.equal(digest.segments[0].start, 3)
+  assert.equal(digest.insight.core, '这条素材的核心结论')
+  assert.equal(digest.insight.viewpoints[0].point, '观点一')
+  assert.equal(digest.insight.knowledge[0].title, '知识点一')
+  assert.equal(digest.insight.ideas[0].title, '选题一')
+
+  // 摘要文字：四类材料都在，能截断
+  const text = digestText(rich, { tags: ['自定义标签'], limit: 400 })
+  for (const piece of ['作者自己写的一句原话', '原帖正文', '图片里的字', '逐字稿一句', '这条素材的核心结论', '观点一', '知识点一', '选题一']) {
+    assert.ok(text.includes(piece), `摘要缺了：${piece}`)
+  }
+  assert.ok(digestText(rich, { limit: 20 }).length <= 20)
+
+  // 没有逐字稿时用图片文字/正文兜底成可引用段落
+  const imageOnly = digestOf({ id: 'm2', title: '图文', clip: { ocr: { text: '第一句。第二句。' } } })
+  assert.equal(imageOnly.segments.length, 2)
+  assert.equal(imageOnly.segments[0].start, null)
+})
+
+test('初稿提示词把四类材料都交出去，还是只能从逐字稿引原话', () => {
+  const rich = {
+    id: 'm3',
+    title: '素材',
+    body: '作者原话',
+    clip: { text: '原帖正文', ocr: { text: '图片文字' }, transcript: { segments: [{ start: 1, end: 2, text: '逐字稿。' }] } },
+    insight: { core: '拆解结论', viewpoints: [{ point: '观点' }], knowledge: [{ title: '知识' }], ideas: [{ title: '选题' }] },
+  }
+  const { user } = draftPrompt({ title: 'T' }, [digestOf(rich)])
+  for (const piece of ['作者原话', '原帖正文', '图片文字', '逐字稿。', '拆解结论']) {
+    assert.ok(user.includes(piece), `初稿提示词缺了：${piece}`)
+  }
+  assert.match(user, /quotes 只能引这里/)
 })
 
 test('块拼接：只标引用的短句，整段引用被丢弃', () => {

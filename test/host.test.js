@@ -623,6 +623,30 @@ test('风格：只留白名单字段，能变成写作要求，并进入提示�
   assert.equal(state.activeStyleId, null)
 })
 
+test('策划案和成稿都把逐字稿、图片文字、拆解一起交给模型', () => {
+  const state = seed()
+  const item = {
+    ...state.items[0],
+    title: '图文素材',
+    body: '作者原话',
+    clip: {
+      platform: 'xiaohongshu',
+      text: '原帖正文',
+      ocr: { text: '图片里识别出的文字' },
+      socialTags: ['话题一'],
+      transcript: { segments: [{ start: 1, end: 2, text: '逐字稿一句。' }] },
+    },
+    insight: { core: '拆解结论', viewpoints: [{ point: '观点一' }], knowledge: [{ title: '知识点一' }], ideas: [{ title: '选题一' }] },
+  }
+  const plan = planPrompts(state, item, { imageCount: 1, shotCount: 1 })
+  const article = articlePrompts(state, item, '')
+  for (const { name, user } of [{ name: '策划案', user: plan.user }, { name: '成稿', user: article.user }]) {
+    for (const piece of ['逐字稿一句', '图片里识别出的文字', '作者原话', '原帖正文', '拆解结论', '话题一']) {
+      assert.ok(user.includes(piece), `${name}提示词缺了：${piece}`)
+    }
+  }
+})
+
 test('脚本提示词带上策划好的事实和口播，保证数字一致', () => {
   const state = seed()
   const plan = { title: 'T', outline: ['甲'], facts: ['存了 214 条提示词'], shots: [{ visual: 'v', voice: '三个月存了 214 条' }] }
