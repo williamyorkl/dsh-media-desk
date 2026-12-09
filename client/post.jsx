@@ -63,6 +63,14 @@ export function PostView() {
     window.addEventListener('resize', syncMarks)
     return () => window.removeEventListener('resize', syncMarks)
   }, [syncMarks])
+  // 侧栏/助手开合会改变编辑器宽度，必须重新对齐高亮层
+  React.useEffect(() => {
+    const area = areaRef.current
+    if (!area || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => syncMarks())
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [syncMarks])
 
   // 输入后 900ms 存一次；失焦再兜一次
   const queueSave = (patch) => {
