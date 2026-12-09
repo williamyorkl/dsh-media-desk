@@ -5,12 +5,15 @@ import { Rail } from './rail.jsx'
 import { applyRewrite, autolinkItem, generateDraft, loadDesk, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setDesk, toast, useDesk } from './desk.js'
 import { locateQuote, rebaseRanges } from '../src/draft.js'
 import { t } from './i18n.js'
+import { createTipLinger, REF_LINGER_MS, TIP_LINGER_MS } from './tip.js'
 import { Icon } from './ui.jsx'
 
 const mmss = (seconds) => {
   const total = Math.max(0, Math.round(Number(seconds) || 0))
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 }
+
+const TIP_WIDTH = 288
 
 function segmentList(item) {
   const rows = item?.clip?.transcript?.segments ?? []
@@ -47,6 +50,14 @@ export function PostView() {
   const [busy, setBusy] = React.useState(false)
   const areaRef = React.useRef(null)
   const timer = React.useRef(null)
+
+  // 悬浮卡：指针移开后先留几秒再消失，指针进卡片就取消这次消失
+  const tipLinger = React.useMemo(() => createTipLinger({ show: setHover, hide: () => setHover(null) }), [])
+  const showTip = tipLinger.show
+  const hideTip = tipLinger.hide
+  const keepTip = tipLinger.keep
+  const lingerTip = tipLinger.linger
+  React.useEffect(() => () => tipLinger.dispose(), [tipLinger])
 
   // 高亮层与 AI 圆点都靠镜像层对齐：宽度、滚动、字体一起同步
   const syncMarks = React.useCallback(() => {
@@ -317,9 +328,9 @@ export function PostView() {
           className={`md-draft-mark ${range.kind === 'note' ? 'is-note' : ''}`}
           onMouseEnter={(event) => {
             const rect = event.currentTarget.getBoundingClientRect()
-            setHover({ left: rect.left, top: rect.bottom + 8, range })
+            showTip({ left: Math.min(rect.left, window.innerWidth - TIP_WIDTH - 8), top: rect.bottom + 8, range })
           }}
-          onMouseLeave={() => setHover(null)}
+          onMouseLeave={() => lingerTip(REF_LINGER_MS)}
           onClick={() => {
             const area = areaRef.current
             if (!area) return
@@ -332,7 +343,7 @@ export function PostView() {
     })
     if (at < draft.length) parts.push(draft.slice(at))
     return parts
-  }, [draft, markRanges])
+  }, [draft, markRanges, showTip, lingerTip])
 
   const jump = (annotation) => {
     const area = areaRef.current
@@ -412,8 +423,8 @@ export function PostView() {
                   onSelect={captureSel}
                   onClick={captureSel}
                   onMouseUp={() => openMenu()}
-                  onKeyUp={(event) => { captureSel(); if (event.key === 'Escape') setMenu(null) }}
-                  onScroll={() => { syncMarks(); setMenu(null) }}
+                  onKeyUp={(event) => { captureSel(); if (event.key === 'Escape') { setMenu(null); hideTip() } }}
+                  onScroll={() => { syncMarks(); setMenu(null); hideTip() }}
                 />
                 <div ref={marksRef} className="md-draft-marks" aria-hidden="true">{markParts}</div>
                 <div ref={mirrorRef} className="md-draft-mirror" aria-hidden="true" />
@@ -426,14 +437,26 @@ export function PostView() {
                     aria-label={t('这段和 AI 讨论过')}
                     onMouseEnter={(event) => {
                       const rect = event.currentTarget.getBoundingClientRect()
-                      setHover({ left: rect.right + 8, top: rect.top, aiMark: dot.mark })
+                      showTip({ left: Math.min(rect.right + 8, window.innerWidth - TIP_WIDTH - 8), top: rect.top, aiMark: dot.mark })
                     }}
-                    onMouseLeave={() => setHover(null)}
-                    onClick={() => setDesk({ dockOpen: true, chatScope: { postId: post.id, selection: null } })}
+                    onMouseLeave={() => lingerTip(TIP_LINGER_MS)}
+                    onFocus={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      showTip({ left: Math.min(rect.right + 8, window.innerWidth - TIP_WIDTH - 8), top: rect.top, aiMark: dot.mark })
+                    }}
+                    onBlur={() => lingerTip(TIP_LINGER_MS)}
+                    onClick={() => { hideTip(); setDesk({ dockOpen: true, chatScope: { postId: post.id, selection: null } }) }}
                   />
                 ))}
                 {hover?.aiMark ? (
-                  <div className="md-draft-tip is-ai" style={{ left: hover.left, top: hover.top }}>
+                  <button
+                    type="button"
+                    className="md-draft-tip is-ai is-clickable"
+                    style={{ left: hover.left, top: hover.top }}
+                    onMouseEnter={keepTip}
+                    onMouseLeave={() => lingerTip(TIP_LINGER_MS)}
+                    onClick={() => { hideTip(); setDesk({ dockOpen: true, chatScope: { postId: post.id, selection: null } }) }}
+                  >
                     <div className="md-draft-tip-head">
                       <span className="md-draft-tip-badge">AI</span>
                       <b>{t('这段由助手改写过')}</b>
@@ -442,7 +465,7 @@ export function PostView() {
                     {hover.aiMark.question ? <p className="md-draft-tip-q">{String(hover.aiMark.question).slice(0, 60)}</p> : null}
                     {hover.aiMark.answer ? <p className="md-draft-tip-a">{String(hover.aiMark.answer).slice(0, 140)}</p> : null}
                     <span className="md-draft-tip-hint">{t('点击打开这段讨论')}</span>
-                  </div>
+                  </button>
                 ) : hover ? (() => {
                   const row = hover.range
                   const note = row.note
@@ -451,7 +474,12 @@ export function PostView() {
                   const end = note ? note.segmentEnd : row.segmentEnd
                   const time = start !== null && start !== undefined ? `${mmss(start)}–${mmss(end)}` : ''
                   return (
-                    <div className="md-draft-tip" style={{ left: hover.left, top: hover.top }}>
+                    <div
+                      className="md-draft-tip is-live"
+                      style={{ left: hover.left, top: hover.top }}
+                      onMouseEnter={keepTip}
+                      onMouseLeave={() => lingerTip(REF_LINGER_MS)}
+                    >
                       <b>{source?.title || t('来源')}</b>
                       {time ? <small>{time}</small> : null}
                       <p>{note ? (note.note || note.segmentText || t('已标注')) : (row.segmentText || t('这段正文引用自这条素材'))}</p>
