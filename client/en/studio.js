@@ -110,6 +110,26 @@ export const STUDIO = {
   '以后标题都不要超过 20 个字': 'From now on, keep titles under 10 words',
   '把今天最好的灵感一键成稿': 'Write up today’s best idea',
 
+  // 帖子内讨论：一次点击一个会话
+  '历史讨论': 'Past discussions',
+  '新对话': 'New conversation',
+  '整篇': 'Whole post',
+  '第 {n} 段': 'Paragraph {n}',
+  '还没有讨论记录。点开草稿里的圆点就会开一次新讨论。': 'No discussions yet. Click a dot in the draft to start one.',
+  '（空会话）': '(empty)',
+  '这一段，想怎么改？': 'What should this paragraph do instead?',
+  '这篇稿子，想聊什么？': 'What do you want to work on in this draft?',
+  '每次点开都是新会话，上下文只有这一段；旧讨论都收在「历史」里。': 'Each click starts a fresh conversation about this paragraph. Earlier ones stay in History.',
+  '这一段之前聊过 {n} 次': 'This paragraph has {n} earlier discussion(s)',
+  '关于这一段，想改什么？': 'What should change in this paragraph?',
+  '这一段怎么改得更像人话？': 'How can this paragraph sound more human?',
+  '这里能引哪条素材？': 'Which source could I cite here?',
+  '帮我把这一段再具体一点': 'Make this paragraph more concrete',
+  '这段由助手改写过': 'The assistant rewrote this paragraph',
+  '点击打开这段讨论': 'Click to open this discussion',
+  '未命名帖子': 'Untitled post',
+  '草稿选段': 'Draft selection',
+
   // 成稿工作区
   '查看 {name}': 'View {name}',
   '没画成，重画': 'Failed. Try again',
