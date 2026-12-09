@@ -11,6 +11,7 @@ const EMPTY_LIST = []
 export function Rail() {
   const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
   const items = useDesk(s => s.state?.items) ?? EMPTY_LIST
+  const posts = useDesk(s => s.state?.posts) ?? EMPTY_LIST
   const active = useDesk(s => (s.view === 'project' ? s.projectId : null))
   const [expanded, setExpanded] = React.useState(null)
   const [adding, setAdding] = React.useState(false)
@@ -22,9 +23,9 @@ export function Rail() {
   const roots = items.filter(isIdea)
   // 置顶的排前面，其余按创建时间
   const ordered = [...projects].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
-  const membersOf = id => roots
-    .filter(row => (row.projectIds ?? []).includes(id))
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || String(a.title).localeCompare(String(b.title), 'zh'))
+  const membersOf = id => posts
+    .filter(row => row.projectId === id)
+    .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt) - Date.parse(a.updatedAt ?? a.createdAt))
 
   const run = async (fn) => {
     setBusy(true)
@@ -97,10 +98,10 @@ export function Rail() {
               )}
               {open ? (
                 <div className="md-rail-items">
-                  {members.length === 0 ? <span className="md-rail-item-empty">{t('还没有灵感')}</span> : members.map(item => (
-                    <button type="button" key={item.id} className="md-rail-item" onClick={() => openItem(item.id)} title={item.title}>
-                      <span>{item.title || t('未命名')}</span>
-                      <small>{new Date(item.createdAt).toLocaleDateString('zh-CN')}</small>
+                  {members.length === 0 ? <span className="md-rail-item-empty">{t('还没有帖子')}</span> : members.map(post => (
+                    <button type="button" key={post.id} className="md-rail-item" onClick={() => setDesk({ view: 'post', postId: post.id })} title={post.title}>
+                      <span>{post.title || t('未命名帖子')}</span>
+                      <small>{new Date(post.updatedAt ?? post.createdAt).toLocaleDateString('zh-CN')}</small>
                     </button>
                   ))}
                 </div>

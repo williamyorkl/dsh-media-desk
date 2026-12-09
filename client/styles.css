@@ -115,7 +115,7 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 /* 画布 */
 .md-home { position: absolute; inset: 0; display: flex; }
 .md-home-main { position: relative; flex: 1; min-width: 0; }
-.md-rail { flex: none; width: 208px; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px 14px 14px; border-right: .5px solid var(--line); overflow: auto; }
+.md-rail { flex: none; width: 208px; display: flex; flex-direction: column; gap: 2px; padding: 72px 10px 14px 14px; border-right: .5px solid var(--line); overflow: auto; }
 .md-rail-all { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink2); font-size: 12.5px; cursor: pointer; text-align: left; }
 .md-rail-all b { margin-left: auto; color: var(--ink3); font-weight: 500; font-variant-numeric: tabular-nums; }
 .md-rail-all.is-on, .md-rail-project.is-on > .md-rail-row { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
@@ -140,7 +140,7 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-del { position: absolute; top: 8px; right: 8px; display: flex; padding: 4px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--ink3); cursor: pointer; opacity: 0; }
 .md-post-card:hover .md-post-del { opacity: 1; }
 .md-post-del:hover { color: var(--ink); }
-.md-post-view { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.md-post-view { position: absolute; inset: 74px 0 0; display: flex; flex-direction: column; }
 .md-post-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 16px 10px; border-bottom: .5px solid var(--line); }
 .md-post-title { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font-size: 18px; font-weight: 500; outline: none; padding: 2px 4px; border-radius: 6px; }
 .md-post-title:hover, .md-post-title:focus { background: color-mix(in srgb, var(--ink) 4%, transparent); }
@@ -150,7 +150,8 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-main { flex: 1; min-height: 0; display: flex; }
 .md-post-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 18px 18px; }
 .md-post-tip { flex: none; margin: 0 0 8px; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
-.md-post-draft { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; outline: none; background: none; color: var(--ink); font-size: 15px; line-height: 30px; font-family: var(--serif); letter-spacing: .01em; }
+.md-post-draft { flex: 1; min-height: 0; width: 100%; resize: none; border: 0; outline: none; box-shadow: none; background: none; color: var(--ink); font-size: 15px; line-height: 30px; font-family: var(--serif); letter-spacing: .01em; }
+.md-post-draft:focus, .md-post-draft:focus-visible { outline: none; box-shadow: none; border: 0; }
 .md-post-draft::placeholder { color: var(--ink3); }
 .md-post-side { flex: none; width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: .5px solid var(--line); background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
 .md-post-tabs { flex: none; display: flex; gap: 2px; padding: 8px 10px 0; }
@@ -183,7 +184,7 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-mark-main small { color: var(--ink3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-post-mark-del { flex: none; display: flex; padding: 6px; border: 0; background: none; color: var(--ink3); cursor: pointer; }
 .md-post-mark-del:hover { color: var(--ink); }
-.md-project { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 22px; overflow: hidden; }
+.md-project { position: absolute; inset: 74px 0 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 22px 22px; overflow: hidden; }
 .md-project-head { flex: none; display: flex; align-items: flex-end; gap: 14px; }
 .md-project-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .md-project-title h1 { margin: 0; font-size: 26px; line-height: 34px; font-weight: 500; letter-spacing: -.01em; }
