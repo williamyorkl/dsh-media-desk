@@ -164,6 +164,21 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-suggest p { margin: 0; color: var(--ink3); font-size: 11px; line-height: 16px; }
 .md-post-suggest button { align-self: flex-start; margin-top: 2px; }
 .md-post-suggest-stat { color: var(--ink3); font-size: 10.5px; }
+.md-sel-menu { position: fixed; z-index: 70; width: 300px; max-height: 320px; display: flex; flex-direction: column; border-radius: 12px; background: var(--card); border: .5px solid var(--line); box-shadow: var(--dsw-elevation-prominent); overflow: hidden; }
+.md-sel-menu-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: .5px solid var(--line); }
+.md-sel-menu-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--ink); }
+.md-sel-menu-head button { border: 0; background: none; color: var(--ink3); cursor: pointer; display: flex; padding: 2px; }
+.md-sel-menu-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; padding: 4px; }
+.md-sel-menu-item { display: flex; align-items: center; gap: 6px; padding: 6px 7px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 12px; text-align: left; cursor: pointer; }
+.md-sel-menu-item:hover { background: var(--hover); color: var(--ink); }
+.md-sel-menu-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-sel-menu-seg { display: flex; gap: 7px; align-items: flex-start; padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--ink2); font-size: 11.5px; line-height: 17px; text-align: left; cursor: pointer; }
+.md-sel-menu-seg:hover { background: var(--hover); color: var(--ink); }
+.md-sel-menu-time { flex: none; color: var(--primary); font-size: 10.5px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.md-sel-menu-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.md-sel-menu-back { align-self: flex-start; border: 0; background: none; color: var(--ink3); font-size: 11px; cursor: pointer; padding: 4px 6px; }
+.md-sel-menu-empty { margin: 0; padding: 8px; color: var(--ink3); font-size: 11.5px; }
+.md-sel-menu-quote { flex: none; padding: 6px 10px 8px; border-top: .5px solid var(--line); color: var(--ink3); font-size: 10.5px; line-height: 15px; max-height: 46px; overflow: hidden; }
 .md-post-draft:focus, .md-post-draft:focus-visible { outline: none; box-shadow: none; border: 0; }
 .md-post-draft::placeholder { color: var(--ink3); }
 .md-post-side { flex: none; width: 330px; display: flex; flex-direction: column; min-height: 0; border-left: .5px solid var(--line); background: color-mix(in srgb, var(--ink) 2.5%, transparent); }
