@@ -1,9 +1,10 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
+import GridLayout from 'react-grid-layout'
 import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
-import { LAYOUT_LIMITS, clampLayoutValue, ratioFromPointer } from '../src/layout.js'
-import { useDragValue } from './resize.js'
+import { normalizeClipGrid } from '../src/layout.js'
+import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
 
@@ -93,23 +94,19 @@ export function ClipTile({ item, open, onToggle }) {
     }
   }
   const [limit, setLimit] = React.useState(item.insight?.count ?? 5)
-  // 逐字稿默认展开；用户自己收起后，别被后面的重渲染又打开
-  const [transcriptOpen, setTranscriptOpen] = React.useState(true)
   const videoRef = React.useRef(null)
-  const bodyRef = React.useRef(null)
-  // 素材区和文字区的宽度比例：拖一下记住，存进全局设置
-  const savedMedia = useDesk(s => s.settings?.layout?.clipMedia) ?? LAYOUT_LIMITS.clipMedia.fallback
-  const mediaGrip = useDragValue({
-    value: savedMedia,
-    step: 0.02,
-    range: [LAYOUT_LIMITS.clipMedia.min, LAYOUT_LIMITS.clipMedia.max],
-    compute: (event) => {
-      const box = bodyRef.current?.getBoundingClientRect()
-      if (!box) return savedMedia
-      return clampLayoutValue('clipMedia', ratioFromPointer({ left: box.left, width: box.width, clientX: event.clientX, padding: 16 }))
-    },
-    onCommit: value => saveSettings({ layout: { clipMedia: value } }, { silent: true }),
-  })
+  const wrapRef = React.useRef(null)
+  // 模块格子：拖过/拉过就存进全局设置，所有素材共用同一套
+  const savedGrid = useDesk(s => s.settings?.layout?.clipGrid)
+  const layout = React.useMemo(() => normalizeClipGrid(savedGrid), [savedGrid])
+  const gridWidth = useElementWidth(wrapRef)
+  const layoutRef = React.useRef(layout)
+  layoutRef.current = layout
+  const saveGrid = React.useCallback((next) => {
+    const clean = normalizeClipGrid(next.map(row => ({ i: row.i, x: row.x, y: row.y, w: row.w, h: row.h })))
+    if (JSON.stringify(clean) === JSON.stringify(layoutRef.current)) return
+    saveSettings({ layout: { clipGrid: clean } }, { silent: true })
+  }, [])
   const seek = (start) => {
     const video = videoRef.current
     if (!video) return
@@ -154,11 +151,52 @@ export function ClipTile({ item, open, onToggle }) {
   }
 
   const hasTranscript = Boolean(transcript?.segments?.length)
-  // 拆解内容只写一份：没有逐字稿时塞进右栏（填掉视频右边的空白），有逐字稿时放到下面整行
-  const insightBlock = (
+
+  const mediaBody = (
+    <div className="md-clip-card-media">
+      <Media clip={clip} running={running} failed={failed} videoRef={videoRef} />
+    </div>
+  )
+
+  const metaBody = (
+    <>
+      {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
+      <TagChips item={{ ...item, clip }} max={6} />
+      {clip?.text ? <p>{clip.text}</p> : null}
+      {clip?.video && images.length ? (
+        <div className="md-clip-shots">
+          {images.map((row, i) => (
+            <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer">
+              <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {clip?.ocr?.text ? (
+        <details className="md-clip-ocr">
+          <summary>{t('图片文字')} · {clip.ocr.text.length} {t('字')}{clip.ocr.images ? ` · ${t('{n} 张图', { n: clip.ocr.images })}` : ''}</summary>
+          <p>{clip.ocr.text}</p>
+        </details>
+      ) : null}
+    </>
+  )
+
+  const transcriptBody = hasTranscript ? (
+    <ol className="md-clip-lines">
+      {transcript.segments.map((row, i) => (
+        <li key={i}>
+          <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
+          <span>{row.text}</span>
+        </li>
+      ))}
+    </ol>
+  ) : clip?.transcriptError ? (
+    <p className="md-clip-muted">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
+  ) : null
+
+  const insightBody = (
     <>
       <header className="md-clip-insight-head">
-        <h3>{t('灵感拆解')}</h3>
         <span className="md-clip-label">{t('知识点')}</span>
         <select className="md-count-select" aria-label={t('知识点数量')} value={limit} disabled={analyzing} onChange={event => pickCount(Number(event.target.value))}>
           {COUNTS.map(n => <option key={n} value={n}>{t('{n} 条', { n })}</option>)}
@@ -234,6 +272,29 @@ export function ClipTile({ item, open, onToggle }) {
     </>
   )
 
+  const modules = [
+    { id: 'media', label: t('原素材'), flush: true, body: mediaBody },
+    { id: 'meta', label: t('标题与正文'), body: metaBody },
+    ...(transcriptBody ? [{
+      id: 'transcript',
+      label: t('逐字稿'),
+      meta: hasTranscript ? `${transcript.segments.length} ${t('段')} · ${mmss(transcript.segments.at(-1)?.end)}` : '',
+      body: transcriptBody,
+    }] : []),
+    { id: 'insight', label: t('灵感拆解'), body: insightBody },
+  ]
+
+  const card = (module) => (
+    <div key={module.id} className={`md-clip-card is-${module.id}`}>
+      <header className="md-clip-card-head">
+        <span className="md-clip-grip-handle" aria-hidden="true" />
+        <b>{module.label}</b>
+        {module.meta ? <small>{module.meta}</small> : null}
+      </header>
+      <div className={`md-clip-card-body ${module.flush ? 'is-flush' : ''}`}>{module.body}</div>
+    </div>
+  )
+
   return (
     <>
       <header className="md-tile-head">
@@ -299,64 +360,30 @@ export function ClipTile({ item, open, onToggle }) {
         </div>
       ) : null}
 
-      <div className={`md-clip-body ${!clip?.video && images.length ? 'is-gallery' : ''}`} ref={bodyRef} style={{ '--clip-media-w': `${Math.round(mediaGrip.value * 100)}%` }}>
-        <div className={`md-clip-media ${!clip?.video && images.length ? 'is-gallery' : ''}`}><Media clip={clip} running={running} failed={failed} videoRef={videoRef} /></div>
-        <div
-          className={`md-clip-grip ${mediaGrip.dragging ? 'is-dragging' : ''}`}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('拖动调整宽度')}
-          tabIndex={0}
-          onPointerDown={mediaGrip.onPointerDown}
-          onKeyDown={mediaGrip.onKeyDown}
-        />
-        <div className="md-clip-side">
-          <div className="md-clip-text">
-            {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
-            <TagChips item={{ ...item, clip }} max={6} />
-            {clip?.text ? <p>{clip.text}</p> : null}
-            {clip?.video && images.length ? (
-              <div className="md-clip-shots">
-                {images.map((row, i) => (
-                  <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer">
-                    <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
-                  </a>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          {hasTranscript ? (
-            <details className="md-clip-transcript" open={transcriptOpen} onToggle={event => setTranscriptOpen(event.currentTarget.open)}>
-              <summary>
-                {t('逐字稿')} · {transcript.segments.length} {t('段')} · {mmss(transcript.segments.at(-1)?.end)}
-                {clip?.transcriptError ? <small>{clip.transcriptError}</small> : null}
-              </summary>
-              <ol>
-                {transcript.segments.map((row, i) => (
-                  <li key={i}>
-                    <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
-                    <span>{row.text}</span>
-                  </li>
-                ))}
-              </ol>
-            </details>
-          ) : clip?.transcriptError ? (
-            <p className="md-clip-transcript-note">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
-          ) : null}
-
-          {hasTranscript ? null : <div className="md-clip-insight is-side">{insightBlock}</div>}
-        </div>
+      <div className="md-clip-grid-wrap" ref={wrapRef}>
+        {gridWidth >= 720 ? (
+          <GridLayout
+            className="md-clip-grid"
+            layout={layout}
+            cols={24}
+            rowHeight={26}
+            margin={[10, 10]}
+            containerPadding={[0, 0]}
+            width={gridWidth}
+            draggableHandle=".md-clip-grip-handle"
+            draggableCancel="button, a, input, select, textarea, video"
+            onDragStop={saveGrid}
+            onResizeStop={saveGrid}
+            compactType="vertical"
+            resizeHandles={['se']}
+            useCSSTransforms
+          >
+            {modules.map(card)}
+          </GridLayout>
+        ) : (
+          <div className="md-clip-stack">{modules.map(card)}</div>
+        )}
       </div>
-
-      {clip?.ocr?.text ? (
-        <details className="md-clip-ocr">
-          <summary>{t('图片文字')} · {clip.ocr.text.length} {t('字')}{clip.ocr.images ? ` · ${t('{n} 张图', { n: clip.ocr.images })}` : ''}</summary>
-          <p>{clip.ocr.text}</p>
-        </details>
-      ) : null}
-
-      {hasTranscript ? <div className="md-clip-insight is-below">{insightBlock}</div> : null}
     </>
   )
 }
