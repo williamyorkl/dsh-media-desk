@@ -39,6 +39,17 @@ export function Rail() {
     }
   }
 
+  // Esc 取消时别让失焦把名字写回去
+  const cancelRef = React.useRef(false)
+  const startRename = (project) => { cancelRef.current = false; setEditing(project.id); setEditName(project.name) }
+  const rename = (project) => {
+    if (cancelRef.current) { cancelRef.current = false; return }
+    const name = editName.trim()
+    setEditing(null)
+    if (!name || name === project.name) return
+    run(async () => { await projectUpdate(project.id, { name }) })
+  }
+
   const create = () => run(async () => {
     if (!draft.trim()) return
     await projectAdd(draft.trim())
@@ -76,16 +87,19 @@ export function Rail() {
           return (
             <div key={project.id} className={`md-rail-project ${active === project.id ? 'is-on' : ''}`}>
               {editing === project.id ? (
-                <form className="md-rail-new" onSubmit={event => { event.preventDefault(); run(async () => { await projectUpdate(project.id, { name: editName }); setEditing(null) }) }}>
-                  <input autoFocus value={editName} onChange={event => setEditName(event.target.value)} onBlur={() => setEditing(null)} />
+                <form className="md-rail-new" onSubmit={event => { event.preventDefault(); rename(project) }}>
+                  <input autoFocus value={editName} onChange={event => setEditName(event.target.value)}
+                    onBlur={() => rename(project)}
+                    onKeyDown={event => { if (event.key === 'Escape') { cancelRef.current = true; setEditing(null) } }} />
                 </form>
               ) : (
                 <div className="md-rail-row" onClick={() => setDesk({ view: 'project', projectId: project.id, focusId: null, selectMode: false, selection: [] })}>
                   <button type="button" className="md-rail-caret" aria-label={t('展开')} onClick={event => { event.stopPropagation(); setExpanded(open ? null : project.id) }}>
                     <Icon name={open ? 'chevD' : 'chevR'} size={12} />
                   </button>
-                  <span className="md-rail-name" onDoubleClick={event => { event.stopPropagation(); setEditing(project.id); setEditName(project.name) }}>{project.name}</span>
+                  <span className="md-rail-name" title={t('双击改名')} onDoubleClick={event => { event.stopPropagation(); startRename(project) }}>{project.name}</span>
                   <b>{members.length}</b>
+                  <button type="button" className="md-rail-edit" aria-label={t('重命名项目')} title={t('重命名项目')} onClick={event => { event.stopPropagation(); startRename(project) }}><Icon name="pen" size={11} /></button>
                   <button type="button" className={`md-rail-pin ${project.pinned ? 'is-on' : ''}`} aria-label={project.pinned ? t('取消置顶') : t('置顶')} onClick={event => {
                     event.stopPropagation()
                     run(async () => { await projectPin(project.id, !project.pinned) })

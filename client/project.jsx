@@ -1,6 +1,6 @@
 // 项目页：项目下面是我手动创建的帖子（不是导入的灵感）。
 import React from 'react'
-import { loadDesk, postAdd, postRemove, setDesk, toast, useDesk } from './desk.js'
+import { loadDesk, postAdd, postRemove, projectUpdate, setDesk, toast, useDesk } from './desk.js'
 import { Rail } from './rail.jsx'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
@@ -12,6 +12,8 @@ export function ProjectView() {
   const projectId = useDesk(s => s.projectId)
   const project = projects.find(row => row.id === projectId)
   const [mode, setMode] = React.useState('grid')
+  // 项目名就地改：null 表示不在编辑
+  const [titleDraft, setTitleDraft] = React.useState(null)
   const [query, setQuery] = React.useState('')
   const [busy, setBusy] = React.useState(false)
 
@@ -30,6 +32,18 @@ export function ProjectView() {
         <div className="md-page-body"><div className="md-page"><p className="md-muted">{t('这个项目不存在，可能已经被删除了。')}</p></div></div>
       </div>
     )
+  }
+
+  const saveTitle = async () => {
+    const name = (titleDraft ?? '').trim()
+    setTitleDraft(null)
+    if (!name || name === project.name) return
+    try {
+      await projectUpdate(project.id, { name })
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
   }
 
   const create = async () => {
@@ -53,7 +67,18 @@ export function ProjectView() {
       <header className="md-project-head">
         <button type="button" className="md-back" onClick={() => setDesk({ view: 'home', projectId: null })}><Icon name="chevL" size={14} />{t('灵感')}</button>
         <div className="md-project-title">
-          <h1>{project.name}</h1>
+          {titleDraft === null ? (
+            <>
+              <h1 title={t('双击改名')} onDoubleClick={() => setTitleDraft(project.name)}>{project.name}</h1>
+              <button type="button" className="md-title-edit" aria-label={t('重命名项目')} title={t('重命名项目')} onClick={() => setTitleDraft(project.name)}><Icon name="pen" size={14} /></button>
+            </>
+          ) : (
+            <form onSubmit={event => { event.preventDefault(); saveTitle() }}>
+              <input className="md-title-input" autoFocus value={titleDraft} onChange={event => setTitleDraft(event.target.value)}
+                onBlur={() => saveTitle()}
+                onKeyDown={event => { if (event.key === 'Escape') setTitleDraft(null) }} />
+            </form>
+          )}
           <span>{t('{n} 个帖子', { n: list.length })}</span>
         </div>
         <div className="md-project-actions">
