@@ -864,6 +864,7 @@ async function route(ctx, store, desk, req, res) {
           if (action === 'update') {
             if (typeof body.title === 'string' && body.title.trim()) post.title = body.title.trim().slice(0, 80)
             if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
+            if (Number.isFinite(Number(body.fontSize))) post.fontSize = Math.max(13, Math.min(24, Math.round(Number(body.fontSize))))
             if (Array.isArray(body.citations)) {
               post.citations = body.citations.slice(0, 200).map(row => ({
                 start: Math.max(0, Math.round(Number(row?.start) || 0)),

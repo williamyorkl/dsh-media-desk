@@ -33,6 +33,7 @@ export function PostView() {
   const [sel, setSel] = React.useState({ start: 0, end: 0, text: '' })
   const [cites, setCites] = React.useState(post?.citations ?? [])
   const [genBusy, setGenBusy] = React.useState(false)
+  const [fontSize, setFontSize] = React.useState(post?.fontSize ?? 15)
   const [confirmGen, setConfirmGen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
@@ -48,6 +49,7 @@ export function PostView() {
     setTitle(post?.title ?? '')
     setDraft(post?.draft ?? '')
     setCites(post?.citations ?? [])
+    setFontSize(post?.fontSize ?? 15)
   }, [post?.id])
 
   // 助手上下文跟着帖子走：只保留这个帖子的线程
@@ -232,6 +234,13 @@ export function PostView() {
     }
   }
 
+  const changeFont = (delta) => {
+    const next = Math.max(13, Math.min(24, fontSize + delta))
+    if (next === fontSize) return
+    setFontSize(next)
+    postUpdate(post.id, { fontSize: next }).catch(() => {})
+  }
+
   const runGenerate = async () => {
     setGenBusy(true)
     try {
@@ -363,8 +372,15 @@ export function PostView() {
 
           <div className="md-post-main">
             <div className="md-post-editor">
-              <p className="md-post-tip">{t('语音输入或直接打字。要引用素材时：先在草稿里选中文字（或放光标），再点右边片段的「引用」。')}</p>
-              <div className="md-draft-wrap">
+              <div className="md-post-tiprow">
+                <p className="md-post-tip">{t('语音输入或直接打字。要引用素材时：先在草稿里选中文字（或放光标），再点右边片段的「引用」。')}</p>
+                <div className="md-draft-size" role="group" aria-label={t('字号')}>
+                  <button type="button" onClick={() => changeFont(-1)} disabled={fontSize <= 13} aria-label={t('减小字号')}>A−</button>
+                  <span>{fontSize}</span>
+                  <button type="button" onClick={() => changeFont(1)} disabled={fontSize >= 24} aria-label={t('增大字号')}>A＋</button>
+                </div>
+              </div>
+              <div className="md-draft-wrap" style={{ '--draft-size': `${fontSize}px` }}>
                 <textarea
                   ref={areaRef}
                   className="md-post-draft"
