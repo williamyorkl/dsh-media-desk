@@ -1,7 +1,9 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
-import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
+import { LAYOUT_LIMITS, clampLayoutValue, ratioFromPointer } from '../src/layout.js'
+import { useDragValue } from './resize.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
 
@@ -54,7 +56,8 @@ function Media({ clip, running, failed, videoRef }) {
   if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
   // 图文笔记：图片就是内容，直接按大图排开，不靠点开放大
   if (images.length) {
-    return (
+
+  return (
       <div className="md-clip-gallery">
         {images.map((row, i) => (
           <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer" title={t('查看原图 {n}', { n: i + 1 })}>
@@ -93,6 +96,20 @@ export function ClipTile({ item, open, onToggle }) {
   // 逐字稿默认展开；用户自己收起后，别被后面的重渲染又打开
   const [transcriptOpen, setTranscriptOpen] = React.useState(true)
   const videoRef = React.useRef(null)
+  const bodyRef = React.useRef(null)
+  // 素材区和文字区的宽度比例：拖一下记住，存进全局设置
+  const savedMedia = useDesk(s => s.settings?.layout?.clipMedia) ?? LAYOUT_LIMITS.clipMedia.fallback
+  const mediaGrip = useDragValue({
+    value: savedMedia,
+    step: 0.02,
+    range: [LAYOUT_LIMITS.clipMedia.min, LAYOUT_LIMITS.clipMedia.max],
+    compute: (event) => {
+      const box = bodyRef.current?.getBoundingClientRect()
+      if (!box) return savedMedia
+      return clampLayoutValue('clipMedia', ratioFromPointer({ left: box.left, width: box.width, clientX: event.clientX, padding: 16 }))
+    },
+    onCommit: value => saveSettings({ layout: { clipMedia: value } }, { silent: true }),
+  })
   const seek = (start) => {
     const video = videoRef.current
     if (!video) return
@@ -135,6 +152,87 @@ export function ClipTile({ item, open, onToggle }) {
     setLimit(count)
     runAnalyze(count)
   }
+
+  const hasTranscript = Boolean(transcript?.segments?.length)
+  // 拆解内容只写一份：没有逐字稿时塞进右栏（填掉视频右边的空白），有逐字稿时放到下面整行
+  const insightBlock = (
+    <>
+      <header className="md-clip-insight-head">
+        <h3>{t('灵感拆解')}</h3>
+        <span className="md-clip-label">{t('知识点')}</span>
+        <select className="md-count-select" aria-label={t('知识点数量')} value={limit} disabled={analyzing} onChange={event => pickCount(Number(event.target.value))}>
+          {COUNTS.map(n => <option key={n} value={n}>{t('{n} 条', { n })}</option>)}
+        </select>
+        <span className="md-grow" />
+        <button type="button" className="md-btn is-small" disabled={analyzing} onClick={() => runAnalyze(limit)}>
+          <Icon name="refresh" size={12} />{analyzing ? t('拆解中…') : t('重新拆解')}
+        </button>
+      </header>
+
+      {analyzing && !insight?.core ? <p className="md-clip-muted md-shimmer">{t('正在从观点扩散知识点…')}</p> : null}
+      {insight?.core ? <p className="md-clip-core">{insight.core}</p> : null}
+
+      {insight?.viewpoints?.length ? (
+        <div className="md-clip-group">
+          <span className="md-clip-label">{t('它最吸引人的观点')}</span>
+          <ol className="md-clip-points">
+            {insight.viewpoints.map((row, i) => (
+              <li key={i}>
+                <b>{row.point}</b>
+                {row.why ? <small>{row.why}</small> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
+      {insight?.knowledge?.length ? (
+        <div className="md-clip-group">
+          <span className="md-clip-label">{t('可以顺着查的知识点（{n}）', { n: insight.knowledge.length })}</span>
+          <ol className="md-clip-knowledge">
+            {insight.knowledge.map((row, i) => (
+              <li key={i}>
+                {row.url
+                  ? <a href={row.url} target="_blank" rel="noreferrer"><b>{row.title}</b></a>
+                  : <b>{row.title}</b>}
+                {row.detail ? <small>{row.detail}</small> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
+
+
+      {insight?.sources?.length ? (
+        <div className="md-clip-group">
+          <span className="md-clip-label">{t('检索到的参考（{n}）', { n: insight.sources.length })}</span>
+          <div className="md-clip-sources">
+            {insight.sources.map((row, i) => (
+              <a key={row.url || i} href={row.url} target="_blank" rel="noreferrer" title={row.title}>
+                <span>{row.title || row.host}</span>
+                <small>{row.host}</small>
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {insight?.ideas?.length ? (
+        <div className="md-clip-group">
+          <span className="md-clip-label">{t('可以长成这些新选题')}</span>
+          <ul className="md-clip-ideas">
+            {insight.ideas.map((row, i) => (
+              <li key={i}>
+                <b>{row.title}</b>
+                {row.hook ? <small>{row.hook}</small> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </>
+  )
 
   return (
     <>
@@ -201,21 +299,53 @@ export function ClipTile({ item, open, onToggle }) {
         </div>
       ) : null}
 
-      <div className="md-clip-body">
+      <div className={`md-clip-body ${!clip?.video && images.length ? 'is-gallery' : ''}`} ref={bodyRef} style={{ '--clip-media-w': `${Math.round(mediaGrip.value * 100)}%` }}>
         <div className={`md-clip-media ${!clip?.video && images.length ? 'is-gallery' : ''}`}><Media clip={clip} running={running} failed={failed} videoRef={videoRef} /></div>
-        <div className="md-clip-text">
-          {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
-          <TagChips item={{ ...item, clip }} max={6} />
-          {clip?.text ? <p>{clip.text}</p> : null}
-          {clip?.video && images.length ? (
-            <div className="md-clip-shots">
-              {images.map((row, i) => (
-                <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer">
-                  <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
-                </a>
-              ))}
-            </div>
+        <div
+          className={`md-clip-grip ${mediaGrip.dragging ? 'is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('拖动调整宽度')}
+          tabIndex={0}
+          onPointerDown={mediaGrip.onPointerDown}
+          onKeyDown={mediaGrip.onKeyDown}
+        />
+        <div className="md-clip-side">
+          <div className="md-clip-text">
+            {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
+            <TagChips item={{ ...item, clip }} max={6} />
+            {clip?.text ? <p>{clip.text}</p> : null}
+            {clip?.video && images.length ? (
+              <div className="md-clip-shots">
+                {images.map((row, i) => (
+                  <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer">
+                    <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
+                  </a>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {hasTranscript ? (
+            <details className="md-clip-transcript" open={transcriptOpen} onToggle={event => setTranscriptOpen(event.currentTarget.open)}>
+              <summary>
+                {t('逐字稿')} · {transcript.segments.length} {t('段')} · {mmss(transcript.segments.at(-1)?.end)}
+                {clip?.transcriptError ? <small>{clip.transcriptError}</small> : null}
+              </summary>
+              <ol>
+                {transcript.segments.map((row, i) => (
+                  <li key={i}>
+                    <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
+                    <span>{row.text}</span>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : clip?.transcriptError ? (
+            <p className="md-clip-transcript-note">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
           ) : null}
+
+          {hasTranscript ? null : <div className="md-clip-insight is-side">{insightBlock}</div>}
         </div>
       </div>
 
@@ -226,105 +356,7 @@ export function ClipTile({ item, open, onToggle }) {
         </details>
       ) : null}
 
-      {!transcript?.segments?.length && clip?.transcriptError ? (
-        <p className="md-clip-transcript-note">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
-      ) : null}
-
-      <div className={`md-clip-cols ${transcript?.segments?.length && transcriptOpen ? 'is-split' : ''}`}>
-        {transcript?.segments?.length ? (
-          <details className="md-clip-transcript" open={transcriptOpen} onToggle={event => setTranscriptOpen(event.currentTarget.open)}>
-            <summary>
-              {t('逐字稿')} · {transcript.segments.length} {t('段')} · {mmss(transcript.segments.at(-1)?.end)}
-              {clip?.transcriptError ? <small>{clip.transcriptError}</small> : null}
-            </summary>
-            <ol>
-              {transcript.segments.map((row, i) => (
-                <li key={i}>
-                  <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
-                  <span>{row.text}</span>
-                </li>
-              ))}
-            </ol>
-          </details>
-        ) : null}
-
-        <div className="md-clip-insight">
-        <header className="md-clip-insight-head">
-          <h3>{t('灵感拆解')}</h3>
-          <span className="md-clip-label">{t('知识点')}</span>
-          <select className="md-count-select" aria-label={t('知识点数量')} value={limit} disabled={analyzing} onChange={event => pickCount(Number(event.target.value))}>
-            {COUNTS.map(n => <option key={n} value={n}>{t('{n} 条', { n })}</option>)}
-          </select>
-          <span className="md-grow" />
-          <button type="button" className="md-btn is-small" disabled={analyzing} onClick={() => runAnalyze(limit)}>
-            <Icon name="refresh" size={12} />{analyzing ? t('拆解中…') : t('重新拆解')}
-          </button>
-        </header>
-
-        {analyzing && !insight?.core ? <p className="md-clip-muted md-shimmer">{t('正在从观点扩散知识点…')}</p> : null}
-        {insight?.core ? <p className="md-clip-core">{insight.core}</p> : null}
-
-        {insight?.viewpoints?.length ? (
-          <div className="md-clip-group">
-            <span className="md-clip-label">{t('它最吸引人的观点')}</span>
-            <ol className="md-clip-points">
-              {insight.viewpoints.map((row, i) => (
-                <li key={i}>
-                  <b>{row.point}</b>
-                  {row.why ? <small>{row.why}</small> : null}
-                </li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
-
-        {insight?.knowledge?.length ? (
-          <div className="md-clip-group">
-            <span className="md-clip-label">{t('可以顺着查的知识点（{n}）', { n: insight.knowledge.length })}</span>
-            <ol className="md-clip-knowledge">
-              {insight.knowledge.map((row, i) => (
-                <li key={i}>
-                  {row.url
-                    ? <a href={row.url} target="_blank" rel="noreferrer"><b>{row.title}</b></a>
-                    : <b>{row.title}</b>}
-                  {row.detail ? <small>{row.detail}</small> : null}
-                </li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
-
-
-
-        {insight?.sources?.length ? (
-          <div className="md-clip-group">
-            <span className="md-clip-label">{t('检索到的参考（{n}）', { n: insight.sources.length })}</span>
-            <div className="md-clip-sources">
-              {insight.sources.map((row, i) => (
-                <a key={row.url || i} href={row.url} target="_blank" rel="noreferrer" title={row.title}>
-                  <span>{row.title || row.host}</span>
-                  <small>{row.host}</small>
-                </a>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {insight?.ideas?.length ? (
-          <div className="md-clip-group">
-            <span className="md-clip-label">{t('可以长成这些新选题')}</span>
-            <ul className="md-clip-ideas">
-              {insight.ideas.map((row, i) => (
-                <li key={i}>
-                  <b>{row.title}</b>
-                  {row.hook ? <small>{row.hook}</small> : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-        </div>
-      </div>
+      {hasTranscript ? <div className="md-clip-insight is-below">{insightBlock}</div> : null}
     </>
   )
 }

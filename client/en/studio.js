@@ -106,6 +106,8 @@ export const STUDIO = {
   '收起对话': 'Hide chat',
   '收起助手': 'Hide assistant',
   '展开助手': 'Show assistant',
+  '拖动调整宽度': 'Drag to resize',
+  '拖动调整助手栏宽度': 'Drag to resize the assistant panel',
   '想改什么，直接说': 'Tell me what to change',
   '记一下：地铁广告牌那句「慢一点也算到达」可以当开头': 'Note: the subway ad line “Slow still gets you there” would make a great opener',
   '接下来有什么排期？': 'What’s coming up?',

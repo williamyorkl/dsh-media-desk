@@ -3,8 +3,10 @@ import React from 'react'
 import { ChatPanel } from './chat.jsx'
 import { ClipTile } from './clip.jsx'
 import { downloadCover } from './cover.js'
-import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
+import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, saveSettings, setDesk, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
+import { LAYOUT_LIMITS, clampLayoutValue } from '../src/layout.js'
+import { useDragValue } from './resize.js'
 import { ReferencePanel } from './reference.jsx'
 import { Icon, IconButton } from './ui.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
@@ -561,6 +563,19 @@ export function Studio() {
   const chatOpen = useDesk(s => s.studioDock)
   const chatHidden = useDesk(s => s.studioChatHidden)
   const ref = React.useRef(null)
+  // 助手栏宽度：拖右边框调整，松手存进全局设置
+  const savedChat = useDesk(s => s.settings?.layout?.chatWidth) ?? LAYOUT_LIMITS.chatWidth.fallback
+  const chatGrip = useDragValue({
+    value: savedChat,
+    step: 16,
+    range: [LAYOUT_LIMITS.chatWidth.min, LAYOUT_LIMITS.chatWidth.max],
+    compute: (event) => {
+      const box = ref.current?.getBoundingClientRect()
+      if (!box) return savedChat
+      return clampLayoutValue('chatWidth', event.clientX - box.left)
+    },
+    onCommit: value => saveSettings({ layout: { chatWidth: value } }, { silent: true }),
+  })
   const production = item?.production
   const running = production?.status === 'running'
   const watching = running || [production?.cover, ...(production?.images ?? []), ...(production?.shots ?? [])].some(isBusy)
@@ -599,7 +614,7 @@ export function Studio() {
   React.useEffect(() => { if (id && !item) closeItem() }, [id, item])
   if (!item) return null
   return (
-    <div className={`md-studio ${chatOpen ? 'chat-open' : ''} ${chatHidden ? 'is-chat-hidden' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')}>
+    <div className={`md-studio ${chatOpen ? 'chat-open' : ''} ${chatHidden ? 'is-chat-hidden' : ''}`} ref={ref} role="dialog" aria-label={t('灵感')} style={{ '--chat-w': `${chatGrip.value}px` }}>
       <div className="md-studio-chat">
         <ChatPanel
           itemId={item.id}
@@ -619,6 +634,17 @@ export function Studio() {
           intro={false}
         />
       </div>
+      {chatHidden ? null : (
+        <div
+          className={`md-studio-grip ${chatGrip.dragging ? 'is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('拖动调整助手栏宽度')}
+          tabIndex={0}
+          onPointerDown={chatGrip.onPointerDown}
+          onKeyDown={chatGrip.onKeyDown}
+        />
+      )}
       {chatHidden ? (
         <button type="button" className="md-studio-rail" aria-label={t('展开助手')} title={t('展开助手')} onClick={() => setDesk({ studioChatHidden: false })}>
           <Icon name="chevR" size={14} />

@@ -279,12 +279,12 @@ export function tagRemove(id) {
   return request('tags', { action: 'remove', id })
 }
 
-export async function saveSettings(payload) {
+export async function saveSettings(payload, { silent = false } = {}) {
   try {
     const settings = await request('settings', payload)
     setLanguagePreference(settings.language)
     setDesk({ settings })
-    toast(t('设置已保存'))
+    if (!silent) toast(t('设置已保存'))
     return true
   } catch (err) {
     report(err)
