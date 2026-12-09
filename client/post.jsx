@@ -230,6 +230,15 @@ export function PostView() {
   }
 
   const refs = (post.inspirationIds ?? []).map(id => items.find(row => row.id === id)).filter(Boolean)
+  // 上次生成初稿用到的材料凭据（主机记在帖子上）
+  const draftSources = post.draftSources ?? null
+  const sourcesTip = draftSources
+    ? draftSources.refs.map(row => [
+        row.title || t('未命名素材'),
+        t('逐字稿 {a} 段 · 图片文字 {b} 字 · 原帖 {c} 字', { a: row.transcript, b: row.ocr, c: row.clipText }),
+        row.insight ? t('拆解 {v} 观点 · {k} 知识点 · {i} 选题', { v: row.insight.viewpoints, k: row.insight.knowledge, i: row.insight.ideas }) : t('还没拆解'),
+      ].join('\n')).join('\n\n')
+    : ''
   // 所有还没关联的灵感都能加：本项目的排在前面，刚加的笔记也在里面
   const candidates = candidateMaterials(items, post.projectId, refs.map(ref => ref.id))
   const annotations = post.annotations ?? []
@@ -662,6 +671,16 @@ export function PostView() {
                     <b>{t('梳理并生成初稿')}</b>
                     <p>{t('读这 {n} 条灵感，提炼线索，生成一篇可编辑的初稿。', { n: refs.length })}</p>
                     {post.draftStats ? <small className="md-post-suggest-stat">{t('上次：{used} 处引用（模型标了 {seen} 处）', { used: post.draftStats.quotesUsed ?? 0, seen: post.draftStats.quotesSeen ?? 0 })}</small> : null}
+                    {draftSources ? (
+                      <small className="md-post-suggest-stat" title={sourcesTip}>
+                        {t('本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点', {
+                          n: draftSources.refs.length,
+                          seg: draftSources.refs.reduce((sum, row) => sum + row.transcript, 0),
+                          ocr: draftSources.refs.reduce((sum, row) => sum + row.ocr, 0),
+                          vp: draftSources.refs.reduce((sum, row) => sum + (row.insight?.viewpoints ?? 0), 0),
+                        })}
+                      </small>
+                    ) : null}
                     <button type="button" className="md-btn is-primary is-small" disabled={!refs.length || genBusy} onClick={() => {
                       // 已经有草稿时，先确认再覆盖
                       if (draft.trim() && !confirmGen) {

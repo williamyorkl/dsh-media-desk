@@ -19,7 +19,7 @@ import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
+import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -503,8 +503,10 @@ async function generateDraft(ctx, store, desk, id) {
   const materials = refs.map(item => digestOf(item, 60, tagNamesOf(item, state)))
   let parsed = null
   let model = ''
+  let promptChars = 0
   try {
     const { system, user } = draftPrompt(post, materials)
+    promptChars = user.length
     const result = await callModel(ctx, { system, user, maxTokens: 3200, light: true, signal: AbortSignal.timeout(180_000) })
     model = result.model
     parsed = extractJson(result.text)
@@ -514,11 +516,14 @@ async function generateDraft(ctx, store, desk, id) {
   const composed = composeDraft(parsed, materials)
   if (!composed.text) throw Object.assign(new Error(tr('模型没有返回正文，请重试')), { status: 502 })
   const now = new Date().toISOString()
+  const sources = draftSourcesOf(materials, { promptChars, model, at: now })
   const next = await store.mutate(tr('生成初稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === id)
     if (!row) return draft
     // 整篇换掉：锚在旧正文上的 AI 标记、标注和分节讨论不跟着留
     Object.assign(row, overwriteDraft(row, composed, { at: now, model }))
+    // 这次生成到底用了哪些材料，留在帖子上，界面上能核对
+    row.draftSources = sources
     return draft
   })
   return { post: (next.posts ?? []).find(row => row.id === id), state: next }

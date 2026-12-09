@@ -99,6 +99,37 @@ export function digestText(item, { limit = 1400, maxSegments = 60, tags = null }
   return parts.join('\n').slice(0, limit)
 }
 
+/**
+ * 这次初稿到底用了哪些材料：给界面一个可核对的凭据。
+ * @param {object[]} materials - digestOf 出来的素材。
+ * @param {{promptChars?: number, model?: string, at?: string}} [meta] - 请求信息。
+ * @returns {{at: string, model: string, promptChars: number, refs: object[]}} 生成依据。
+ */
+export function draftSourcesOf(materials, { promptChars = 0, model = '', at = new Date().toISOString() } = {}) {
+  return {
+    at,
+    model,
+    promptChars,
+    refs: materials.map(material => ({
+      id: material.id,
+      title: String(material.title || '').slice(0, 40),
+      transcript: (material.segments ?? []).filter(seg => seg.start !== null && seg.start !== undefined).length,
+      textSegments: (material.segments ?? []).filter(seg => seg.start === null || seg.start === undefined).length,
+      ocr: String(material.ocr || '').length,
+      clipText: String(material.clipText || '').length,
+      body: String(material.body || '').length,
+      tags: (material.tags ?? []).length,
+      insight: material.insight
+        ? {
+            viewpoints: material.insight.viewpoints.length,
+            knowledge: material.insight.knowledge.length,
+            ideas: material.insight.ideas.length,
+          }
+        : null,
+    })),
+  }
+}
+
 export function draftPrompt(post, materials) {
   const system = '你是中文内容编辑。把多条素材里的事实、观点和金句重新组织成一篇能直接开写的初稿，并标注每段引用了哪条素材的哪个时间段。只返回 JSON。'
   const user = `<task>围绕一个中心主题，写一篇 800–1200 字的初稿，口语化演讲稿风格，一段一个意思。</task>
