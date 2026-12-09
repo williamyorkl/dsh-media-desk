@@ -7,7 +7,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
-  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
+  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, studioChatHidden: false, chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
   live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()

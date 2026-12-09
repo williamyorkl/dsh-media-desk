@@ -50,7 +50,20 @@ function useClip(item) {
 }
 
 function Media({ clip, running, failed, videoRef }) {
+  const images = clip?.images ?? []
   if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
+  // 图文笔记：图片就是内容，直接按大图排开，不靠点开放大
+  if (images.length) {
+    return (
+      <div className="md-clip-gallery">
+        {images.map((row, i) => (
+          <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer" title={t('查看原图 {n}', { n: i + 1 })}>
+            <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
+          </a>
+        ))}
+      </div>
+    )
+  }
   if (running) return <div className="md-clip-wait"><span className="md-shimmer">{t('正在下载原视频…')}</span></div>
   if (failed) return <div className="md-clip-wait">{t('没剪藏成功')}<small>{clip?.error}</small></div>
   return <div className="md-clip-wait">{t('这条没有视频')}</div>
@@ -77,6 +90,8 @@ export function ClipTile({ item, open, onToggle }) {
     }
   }
   const [limit, setLimit] = React.useState(item.insight?.count ?? 5)
+  // 逐字稿默认展开；用户自己收起后，别被后面的重渲染又打开
+  const [transcriptOpen, setTranscriptOpen] = React.useState(true)
   const videoRef = React.useRef(null)
   const seek = (start) => {
     const video = videoRef.current
@@ -187,12 +202,12 @@ export function ClipTile({ item, open, onToggle }) {
       ) : null}
 
       <div className="md-clip-body">
-        <div className="md-clip-media"><Media clip={clip} running={running} failed={failed} videoRef={videoRef} /></div>
+        <div className={`md-clip-media ${!clip?.video && images.length ? 'is-gallery' : ''}`}><Media clip={clip} running={running} failed={failed} videoRef={videoRef} /></div>
         <div className="md-clip-text">
           {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
           <TagChips item={{ ...item, clip }} max={6} />
           {clip?.text ? <p>{clip.text}</p> : null}
-          {images.length ? (
+          {clip?.video && images.length ? (
             <div className="md-clip-shots">
               {images.map((row, i) => (
                 <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer">
@@ -211,26 +226,29 @@ export function ClipTile({ item, open, onToggle }) {
         </details>
       ) : null}
 
-      {transcript?.segments?.length ? (
-        <details className="md-clip-transcript">
-          <summary>
-            {t('逐字稿')} · {transcript.segments.length} {t('段')} · {mmss(transcript.segments.at(-1)?.end)}
-            {clip?.transcriptError ? <small>{clip.transcriptError}</small> : null}
-          </summary>
-          <ol>
-            {transcript.segments.map((row, i) => (
-              <li key={i}>
-                <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
-                <span>{row.text}</span>
-              </li>
-            ))}
-          </ol>
-        </details>
-      ) : clip?.transcriptError ? (
+      {!transcript?.segments?.length && clip?.transcriptError ? (
         <p className="md-clip-transcript-note">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
       ) : null}
 
-      <div className="md-clip-insight">
+      <div className={`md-clip-cols ${transcript?.segments?.length && transcriptOpen ? 'is-split' : ''}`}>
+        {transcript?.segments?.length ? (
+          <details className="md-clip-transcript" open={transcriptOpen} onToggle={event => setTranscriptOpen(event.currentTarget.open)}>
+            <summary>
+              {t('逐字稿')} · {transcript.segments.length} {t('段')} · {mmss(transcript.segments.at(-1)?.end)}
+              {clip?.transcriptError ? <small>{clip.transcriptError}</small> : null}
+            </summary>
+            <ol>
+              {transcript.segments.map((row, i) => (
+                <li key={i}>
+                  <button type="button" onClick={() => seek(row.start)}>{mmss(row.start)}</button>
+                  <span>{row.text}</span>
+                </li>
+              ))}
+            </ol>
+          </details>
+        ) : null}
+
+        <div className="md-clip-insight">
         <header className="md-clip-insight-head">
           <h3>{t('灵感拆解')}</h3>
           <span className="md-clip-label">{t('知识点')}</span>
@@ -305,6 +323,7 @@ export function ClipTile({ item, open, onToggle }) {
             </ul>
           </div>
         ) : null}
+        </div>
       </div>
     </>
   )
