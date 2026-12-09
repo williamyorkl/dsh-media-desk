@@ -235,6 +235,10 @@ export function referenceItem(id, force = false) {
   return request('reference', { id, force })
 }
 
+export function ocrItem(id) {
+  return request('ocr', { id })
+}
+
 export function transcribeItem(id) {
   return request('transcribe', { id })
 }

@@ -16,7 +16,7 @@ export function digestOf(item, maxSegments = 30) {
     }
   }
   if (!segments.length) {
-    const text = String(item.clip?.text || item.body || '').trim()
+    const text = String(item.clip?.ocr?.text || item.clip?.text || item.body || '').trim()
     const chunks = text.split(/(?<=[。！？!?；;\n])/).map(part => part.trim()).filter(Boolean).slice(0, maxSegments)
     for (const chunk of chunks) segments.push({ start: null, end: null, text: chunk.slice(0, 200) })
   }

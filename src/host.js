@@ -15,6 +15,7 @@ import { computeInsights, exportSkill, proposeRules } from './learn.js'
 import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
 import { buildClip, platformOf } from './clip.js'
 import { transcribe } from './asr.js'
+import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
@@ -387,6 +388,45 @@ async function analyzeItem(ctx, store, desk, id, limit = 5, { force = false } = 
     return draft
   }, { undoable: false })
   return { insight, state: updated }
+}
+
+/**
+ * 图片素材补 OCR：本地文件直读，云端图片先下载，识别结果存进 clip.ocr。
+ */
+async function ocrItem(store, id) {
+  const state = await store.read()
+  const item = state.items.find(row => row.id === id)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  const images = (item.clip?.images ?? []).slice(0, 9)
+  if (!images.length) throw Object.assign(new Error(tr('这条没有图片')), { status: 400 })
+  const dir = await mkdtemp(join(tmpdir(), 'desk-ocr-'))
+  try {
+    const files = []
+    for (const [index, image] of images.entries()) {
+      const src = String(image?.src || '')
+      if (!src) continue
+      if (src.startsWith('media-desk/files/')) {
+        files.push(join(store.filesDir, src.slice('media-desk/files/'.length)))
+        continue
+      }
+      const res = await fetch(src)
+      if (!res.ok) continue
+      const file = join(dir, `img-${index}.jpg`)
+      await writeFile(file, Buffer.from(await res.arrayBuffer()))
+      files.push(file)
+    }
+    if (!files.length) throw Object.assign(new Error(tr('图片下载失败')), { status: 502 })
+    const result = await ocrFiles(files)
+    const ocr = { text: result.text, engine: 'vision', images: result.items.length, at: new Date().toISOString() }
+    await store.mutate(tr('识别图片文字'), (draft) => {
+      const row = draft.items.find(entry => entry.id === id)
+      if (row) row.clip = { ...row.clip, ocr }
+      return draft
+    }, { undoable: false })
+    return { ocr, state: await store.read() }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 /**
@@ -857,6 +897,7 @@ async function route(ctx, store, desk, req, res) {
     case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
     case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5)), { force: body.force === true }))
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
+    case 'ocr': return json(res, 200, await ocrItem(store, String(body.id || '')))
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
     case 'autolink': return json(res, 200, await autolinkItem(ctx, store, desk, String(body.postId || ''), String(body.itemId || ''), String(body.quote || '')))
