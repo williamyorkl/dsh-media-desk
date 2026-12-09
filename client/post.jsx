@@ -4,6 +4,7 @@ import React from 'react'
 import { Rail } from './rail.jsx'
 import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
 import { locateQuote, rebaseRanges, sectionOf } from '../src/draft.js'
+import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
 import { createTipLinger, REF_LINGER_MS, TIP_LINGER_MS } from './tip.js'
 import { Icon } from './ui.jsx'
@@ -39,6 +40,9 @@ export function PostView() {
   const [fontSize, setFontSize] = React.useState(post?.fontSize ?? 15)
   const [aiMarks, setAiMarks] = React.useState(post?.aiMarks ?? [])
   const [aiDots, setAiDots] = React.useState([])
+  const [dirty, setDirty] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [savedAt, setSavedAt] = React.useState(post?.updatedAt ?? null)
   const [confirmGen, setConfirmGen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
@@ -107,20 +111,66 @@ export function PostView() {
     setAiMarks(post?.aiMarks ?? [])
   }, [post?.id])
 
-  // 输入后 900ms 存一次；失焦再兜一次
+  // 最新内容放在 ref 里，卸载/切页时能拿到，不受闭包影响
+  const latest = React.useRef(null)
+  latest.current = { title, draft, citations: cites, aiMarks }
+
+  const persist = async (patch) => {
+    if (!post?.id) return
+    setSaving(true)
+    try {
+      await postUpdate(post.id, patch)
+      setDirty(false)
+      setSavedAt(new Date().toISOString())
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // 输入后 900ms 存一次；失焦、手动保存、切页再兜底
   const queueSave = (patch) => {
+    setDirty(true)
     clearTimeout(timer.current)
     timer.current = setTimeout(() => {
-      postUpdate(post.id, patch).then(() => loadDesk()).catch(() => {})
+      persist(patch).catch(() => {})
     }, 900)
   }
   const flush = () => {
     clearTimeout(timer.current)
-    postUpdate(post.id, { title, draft, citations: cites, aiMarks }).then(() => loadDesk()).catch(() => {})
+    persist({ ...latest.current }).then(() => loadDesk()).catch(() => {})
   }
+
+  // 手动保存：Cmd/Ctrl + S
+  React.useEffect(() => {
+    const onKey = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        flush()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post?.id])
+
+  // 切走页面/刷新前尽量把最后一点改动送出去
+  React.useEffect(() => {
+    const onHide = () => {
+      if (!latest.current) return
+      if (document.visibilityState === 'hidden') postUpdate(post.id, latest.current).catch(() => {})
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('beforeunload', onHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('beforeunload', onHide)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post?.id])
+
   React.useEffect(() => () => {
     clearTimeout(timer.current)
-    if (post?.id) postUpdate(post.id, { title, draft, citations: cites, aiMarks }).catch(() => {})
+    if (post?.id && latest.current) postUpdate(post.id, latest.current).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post?.id])
 
@@ -396,11 +446,15 @@ export function PostView() {
             <input
               className="md-post-title"
               value={title}
-              onChange={event => { setTitle(event.target.value); queueSave({ title: event.target.value }) }}
+              onChange={event => { setDirty(true); setTitle(event.target.value); queueSave({ title: event.target.value }) }}
               onBlur={flush}
               placeholder={t('帖子标题')}
             />
             <span className="md-post-stats">{t('{n} 条灵感', { n: refs.length })} · {t('{n} 处标注', { n: annotations.length })}{aiMarks.length ? ` · ${t('{n} 段 AI 改写', { n: aiMarks.length })}` : ''}</span>
+            <span className={`md-post-save ${dirty ? 'is-dirty' : ''}`}>
+              {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存 {time}', { time: new Date(savedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : ''}
+            </span>
+            <button type="button" className="md-btn is-small" onClick={flush} disabled={saving}>{saving ? t('保存中…') : t('保存')}</button>
             <button type="button" className="md-post-trash" aria-label={t('删除帖子')} onClick={removePost}><Icon name="trash" size={14} /></button>
           </header>
 
@@ -414,6 +468,7 @@ export function PostView() {
                   <button type="button" onClick={() => changeFont(1)} disabled={fontSize >= 24} aria-label={t('增大字号')}>A＋</button>
                 </div>
               </div>
+              <DurationMeter text={draft} />
               <div className="md-draft-wrap" ref={wrapRef} style={{ '--draft-size': `${fontSize}px` }}>
                 <textarea
                   ref={areaRef}

@@ -146,12 +146,27 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-title { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font-size: 18px; font-weight: 500; outline: none; padding: 2px 4px; border-radius: 6px; }
 .md-post-title:hover, .md-post-title:focus { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .md-post-stats { flex: none; color: var(--ink3); font-size: 11.5px; }
+.md-post-save { flex: none; color: var(--ink3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.md-post-save.is-dirty { color: #d9a441; }
 .md-post-trash { flex: none; display: flex; padding: 5px; border: 0; border-radius: 6px; background: none; color: var(--ink3); cursor: pointer; }
 .md-post-trash:hover { color: var(--ink); background: var(--hover); }
 .md-post-main { flex: 1; min-height: 0; display: flex; }
 .md-post-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 18px 18px; }
 .md-post-tip { flex: none; margin: 0 0 8px; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
 .md-draft-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; --draft-size: 15px; }
+/* 口播时长尺：3–5 分钟为目标区间，偏短/偏长变琥珀色 */
+.md-duration { --dur-warn: color-mix(in srgb, #d39a2c 78%, var(--ink)); flex: none; display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+.md-duration-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: var(--ink4); transition: background .2s var(--ease); }
+.md-duration b { flex: none; color: var(--ink2); font-weight: 500; }
+.md-duration-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.md-duration-track { position: relative; flex: none; width: min(132px, 30%); height: 4px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.md-duration-track i { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--ink4); transition: width .28s var(--ease), background .2s var(--ease); }
+.md-duration-track::after { content: ''; position: absolute; top: 0; bottom: 0; left: var(--dur-zone, 60%); right: 0; background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.md-duration.is-ok .md-duration-dot, .md-duration.is-ok .md-duration-track i { background: var(--primary); }
+.md-duration.is-short .md-duration-dot, .md-duration.is-short .md-duration-track i { background: var(--dur-warn); }
+.md-duration.is-long .md-duration-dot, .md-duration.is-long .md-duration-track i { background: var(--dur-warn); }
+.md-duration.is-long .md-duration-line { color: var(--dur-warn); }
+.md-duration.is-short .md-duration-line { color: var(--dur-warn); }
 .md-post-tiprow { flex: none; display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
 .md-post-tiprow .md-post-tip { margin: 0; }
 .md-draft-size { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; color: var(--ink3); font-size: 11px; }
