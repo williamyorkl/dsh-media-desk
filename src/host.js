@@ -18,7 +18,7 @@ import { transcribe } from './asr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { applyRewritePrompt, composeDraft, digestOf, draftPrompt, normalizeParagraph, paragraphBounds } from './draft.js'
+import { applyRewritePrompt, composeDraft, digestOf, draftPrompt, normalizeParagraph, paragraphBounds, rebaseRanges } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -402,6 +402,7 @@ async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected
   const prevBounds = paragraphBounds(draft, Math.max(0, bounds.start - 1), Math.max(0, bounds.start - 1))
   const nextBounds = paragraphBounds(draft, Math.min(draft.length, bounds.end + 1), Math.min(draft.length, bounds.end + 1))
   let paragraph = bounds.text
+  let model = ''
   try {
     const { system, user } = applyRewritePrompt({
       paragraph: bounds.text,
@@ -411,13 +412,41 @@ async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected
       next: nextBounds.text.slice(0, 400),
     })
     const result = await callModel(ctx, { system, user, maxTokens: 1600, light: true, signal: AbortSignal.timeout(120_000) })
+    model = result.model
     const rewritten = normalizeParagraph(extractJson(result.text))
     if (rewritten) paragraph = rewritten
   } catch {
     // 模型失败时退回「只替换选中的句子」，至少不阻断
     paragraph = draft.slice(bounds.start, start) + String(replacement || '') + draft.slice(end, bounds.end)
   }
-  return { paragraph, start: bounds.start, end: bounds.end }
+  // 一次性落库：替换段落、重定位引用/AI 标记、追加这次讨论的标记
+  const now = new Date().toISOString()
+  const nextDraft = draft.slice(0, bounds.start) + paragraph + draft.slice(bounds.end)
+  const nextState = await store.mutate(tr('应用改写'), (postState) => {
+    const row = (postState.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return postState
+    const question = [...(row.chat ?? [])].reverse().find(message => message.role === 'user')?.text ?? ''
+    const mark = {
+      start: bounds.start,
+      end: bounds.start + paragraph.length,
+      at: now,
+      question: String(question).slice(0, 200),
+      answer: String(replacement || '').slice(0, 400),
+    }
+    row.draft = nextDraft
+    row.citations = rebaseRanges(draft, nextDraft, row.citations ?? [])
+    row.aiMarks = [...rebaseRanges(draft, nextDraft, row.aiMarks ?? []), mark]
+    row.updatedAt = now
+    return postState
+  })
+  return {
+    paragraph,
+    start: bounds.start,
+    end: bounds.end,
+    model,
+    post: (nextState.posts ?? []).find(row => row.id === postId),
+    state: nextState,
+  }
 }
 
 /**

@@ -98,22 +98,12 @@ export function PostView() {
           selected: selection.text,
           replacement: pendingRewrite.text,
         })
-        const next = draft.slice(0, result.start) + result.paragraph + draft.slice(result.end)
-        const rebasedCites = rebaseRanges(draft, next, cites)
-        const rebasedMarks = rebaseRanges(draft, next, aiMarks)
-        const question = [...(post.chat ?? [])].reverse().find(row => row.role === 'user')?.text ?? ''
-        const mark = {
-          start: result.start,
-          end: result.start + result.paragraph.length,
-          at: new Date().toISOString(),
-          question: String(question).slice(0, 200),
-          answer: String(pendingRewrite.messageText || pendingRewrite.text).slice(0, 400),
+        // 服务端已经落了库，这里只把本地状态对齐
+        if (result?.post) {
+          setDraft(result.post.draft ?? '')
+          setCites(result.post.citations ?? [])
+          setAiMarks(result.post.aiMarks ?? [])
         }
-        const nextMarks = [...rebasedMarks, mark]
-        setDraft(next)
-        setCites(rebasedCites)
-        setAiMarks(nextMarks)
-        await postUpdate(post.id, { draft: next, citations: rebasedCites, aiMarks: nextMarks })
         await loadDesk()
         toast(t('已按段落重写并应用'))
       } catch (err) {
@@ -361,7 +351,7 @@ export function PostView() {
               onBlur={flush}
               placeholder={t('帖子标题')}
             />
-            <span className="md-post-stats">{t('{n} 条灵感', { n: refs.length })} · {t('{n} 处标注', { n: annotations.length })}</span>
+            <span className="md-post-stats">{t('{n} 条灵感', { n: refs.length })} · {t('{n} 处标注', { n: annotations.length })}{aiMarks.length ? ` · ${t('{n} 段 AI 改写', { n: aiMarks.length })}` : ''}</span>
             <button type="button" className="md-post-trash" aria-label={t('删除帖子')} onClick={removePost}><Icon name="trash" size={14} /></button>
           </header>
 
@@ -483,7 +473,7 @@ export function PostView() {
             <aside className="md-post-side">
               <div className="md-post-tabs">
                 <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('关联的灵感')} <b>{refs.length}</b></button>
-                <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length}</b></button>
+                <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length + aiMarks.length}</b></button>
               </div>
 
               {tab === 'refs' ? (
