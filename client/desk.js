@@ -195,6 +195,10 @@ export function postLink(id, inspirationIds) {
   return request('post', { action: 'link', id, inspirationIds })
 }
 
+export function applyRewrite(postId, payload) {
+  return request('apply-rewrite', { postId, ...payload })
+}
+
 export function autolinkItem(postId, itemId, quote) {
   return request('autolink', { postId, itemId, quote })
 }
