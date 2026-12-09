@@ -150,10 +150,17 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-main { flex: 1; min-height: 0; display: flex; }
 .md-post-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 18px 18px; }
 .md-post-tip { flex: none; margin: 0 0 8px; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
-.md-draft-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.md-post-draft { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; resize: none; border: 0; outline: none; box-shadow: none; background: none; color: var(--ink); font-size: 15px; line-height: 30px; font-family: var(--serif); letter-spacing: .01em; overflow-wrap: break-word; }
-.md-draft-marks { position: absolute; top: 0; left: 0; height: 100%; max-width: 100%; overflow: hidden; pointer-events: none; padding: 0; color: transparent; font-size: 15px; line-height: 30px; font-family: var(--serif); letter-spacing: .01em; white-space: pre-wrap; overflow-wrap: break-word; }
-.md-draft-mirror { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-family: var(--serif); font-size: 15px; line-height: 30px; letter-spacing: .01em; }
+.md-draft-wrap { position: relative; flex: 1; min-height: 0; overflow: hidden; --draft-size: 15px; }
+.md-post-tiprow { flex: none; display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.md-post-tiprow .md-post-tip { margin: 0; }
+.md-draft-size { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; color: var(--ink3); font-size: 11px; }
+.md-draft-size button { width: 24px; height: 22px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink2); font-size: 11px; cursor: pointer; }
+.md-draft-size button:hover { background: var(--hover); color: var(--ink); }
+.md-draft-size button:disabled { opacity: .4; cursor: default; }
+.md-draft-size span { min-width: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.md-post-draft { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; resize: none; border: 0; outline: none; box-shadow: none; background: none; color: var(--ink); font-size: var(--draft-size, 15px); line-height: calc(var(--draft-size, 15px) * 2); font-family: var(--serif); letter-spacing: .01em; overflow-wrap: break-word; }
+.md-draft-marks { position: absolute; top: 0; left: 0; height: 100%; max-width: 100%; overflow: hidden; pointer-events: none; padding: 0; color: transparent; font-size: var(--draft-size, 15px); line-height: calc(var(--draft-size, 15px) * 2); font-family: var(--serif); letter-spacing: .01em; white-space: pre-wrap; overflow-wrap: break-word; }
+.md-draft-mirror { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-family: var(--serif); font-size: var(--draft-size, 15px); line-height: calc(var(--draft-size, 15px) * 2); letter-spacing: .01em; }
 .md-draft-mark { pointer-events: auto; cursor: pointer; color: transparent; border-radius: 3px; background: color-mix(in srgb, var(--primary) 26%, transparent); box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--primary) 72%, transparent); }
 .md-draft-mark:hover { background: color-mix(in srgb, var(--primary) 40%, transparent); }
 .md-draft-mark.is-note { background: color-mix(in srgb, #d9a441 26%, transparent); box-shadow: inset 0 -1.5px 0 color-mix(in srgb, #d9a441 72%, transparent); }
