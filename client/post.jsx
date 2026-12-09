@@ -3,7 +3,7 @@
 import React from 'react'
 import { Rail } from './rail.jsx'
 import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
-import { locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
+import { candidateMaterials, locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
 import { threadForMark } from '../src/threads.js'
 import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
@@ -175,6 +175,13 @@ export function PostView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post?.id])
 
+  // 打开一篇稿子时拉一次最新状态：别的页面/窗口刚加的灵感也能立刻出现在「可关联」里
+  React.useEffect(() => {
+    if (!post?.id) return
+    loadDesk()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post?.id])
+
   // 每次打开帖子都从空白会话开始；从「历史」跳回来时保留选中的那条
   React.useEffect(() => {
     if (!post?.id) return
@@ -223,7 +230,8 @@ export function PostView() {
   }
 
   const refs = (post.inspirationIds ?? []).map(id => items.find(row => row.id === id)).filter(Boolean)
-  const candidates = items.filter(row => !refs.some(ref => ref.id === row.id) && ((row.projectIds ?? []).includes(post.projectId) || row.clip?.transcript))
+  // 所有还没关联的灵感都能加：本项目的排在前面，刚加的笔记也在里面
+  const candidates = candidateMaterials(items, post.projectId, refs.map(ref => ref.id))
   const annotations = post.annotations ?? []
 
   const captureSel = () => {
@@ -702,15 +710,25 @@ export function PostView() {
                     <input value={picker} onChange={event => setPicker(event.target.value)} placeholder={t('搜索要关联的灵感')} />
                     <div className="md-post-add-list">
                       {candidates
-                        .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
+                        .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''} ${row.body ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
                         .slice(0, 20)
-                        .map(row => (
-                          <button type="button" key={row.id} onClick={() => toggleRef(row.id)}>
-                            <Icon name="plus" size={11} />
-                            <span>{row.title}</span>
-                            <small>{row.clip?.transcript?.segments?.length ? t('{n} 段', { n: row.clip.transcript.segments.length }) : row.kind}</small>
-                          </button>
-                        ))}
+                        .map((row, index, list) => {
+                          const own = (row.projectIds ?? []).includes(post.projectId)
+                          const prev = list[index - 1]
+                          // 本项目的排前面，后面的统一归到「其他灵感」
+                          const firstOther = !own && (!prev || (prev.projectIds ?? []).includes(post.projectId))
+                          const segs = row.clip?.transcript?.segments?.length ?? 0
+                          return (
+                            <React.Fragment key={row.id}>
+                              {firstOther ? <p className="md-post-add-head">{t('其他灵感')}</p> : null}
+                              <button type="button" onClick={() => toggleRef(row.id)}>
+                                <Icon name="plus" size={11} />
+                                <span>{row.title}</span>
+                                <small>{segs ? t('{n} 段', { n: segs }) : row.kind}</small>
+                              </button>
+                            </React.Fragment>
+                          )
+                        })}
                     </div>
                   </div>
                 </div>

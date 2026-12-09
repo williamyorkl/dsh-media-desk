@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark } from '../src/draft.js'
+import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, candidateMaterials, composeDraft, digestOf, draftPrompt, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -213,4 +213,19 @@ test('存回的 AI 标记不能把讨论线索洗掉：区间、会话和段落�
   assert.equal(marks[0].paragraph, '改写后的段落开头')
   // 老标记没有这些字段，别凭空编一个
   assert.equal(normalizeMarks([{ start: 1, end: 2 }])[0].threadId, undefined)
+})
+
+test('能加进来的灵感：所有没关联的都在，本项目的排前面、同组里新的在前', () => {
+  const items = [
+    { id: 'a', title: '别的项目', projectIds: ['p2'], createdAt: '2026-12-09T09:00:00.000Z' },
+    { id: 'b', title: '本项目旧的', projectIds: ['p1'], createdAt: '2026-12-07T09:00:00.000Z' },
+    { id: 'c', title: '刚加的笔记', createdAt: '2026-12-09T12:42:00.000Z' },
+    { id: 'd', title: '已经在稿子里', projectIds: ['p1'], createdAt: '2026-12-09T13:00:00.000Z' },
+    { id: 'e', title: '本项目新的', projectIds: ['p1'], createdAt: '2026-12-08T09:00:00.000Z' },
+  ]
+  const list = candidateMaterials(items, 'p1', ['d'])
+  assert.deepEqual(list.map(row => row.id), ['e', 'b', 'c', 'a'])
+  // 没有逐字稿、没有项目也能加（以前这类会被筛掉，新加的笔记就不见了）
+  assert.ok(list.some(row => row.id === 'c'))
+  assert.deepEqual(candidateMaterials(null, 'p1'), [])
 })

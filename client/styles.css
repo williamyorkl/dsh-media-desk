@@ -265,6 +265,7 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-add-list button { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink2); font-size: 11.5px; text-align: left; cursor: pointer; }
 .md-post-add-list button:hover { background: var(--hover); color: var(--ink); }
 .md-post-add-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-post-add-head { margin: 6px 0 0; padding: 0 6px; color: var(--ink3); font-size: 10.5px; }
 .md-post-add-list small { flex: none; color: var(--ink3); font-size: 10.5px; }
 .md-post-mark { display: flex; align-items: flex-start; gap: 4px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .md-post-mark-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }

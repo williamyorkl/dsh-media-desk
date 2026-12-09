@@ -359,6 +359,26 @@ export function sectionForMark(text, mark) {
 }
 
 /**
+ * 「关联的灵感」里还能加进来的素材：所有还没关联的灵感。
+ * 本项目的排前面（列表要贴着这篇稿子），同一组里新加的在前。
+ * 不按有没有逐字稿筛：文字灵感/截图也能当素材，生成时 digestOf 会退回正文。
+ * @param {object[]} items - 全部灵感。
+ * @param {string} projectId - 这篇稿子所在的项目。
+ * @param {string[]} [linkedIds] - 已经关联的灵感 id。
+ * @returns {object[]} 可以加的灵感。
+ */
+export function candidateMaterials(items, projectId, linkedIds = []) {
+  const linked = new Set(linkedIds)
+  return (Array.isArray(items) ? items : [])
+    .filter(row => row && row.id && !linked.has(row.id))
+    .map((row, index) => ({ row, index, own: (row.projectIds ?? []).includes(projectId) }))
+    .sort((a, b) => Number(b.own) - Number(a.own)
+      || String(b.row.createdAt ?? '').localeCompare(String(a.row.createdAt ?? ''))
+      || a.index - b.index)
+    .map(entry => entry.row)
+}
+
+/**
  * 客户端存回来的 AI 标记：区间和这次讨论的线索都要留下。
  * 整篇保存会把标记原样写回，少留一个字段，点标记就找不到原来的会话了。
  * @param {object[]} marks - 客户端传来的标记。
