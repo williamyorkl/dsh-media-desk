@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, overwriteDraft, rebaseRanges, sectionForMark } from '../src/draft.js'
+import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, normalizeMarks, overwriteDraft, rebaseRanges, sectionForMark } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -200,4 +200,17 @@ test('整篇重写：正文和引用换新，锚在旧正文上的标记、标�
   assert.equal(next.draftModel, 'deepseek-flash')
   // 作者自己起的标题不被模型给的标题顶掉
   assert.equal(overwriteDraft({ title: '我的标题' }, { text: 'x', title: '模型标题' }).title, undefined)
+})
+
+test('存回的 AI 标记不能把讨论线索洗掉：区间、会话和段落都留下', () => {
+  const marks = normalizeMarks([
+    { start: 10, end: 42, at: '2026-12-09T00:00:00.000Z', question: '能拓展吗', answer: '改写建议', sectionId: 'sec_abc', threadId: 'th_1', paragraph: '改写后的段落开头' },
+    { start: 9, end: 9 },
+  ])
+  assert.equal(marks.length, 1, '空区间要丢掉')
+  assert.equal(marks[0].sectionId, 'sec_abc')
+  assert.equal(marks[0].threadId, 'th_1')
+  assert.equal(marks[0].paragraph, '改写后的段落开头')
+  // 老标记没有这些字段，别凭空编一个
+  assert.equal(normalizeMarks([{ start: 1, end: 2 }])[0].threadId, undefined)
 })

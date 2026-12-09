@@ -135,6 +135,9 @@ export const STUDIO = {
   '点击打开这段讨论': 'Click to open this discussion',
   '未命名帖子': 'Untitled post',
   '覆盖会清空这篇稿子的 AI 标记、标注和讨论记录。': 'Overwriting clears this draft\'s AI marks, annotations and discussion history.',
+  '移出「{title}」': 'Remove "{title}" from this draft',
+  '已移出的素材': 'Removed source',
+  '已把「{title}」移出这篇稿子': 'Removed "{title}" from this draft',
   '草稿选段': 'Draft selection',
   '工作台后台还是旧版本，重启 DSH 后这段讨论才会生效。': 'The workbench backend is still an older version. Restart DSH for this discussion to take effect.',
 
