@@ -1,149 +1,128 @@
-// 项目页：一个项目就是一组素材，网格/列表两种看法，支持搜索和来源筛选。
+// 项目页：项目下面是我手动创建的帖子（不是导入的灵感）。
 import React from 'react'
-import { Card, openCapture } from './card.jsx'
-import { assignBulk, clearSelection, loadDesk, openItem, setDesk, setSelectMode, toast, toggleSelect, useDesk } from './desk.js'
+import { loadDesk, postAdd, postRemove, setDesk, toast, useDesk } from './desk.js'
+import { Rail } from './rail.jsx'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
-import { TagChips } from './tags.jsx'
-import { displayItem, isIdea, relativeDay } from './util.js'
-
-const SOURCES = [
-  { value: 'all', label: '全部' },
-  { value: 'xiaohongshu', label: '小红书' },
-  { value: 'youtube', label: 'YouTube' },
-  { value: 'web', label: '网页' },
-]
-
-function platformOf(item) {
-  const raw = String(item.clip?.platform || '')
-  if (raw.includes('小红书') || raw.includes('xiaohongshu')) return 'xiaohongshu'
-  if (raw.includes('youtube')) return 'youtube'
-  if (item.kind === 'web' || item.clip?.storage === 'link') return 'web'
-  return 'other'
-}
 
 export function ProjectView() {
   const projects = useDesk(s => s.state?.projects) ?? []
+  const posts = useDesk(s => s.state?.posts) ?? []
   const items = useDesk(s => s.state?.items) ?? []
   const projectId = useDesk(s => s.projectId)
-  const selectMode = useDesk(s => s.selectMode)
-  const selection = useDesk(s => s.selection)
   const project = projects.find(row => row.id === projectId)
   const [mode, setMode] = React.useState('grid')
   const [query, setQuery] = React.useState('')
-  const [source, setSource] = React.useState('all')
+  const [busy, setBusy] = React.useState(false)
 
-  const members = React.useMemo(() => {
-    const base = items.filter(isIdea).filter(row => (row.projectIds ?? []).includes(projectId))
+  const list = React.useMemo(() => {
     const keyword = query.trim().toLowerCase()
-    return base
-      .filter(row => source === 'all' || platformOf(row) === source)
-      .filter(row => {
-        if (!keyword) return true
-        const haystack = [row.title, row.body, row.clip?.text, row.clip?.transcript?.text, ...(row.customTagIds ?? []).map(() => '')]
-          .filter(Boolean).join(' ').toLowerCase()
-        return haystack.includes(keyword)
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-  }, [items, projectId, query, source])
+    return posts
+      .filter(row => row.projectId === projectId)
+      .filter(row => !keyword || `${row.title} ${row.draft}`.toLowerCase().includes(keyword))
+      .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt) - Date.parse(a.updatedAt ?? a.createdAt))
+  }, [posts, projectId, query])
 
   if (!project) {
     return (
-      <div className="md-page">
-        <p className="md-muted">{t('这个项目不存在，可能已经被删除了。')}</p>
+      <div className="md-page-row">
+        <Rail />
+        <div className="md-page-body"><div className="md-page"><p className="md-muted">{t('这个项目不存在，可能已经被删除了。')}</p></div></div>
       </div>
     )
   }
 
+  const create = async () => {
+    setBusy(true)
+    try {
+      const result = await postAdd(project.id, t('未命名帖子'))
+      await loadDesk()
+      if (result?.id) setDesk({ view: 'post', postId: result.id, selectMode: false, selection: [] })
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
+    <div className="md-page-row">
+      <Rail />
+      <div className="md-page-body">
     <div className="md-project">
       <header className="md-project-head">
+        <button type="button" className="md-back" onClick={() => setDesk({ view: 'home', projectId: null })}><Icon name="chevL" size={14} />{t('灵感')}</button>
         <div className="md-project-title">
           <h1>{project.name}</h1>
-          <span>{t('{n} 条素材', { n: members.length })}</span>
-          {project.pinned ? <span className="md-project-pin">{t('置顶')}</span> : null}
+          <span>{t('{n} 个帖子', { n: list.length })}</span>
         </div>
         <div className="md-project-actions">
           <div className="md-view-toggle" role="group" aria-label={t('视图切换')}>
             <button type="button" className={mode === 'grid' ? 'is-on' : ''} aria-label={t('网格')} onClick={() => setMode('grid')}><Icon name="wall" size={15} /></button>
             <button type="button" className={mode === 'list' ? 'is-on' : ''} aria-label={t('列表')} onClick={() => setMode('list')}><Icon name="list" size={15} /></button>
           </div>
-          <button type="button" className="md-btn" onClick={() => openCapture('text')}><Icon name="plus" size={14} />{t('新增')}</button>
+          <button type="button" className="md-btn is-primary" disabled={busy} onClick={create}><Icon name="plus" size={14} />{t('新建帖子')}</button>
         </div>
       </header>
 
       <div className="md-project-tools">
         <label className="md-project-search">
           <Icon name="search" size={14} />
-          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索项目素材')} />
+          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('搜索帖子')} />
         </label>
-        <div className="md-chips">
-          {SOURCES.map(option => (
-            <button type="button" key={option.value} className={source === option.value ? 'is-on' : ''} onClick={() => setSource(option.value)}>{t(option.label)}</button>
-          ))}
-        </div>
-        <span style={{ flex: 1 }} />
-        <button type="button" className={`md-dockbar-btn ${selectMode ? 'is-on' : ''}`} onClick={() => setSelectMode(!selectMode)}>{selectMode ? t('退出多选') : t('多选')}</button>
-        {selectMode && selection.length ? (
-          <>
-            <b className="md-project-count">{t('{n} 条已选', { n: selection.length })}</b>
-            <select className="md-project-select" value="" onChange={async (event) => {
-              const target = event.target.value
-              if (!target) return
-              try {
-                await assignBulk(selection, { projectId: target, mode: 'add' })
-                clearSelection()
-                await loadDesk()
-              } catch (err) {
-                toast(err.message, { error: true })
-              }
-            }}>
-              <option value="">{t('加入项目…')}</option>
-              {projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-            </select>
-            <button type="button" className="md-btn is-small" onClick={async () => {
-              try {
-                await assignBulk(selection, { projectId, mode: 'remove' })
-                clearSelection()
-                await loadDesk()
-              } catch (err) {
-                toast(err.message, { error: true })
-              }
-            }}>{t('移出本项目')}</button>
-            <button type="button" className="md-btn is-small" onClick={() => clearSelection()}>{t('取消选择')}</button>
-          </>
-        ) : null}
       </div>
 
-      {members.length === 0 ? (
+      {list.length === 0 ? (
         <div className="md-project-empty">
-          <p>{t('这个项目还没有素材。')}</p>
-          <div className="md-project-empty-actions">
-            <button type="button" className="md-btn is-primary" onClick={() => openCapture('text')}>{t('记一条')}</button>
-            <button type="button" className="md-btn" onClick={() => setDesk({ view: 'home', focusId: null })}>{t('去灵感墙挑选')}</button>
-          </div>
+          <p>{t('这个项目还没有帖子。帖子是你自己写的稿子，把灵感关联进来当素材。')}</p>
+          <button type="button" className="md-btn is-primary" onClick={create}>{t('新建第一个帖子')}</button>
         </div>
       ) : mode === 'grid' ? (
-        <div className="md-project-grid">
-          {members.map(item => (
-            <Card key={item.id} item={item} onOpen={row => openItem(row.id)} selection={selectMode ? { active: true, selected: selection.includes(item.id), onToggle: () => toggleSelect(item.id) } : null} />
-          ))}
-        </div>
-      ) : (
-        <div className="md-project-list">
-          {members.map(item => {
-            const view = displayItem(item)
+        <div className="md-project-grid md-post-grid">
+          {list.map(post => {
+            const linked = post.inspirationIds?.length ?? 0
+            const marks = post.annotations?.length ?? 0
             return (
-              <button type="button" key={item.id} className={`md-project-row ${selection.includes(item.id) ? 'is-selected' : ''}`} onClick={() => (selectMode ? toggleSelect(item.id) : openItem(item.id))}>
-                <span className={`md-project-dot is-${view.kind}`} aria-hidden="true" />
-                <span className="md-project-row-title">{item.title || t('未命名')}</span>
-                <TagChips item={item} compact />
-                <span className="md-project-row-meta">{t(KIND_LABEL[view.kind] ?? view.kind)} · {relativeDay(item.createdAt)}</span>
-              </button>
+              <article key={post.id} className="md-post-card">
+                <button type="button" className="md-post-open" onClick={() => setDesk({ view: 'post', postId: post.id })}>
+                  <b>{post.title || t('未命名帖子')}</b>
+                  <p>{post.draft ? post.draft.slice(0, 120) : t('还没有草稿，点开开始写。')}</p>
+                  <span className="md-post-meta">
+                    <small>{linked ? t('关联 {n} 条灵感', { n: linked }) : t('未关联灵感')}</small>
+                    {marks ? <small>{t('{n} 处标注', { n: marks })}</small> : null}
+                    <small className="md-post-date">{new Date(post.updatedAt ?? post.createdAt).toLocaleDateString('zh-CN')}</small>
+                  </span>
+                </button>
+                <button type="button" className="md-post-del" aria-label={t('删除帖子')} onClick={async (event) => {
+                  event.stopPropagation()
+                  try {
+                    await postRemove(post.id)
+                    await loadDesk()
+                  } catch (err) {
+                    toast(err.message, { error: true })
+                  }
+                }}><Icon name="trash" size={12} /></button>
+              </article>
             )
           })}
         </div>
+      ) : (
+        <div className="md-project-list">
+          {list.map(post => (
+            <button type="button" key={post.id} className="md-project-row" onClick={() => setDesk({ view: 'post', postId: post.id })}>
+              <span className="md-project-dot is-note" aria-hidden="true" />
+              <span className="md-project-row-title">{post.title || t('未命名帖子')}</span>
+              <span className="md-project-row-meta">
+                {t('{n} 条灵感', { n: post.inspirationIds?.length ?? 0 })}
+                {post.annotations?.length ? ` · ${t('{n} 处标注', { n: post.annotations.length })}` : ''}
+                {' · '}{new Date(post.updatedAt ?? post.createdAt).toLocaleDateString('zh-CN')}
+              </span>
+            </button>
+          ))}
+        </div>
       )}
+    </div>
+      </div>
     </div>
   )
 }
