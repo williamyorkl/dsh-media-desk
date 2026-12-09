@@ -7,6 +7,7 @@ import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { harvest } from './harvest.js'
 import { asrStatus, transcribe } from './asr.js'
+import { ocrFiles, ocrStatus } from './ocr.js'
 
 const run = promisify(execFile)
 const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
@@ -279,6 +280,15 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
         ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings)
         : await storeLocal({ video, cover, imageFiles }, itemId, filesDir)
 
+    // 图片素材：先认出图里的文字，分析才有内容可用
+    let ocr = null
+    if (!media.video && imageFiles.length && clipSettings.ocr !== false && ocrStatus().ok) {
+      try {
+        const result = await ocrFiles(imageFiles)
+        if (result.text) ocr = { text: result.text, engine: 'vision', images: result.items.length, at: new Date().toISOString() }
+      } catch {}
+    }
+
     // 第一步（下载→压缩→上传）完成后先落一次，让视频能马上看
     const base = {
       status: 'running',
@@ -309,6 +319,7 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       status: 'done',
       stage: 'done',
       ...(transcript ? { transcript } : {}),
+      ...(ocr ? { ocr } : {}),
       ...(transcriptError ? { transcriptError } : {}),
       fetchedAt: new Date().toISOString(),
     }

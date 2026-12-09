@@ -21,7 +21,7 @@ export function segmentsOf(material, limit = 60) {
     }
     return rows
   }
-  const text = String(material.clip?.text || material.body || '').trim()
+  const text = String(material.clip?.ocr?.text || material.clip?.text || material.body || '').trim()
   if (!text) return []
   return splitSentences(text).slice(0, limit).map(chunk => ({ start: null, end: null, text: chunk }))
 }

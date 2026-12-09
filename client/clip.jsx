@@ -1,6 +1,6 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
-import { analyzeItem, assignProjects, fetchClip, loadDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
@@ -61,6 +61,7 @@ export function ClipTile({ item, open, onToggle }) {
   const [insight, setInsight] = React.useState(item.insight ?? null)
   const [analyzing, setAnalyzing] = React.useState(false)
   const [transcribing, setTranscribing] = React.useState(false)
+  const [ocrBusy, setOcrBusy] = React.useState(false)
   const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
   const [picked, setPicked] = React.useState([])
   const [pickOpen, setPickOpen] = React.useState(false)
@@ -130,6 +131,24 @@ export function ClipTile({ item, open, onToggle }) {
           <Icon name="branch" size={13} />{picked.length ? t('项目 {n}', { n: picked.length }) : t('归入项目')}
         </button>
         <span className="md-grow" />
+        {!clip?.video && (clip?.images?.length ?? 0) > 0 && !clip?.ocr && !running ? (
+          <button type="button" className="md-btn is-small" disabled={ocrBusy} onClick={async () => {
+            setOcrBusy(true)
+            try {
+              const data = await ocrItem(item.id)
+              setClip(current => ({ ...(current ?? {}), ocr: data.ocr }))
+              if (data.insight) setInsight(data.insight)
+              loadDesk().catch(() => {})
+              toast(t('图片文字已识别'))
+            } catch (err) {
+              toast(err.message, { error: true })
+            } finally {
+              setOcrBusy(false)
+            }
+          }}>
+            <Icon name="search" size={13} />{ocrBusy ? t('识别中…') : t('识别图片文字')}
+          </button>
+        ) : null}
         {clip?.video && !transcript && !running ? (
           <button type="button" className="md-btn is-small" disabled={transcribing} onClick={async () => {
             setTranscribing(true)
@@ -184,6 +203,13 @@ export function ClipTile({ item, open, onToggle }) {
           ) : null}
         </div>
       </div>
+
+      {clip?.ocr?.text ? (
+        <details className="md-clip-ocr">
+          <summary>{t('图片文字')} · {clip.ocr.text.length} {t('字')}{clip.ocr.images ? ` · ${t('{n} 张图', { n: clip.ocr.images })}` : ''}</summary>
+          <p>{clip.ocr.text}</p>
+        </details>
+      ) : null}
 
       {transcript?.segments?.length ? (
         <details className="md-clip-transcript">

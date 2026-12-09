@@ -89,7 +89,7 @@ export function analyzePrompts(item, state, limit = 5, sources = []) {
 - tags 只能从给定标签名里选，选不出就返回空数组
 - ideas 最多 4 条，要具体、和这条素材强相关
 - core 不要复述标题，说清楚「这条素材的价值在哪」`
-  const transcript = item.clip?.transcript?.text || ''
+  const transcript = item.clip?.transcript?.text || item.clip?.ocr?.text || ''
   const user = `<material>${JSON.stringify({
     title: item.title,
     text: (transcript || item.clip?.text || item.body || '').slice(0, 6000),
