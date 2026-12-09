@@ -1,7 +1,7 @@
 // 初稿生成：素材摘要、提示词、块拼接与引用换算、编辑后的区间重定位。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, rebaseRanges } from '../src/draft.js'
+import { applyParagraphRewrite, bestParagraphFor, bestSegmentFor, bestSentenceFor, composeDraft, digestOf, draftPrompt, locateQuote, rebaseRanges } from '../src/draft.js'
 
 const material = {
   id: 'm1',
@@ -113,4 +113,25 @@ test('自动关联：在素材片段里找最匹配的一句', () => {
   assert.ok(hit)
   assert.equal(hit.start, 12)
   assert.equal(bestSegmentFor('量子力学与股票期权定价', segments), null)
+})
+
+test('应用段落改写：替换区间并追加 AI 标记，引用随之重定位', () => {
+  const draft = '第一段。\n\n第二段原文。\n\n第三段。'
+  const start = draft.indexOf('第二段原文。')
+  const out = applyParagraphRewrite({
+    draft,
+    citations: [{ start, end: start + 5, inspirationId: 'm1', segmentText: 'x' }],
+    aiMarks: [],
+    start,
+    end: start + '第二段原文。'.length,
+    paragraph: '第二段重写后的完整段落。',
+    at: '2026-12-09T00:00:00.000Z',
+    question: '能拓展吗',
+    answer: '改写建议',
+  })
+  assert.equal(out.draft, '第一段。\n\n第二段重写后的完整段落。\n\n第三段。')
+  assert.equal(out.aiMarks.length, 1)
+  assert.equal(out.aiMarks[0].start, start)
+  assert.equal(out.aiMarks[0].question, '能拓展吗')
+  assert.equal(out.citations.length, 1)
 })

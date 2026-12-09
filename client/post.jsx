@@ -85,17 +85,13 @@ export function PostView() {
   React.useEffect(() => {
     if (!pendingRewrite || pendingRewrite.postId !== post?.id) return
     setDesk({ pendingRewrite: null })
-    const selection = pendingRewrite.selection
-    if (!selection || selection.end <= selection.start) {
-      toast(t('请先选中要替换的句子，再应用改写'))
-      return
-    }
+    const selection = pendingRewrite.selection ?? null
     ;(async () => {
       try {
         const result = await applyRewrite(post.id, {
-          start: selection.start,
-          end: selection.end,
-          selected: selection.text,
+          start: selection?.start ?? 0,
+          end: selection?.end ?? 0,
+          selected: selection?.text ?? '',
           replacement: pendingRewrite.text,
         })
         // 服务端已经落了库，这里只把本地状态对齐
