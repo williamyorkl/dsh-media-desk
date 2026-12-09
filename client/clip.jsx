@@ -4,6 +4,7 @@ import GridLayout from 'react-grid-layout'
 import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, PORTRAIT_RATIO, normalizeClipGrid } from '../src/layout.js'
+import { joinOcrLines } from '../src/ocr-text.js'
 import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton } from './ui.jsx'
@@ -55,11 +56,12 @@ function useClip(item) {
 function Media({ clip, running, failed, videoRef }) {
   const images = clip?.images ?? []
   if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
-  // 图文笔记：图片就是内容，直接按大图排开，不靠点开放大
+  // 图文笔记：所有图片按框排成网格，一张不落，也不放大到溢出
   if (images.length) {
-
-  return (
-      <div className="md-clip-gallery">
+    const cols = images.length >= 5 ? 3 : images.length === 1 ? 1 : 2
+    const rows = Math.ceil(images.length / cols)
+    return (
+      <div className={`md-clip-gallery ${images.length === 1 ? 'is-single' : ''}`} style={{ '--cols': cols, '--rows': rows }}>
         {images.map((row, i) => (
           <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer" title={t('查看原图 {n}', { n: i + 1 })}>
             <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
@@ -203,7 +205,7 @@ export function ClipTile({ item, open, onToggle }) {
       {clip?.ocr?.text ? (
         <details className="md-clip-ocr">
           <summary>{t('图片文字')} · {clip.ocr.text.length} {t('字')}{clip.ocr.images ? ` · ${t('{n} 张图', { n: clip.ocr.images })}` : ''}</summary>
-          <p>{clip.ocr.text}</p>
+          <p>{joinOcrLines(clip.ocr.text)}</p>
         </details>
       ) : null}
     </>

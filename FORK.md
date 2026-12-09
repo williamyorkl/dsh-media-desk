@@ -94,6 +94,8 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 布局分横屏 / 竖屏两套：`settings.layout.clipGrid`（宽高比 ≥ 1）和 `layout.clipGridPortrait`（< 1，
   按 `clip.video.w/h` → `item.media.w/h` → 第一张图的自然尺寸 判断画幅），外加 `layout.chatWidth`；
   全局共用；服务端用 `src/layout.js` 的 `normalizeClipGrid` 夹范围、丢未知模块
+- 图文笔记的原图按 `--cols/--rows` 铺成网格（2 列 × N 行，1 张时单栏 contain），整块铺满素材模块
+- 图片 OCR 的文字先 `joinOcrLines` 接回硬换行再渲染，避免变成一条竖窄条
 - 稿面宽度 < 720px 时退回上下堆叠（不启用拖拽）
 - 素材详情不再有常驻左栏（v2.13.0）：体裁/风格/一键成稿收进稿面顶栏，助手改成点顶栏图标滑出的浮层，不占布局
 
