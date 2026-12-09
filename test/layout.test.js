@@ -5,12 +5,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Settings, publicSettings } from '../src/settings.js'
-import { DEFAULT_CLIP_GRID, LAYOUT_LIMITS, clampLayoutValue, normalizeClipGrid } from '../src/layout.js'
+import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, LAYOUT_LIMITS, clampLayoutValue, normalizeClipGrid } from '../src/layout.js'
 
 test('normalizeClipGrid：补齐四个模块，坐标夹回范围，未知/重复的丢掉', () => {
   const empty = normalizeClipGrid(null)
   assert.deepEqual(empty, DEFAULT_CLIP_GRID)
   assert.notEqual(normalizeClipGrid(null), DEFAULT_CLIP_GRID, '每次返回新数组，别让设置对象被改到')
+  // 竖屏那套默认：原素材窄栏 + 逐字稿/拆解并排
+  const portrait = normalizeClipGrid(null, DEFAULT_CLIP_GRID_PORTRAIT)
+  assert.deepEqual(portrait, DEFAULT_CLIP_GRID_PORTRAIT)
+  assert.deepEqual(portrait.map(row => row.i), ['media', 'meta', 'transcript', 'insight'])
+  assert.ok(portrait[0].w < DEFAULT_CLIP_GRID[0].w, '竖屏的原素材列更窄')
+  assert.ok(portrait[3].h > DEFAULT_CLIP_GRID[3].h, '竖屏的拆解更高')
 
   const cleaned = normalizeClipGrid([
     { i: 'media', x: -3, y: -1, w: 99, h: 999 },
@@ -42,7 +48,7 @@ test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住'
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-layout-'))
   try {
     const settings = new Settings(dir)
-    assert.deepEqual((await settings.read()).layout, { chatWidth: 320, clipGrid: DEFAULT_CLIP_GRID })
+    assert.deepEqual((await settings.read()).layout, { chatWidth: 320, clipGrid: DEFAULT_CLIP_GRID, clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT })
 
     const tweaked = [
       { i: 'media', x: 0, y: 0, w: 12, h: 14 },
@@ -51,7 +57,7 @@ test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住'
       { i: 'insight', x: 0, y: 14, w: 24, h: 12 },
     ]
     await settings.update({ layout: { clipGrid: tweaked, chatWidth: 380 } })
-    assert.deepEqual(publicSettings(await settings.read()).layout, { chatWidth: 380, clipGrid: tweaked })
+    assert.deepEqual(publicSettings(await settings.read()).layout, { chatWidth: 380, clipGrid: tweaked, clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT })
 
     // 只改一条，另一条保持
     await settings.update({ layout: { chatWidth: 100 } })
@@ -60,7 +66,19 @@ test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住'
 
     await assert.rejects(settings.update({ layout: { clipGrid: 'wide' } }), /界面布局/)
     await assert.rejects(settings.update({ layout: { chatWidth: 'wide' } }), /界面比例/)
-    assert.deepEqual((await settings.read()).layout, { chatWidth: 240, clipGrid: tweaked })
+    assert.deepEqual((await settings.read()).layout.clipGrid, tweaked)
+
+    // 竖屏那套独立保存，互不影响
+    const portrait = [
+      { i: 'media', x: 0, y: 0, w: 6, h: 12 },
+      { i: 'meta', x: 0, y: 12, w: 6, h: 8 },
+      { i: 'transcript', x: 6, y: 0, w: 6, h: 20 },
+      { i: 'insight', x: 12, y: 0, w: 12, h: 20 },
+    ]
+    await settings.update({ layout: { clipGridPortrait: portrait } })
+    assert.deepEqual((await settings.read()).layout.clipGridPortrait, portrait)
+    assert.deepEqual((await settings.read()).layout.clipGrid, tweaked)
+    await assert.rejects(settings.update({ layout: { clipGridPortrait: null } }), /界面布局/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

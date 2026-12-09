@@ -210,7 +210,7 @@ function Desk() {
           {ready ? <ModelButton /> : null}
           {ready ? <UpdateBadge /> : null}
           <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
-          <span className="md-plug-ver" title="插件版本">v2.13.0</span>
+          <span className="md-plug-ver" title="插件版本">v2.14.0</span>
           {showDock ? null : <button type="button" className="md-open-dock" onClick={() => setDesk({ dockOpen: true })}><Icon name="chat" size={15} />{t('助手')}</button>}
         </header>
         <main className="md-content" key={view}>

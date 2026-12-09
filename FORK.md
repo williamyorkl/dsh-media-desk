@@ -91,7 +91,8 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - **`react-dom` 必须 alias 到 `client/shims/react-dom.js`**：RGL 会 import `flushSync`，
   react-draggable 在传了 `nodeRef` 时不会用 `findDOMNode`；alias 掉就不会打进第二份 ReactDOM
   （打包配置在 `scripts/build.mjs`）
-- 布局存在 `settings.layout.clipGrid`（四个模块的 x/y/w/h）和 `settings.layout.chatWidth`，
+- 布局分横屏 / 竖屏两套：`settings.layout.clipGrid`（宽高比 ≥ 1）和 `layout.clipGridPortrait`（< 1，
+  按 `clip.video.w/h` → `item.media.w/h` → 第一张图的自然尺寸 判断画幅），外加 `layout.chatWidth`；
   全局共用；服务端用 `src/layout.js` 的 `normalizeClipGrid` 夹范围、丢未知模块
 - 稿面宽度 < 720px 时退回上下堆叠（不启用拖拽）
 - 素材详情不再有常驻左栏（v2.13.0）：体裁/风格/一键成稿收进稿面顶栏，助手改成点顶栏图标滑出的浮层，不占布局
