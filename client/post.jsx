@@ -50,6 +50,44 @@ export function PostView() {
     setCites(post?.citations ?? [])
   }, [post?.id])
 
+  // 助手上下文跟着帖子走：只保留这个帖子的线程
+  React.useEffect(() => {
+    if (!post?.id) return undefined
+    setDesk({ chatScope: { postId: post.id, selection: null } })
+    return () => setDesk({ chatScope: null })
+  }, [post?.id])
+
+  // 助手给出的改写 → 替换草稿里选中的句子
+  const pendingRewrite = useDesk(s => s.pendingRewrite)
+  React.useEffect(() => {
+    if (!pendingRewrite || pendingRewrite.postId !== post?.id) return
+    setDesk({ pendingRewrite: null })
+    const selection = pendingRewrite.selection
+    if (!selection || selection.end <= selection.start) {
+      toast(t('请先选中要替换的句子，再应用改写'))
+      return
+    }
+    let start = selection.start
+    let end = selection.end
+    const quote = String(selection.text || '')
+    if (quote && draft.slice(start, end) !== quote) {
+      const located = locateQuote(draft, quote)
+      if (!located) {
+        toast(t('找不到原来选中的句子，可能已经改过了'))
+        return
+      }
+      start = located.start
+      end = located.end
+    }
+    const next = draft.slice(0, start) + pendingRewrite.text + draft.slice(end)
+    const rebased = rebaseRanges(draft, next, cites)
+    setDraft(next)
+    setCites(rebased)
+    postUpdate(post.id, { draft: next, citations: rebased }).then(() => loadDesk()).catch(() => {})
+    toast(t('已应用到选中句子'))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingRewrite])
+
   // 高亮层要和 textarea 的排版完全对齐：同宽、同滚动
   const syncMarks = React.useCallback(() => {
     const area = areaRef.current
@@ -142,6 +180,8 @@ export function PostView() {
     }
     placeMenu(picked.end)
     setMenuSource(null)
+    // 让助手知道当前选中的是哪一句
+    setDesk({ chatScope: { postId: post.id, selection: { start: picked.start, end: picked.end, text: picked.text } } })
   }
 
   const autoLink = async (item) => {
@@ -381,6 +421,17 @@ export function PostView() {
                   </div>
                 ) : (
                   <div className="md-sel-menu-list">
+                    <button type="button" className="md-sel-menu-ask" onClick={() => {
+                      setMenu(null)
+                      setDesk({
+                        chatScope: { postId: post.id, selection: { start: sel.start, end: sel.end, text: sel.text } },
+                        chatQuote: { label: t('草稿选段'), text: sel.text },
+                        dockOpen: true,
+                        pendingAsk: t('我选中了草稿里的这句：「{quote}」。1）它能不能和已关联的灵感建立引用关系？2）这句还能引出哪些拓展或引入点？如果值得改，给一版可直接替换的改写。', { quote: sel.text }),
+                      })
+                    }}>
+                      <Icon name="spark" size={12} />{t('问助手：能引什么、能拓展什么')}
+                    </button>
                     {refs.length ? refs.map(item => (
                       <div key={item.id} className="md-sel-menu-item">
                         <button type="button" className="md-sel-menu-pick" onClick={() => setMenuSource(item.id)}>

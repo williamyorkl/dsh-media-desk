@@ -7,7 +7,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
-  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
+  view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
   live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()
@@ -298,9 +298,30 @@ function runActions(actions) {
 }
 
 export async function sendChat(text) {
-  const { chatQuote: quote, focusId } = snapshot
+  const { chatQuote: quote, focusId, chatScope } = snapshot
   // 选中的段落或某一镜，随消息一起交给模型
   const message = quote ? (quote.text ? t('关于{label}「{quote}」：{text}', { label: quote.label, quote: quote.text, text }) : t('关于{label}：{text}', { label: quote.label, text })) : text
+
+  // 帖子内对话：只走这个帖子的线程，追加到 post.chat
+  if (chatScope?.postId) {
+    const postId = chatScope.postId
+    const selection = chatScope.selection ?? null
+    setDesk(s => ({
+      thinking: true,
+      chatQuote: null,
+      state: { ...s.state, posts: (s.state.posts ?? []).map(row => (row.id === postId ? { ...row, chat: [...(row.chat ?? []), { id: `tmp_${Date.now()}`, role: 'user', text: message }] } : row)) },
+    }))
+    try {
+      const data = await request('chat', { message, postId, selection })
+      setDesk({ state: data.state, modelOk: data.modelOk, modelError: data.modelError })
+    } catch (err) {
+      report(err)
+      await loadDesk()
+    } finally {
+      setDesk({ thinking: false })
+    }
+    return
+  }
   setDesk(s => ({
     thinking: true,
     chatQuote: null,

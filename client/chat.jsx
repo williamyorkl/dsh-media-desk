@@ -1,6 +1,6 @@
 // 侧边对话：一句话改一切。解析和执行都在 Host，这里只负责展示回执。
 import React from 'react'
-import { clearChat, openItem, sendChat, setDesk, undo, useDesk } from './desk.js'
+import { clearChat, getDesk, openItem, sendChat, setDesk, undo, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Icon, IconButton } from './ui.jsx'
 
@@ -22,11 +22,24 @@ function Receipt({ receipt }) {
   )
 }
 
-function Message({ message, canUndoThis }) {
+function Message({ message, canUndoThis, onApply }) {
   if (message.role === 'user') return <div className="md-msg is-user">{message.text}</div>
+  const parts = String(message.text || '').split(/【改写】([\s\S]*?)【\/改写】/)
   return (
     <div className="md-msg is-bot">
-      <p>{message.text}</p>
+      {parts.map((part, index) => {
+        const body = part.trim()
+        if (!body) return null
+        if (index % 2 === 1) {
+          return (
+            <div className="md-msg-rewrite" key={index}>
+              <p>{body}</p>
+              {onApply ? <button type="button" className="md-btn is-small" onClick={() => onApply(body)}>{t('应用到选中句子')}</button> : null}
+            </div>
+          )
+        }
+        return <p key={index}>{body}</p>
+      })}
       {message.receipts?.map((receipt, index) => <Receipt key={index} receipt={receipt} />)}
       {message.errors?.map((error, index) => <p key={index} className="md-msg-error">{error}</p>)}
       {message.notice ? <p className="md-msg-note">{message.notice}</p> : null}
@@ -40,8 +53,10 @@ function Message({ message, canUndoThis }) {
 
 /** 对话面板：首页的助手和成稿工作区共用。每条灵感有自己的对话。 */
 export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, disabled = false, intro = true }) {
+  const scope = useDesk(s => s.chatScope)
+  const scopedPost = useDesk(s => (s.chatScope?.postId ? (s.state?.posts ?? []).find(row => row.id === s.chatScope.postId) : null))
   const all = useDesk(s => s.state.chat)
-  const chat = React.useMemo(() => all.filter(m => (m.itemId ?? null) === (itemId ?? null)), [all, itemId])
+  const chat = React.useMemo(() => (scope?.postId ? (scopedPost?.chat ?? []) : all.filter(m => (m.itemId ?? null) === (itemId ?? null))), [scope, scopedPost, all, itemId])
   const thinking = useDesk(s => s.thinking)
   const quote = useDesk(s => s.chatQuote)
   const [text, setText] = React.useState('')
@@ -67,6 +82,16 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
     setText('')
     sendChat(message)
   }
+  // 从选中句点「问助手」时，自动把问题发出去
+  React.useEffect(() => {
+    if (!scope?.postId) return
+    const ask = getDesk().pendingAsk
+    if (!ask) return
+    setDesk({ pendingAsk: null })
+    send(ask)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scope?.postId, scope?.selection?.text])
+
   const lastBot = [...chat].reverse().find(m => m.role === 'assistant')
 
   return (
@@ -79,7 +104,14 @@ export function ChatPanel({ itemId, head, top = null, suggestions, placeholder, 
             <h3>{t('说一句话，')}<br />{t('剩下的我来补全。')}</h3>
             <p>{t('选题、灵感、内容、排期、风格和写作标准，都可以直接说。每一步都能撤销。')}</p>
           </div>
-        ) : chat.map(message => <Message key={message.id} message={message} canUndoThis={message === lastBot && message.undoable} />)}
+        ) : chat.map(message => (
+        <Message
+          key={message.id}
+          message={message}
+          canUndoThis={message === lastBot && message.undoable}
+          onApply={scope?.postId && message.role === 'assistant' ? (text) => setDesk({ pendingRewrite: { postId: scope.postId, text, selection: scope.selection ?? null } }) : null}
+        />
+      ))}
         {thinking ? <div className="md-msg is-bot"><span className="md-shimmer">{t('正在处理……')}</span></div> : null}
       </div>
       {suggestions?.length ? (
