@@ -43,6 +43,7 @@ export function PostView() {
   const [autoBusy, setAutoBusy] = React.useState(null)
   const marksRef = React.useRef(null)
   const mirrorRef = React.useRef(null)
+  const wrapRef = React.useRef(null)
   const [busy, setBusy] = React.useState(false)
   const areaRef = React.useRef(null)
   const timer = React.useRef(null)
@@ -53,6 +54,23 @@ export function PostView() {
     setCites(post?.citations ?? [])
     setFontSize(post?.fontSize ?? 15)
     setAiMarks(post?.aiMarks ?? [])
+  }, [post?.id])
+
+  // 输入后 900ms 存一次；失焦再兜一次
+  const queueSave = (patch) => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      postUpdate(post.id, patch).then(() => loadDesk()).catch(() => {})
+    }, 900)
+  }
+  const flush = () => {
+    clearTimeout(timer.current)
+    postUpdate(post.id, { title, draft, citations: cites, aiMarks }).then(() => loadDesk()).catch(() => {})
+  }
+  React.useEffect(() => () => {
+    clearTimeout(timer.current)
+    if (post?.id) postUpdate(post.id, { title, draft, citations: cites, aiMarks }).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [post?.id])
 
   // 助手上下文跟着帖子走：只保留这个帖子的线程
