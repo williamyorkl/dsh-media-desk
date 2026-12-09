@@ -195,6 +195,10 @@ export function postLink(id, inspirationIds) {
   return request('post', { action: 'link', id, inspirationIds })
 }
 
+export function autolinkItem(postId, itemId, quote) {
+  return request('autolink', { postId, itemId, quote })
+}
+
 export function generateDraft(id) {
   return request('draft', { id })
 }
