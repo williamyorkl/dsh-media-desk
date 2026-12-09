@@ -281,3 +281,56 @@ export function applyRewritePrompt({ paragraph, selected, replacement, prev = ''
 export function normalizeParagraph(parsed) {
   return String(parsed?.paragraph ?? '').replace(/^\n+|\n+$/g, '').trim()
 }
+
+/** 按空行/换行切出自然段及其区间。 */
+export function paragraphList(text) {
+  const body = String(text ?? '')
+  const list = []
+  let start = 0
+  for (let i = 0; i < body.length; i += 1) {
+    if (body[i] !== '\n') continue
+    const chunk = body.slice(start, i)
+    if (chunk.trim()) list.push({ start, end: i, text: chunk })
+    start = i + 1
+  }
+  if (start < body.length) {
+    const chunk = body.slice(start)
+    if (chunk.trim()) list.push({ start, end: body.length, text: chunk })
+  }
+  return list
+}
+
+/** 没有选区时，找和改写文本最相近的段落作为替换目标。 */
+export function bestParagraphFor(text, target) {
+  const wanted = gramsOf(target)
+  if (!wanted.size) return null
+  let best = null
+  for (const paragraph of paragraphList(text)) {
+    const own = gramsOf(paragraph.text)
+    if (!own.size) continue
+    let hit = 0
+    for (const gram of own) if (wanted.has(gram)) hit += 1
+    const score = hit / Math.sqrt(own.size)
+    if (!best || score > best.score) best = { ...paragraph, score }
+  }
+  return best && best.score >= 0.18 ? best : null
+}
+
+/** 应用段落改写：替换区间、重定位引用与已有 AI 标记、追加这次讨论的标记。 */
+export function applyParagraphRewrite({ draft, citations = [], aiMarks = [], start, end, paragraph, at, question = '', answer = '' }) {
+  const next = String(draft ?? '').slice(0, start) + paragraph + String(draft ?? '').slice(end)
+  return {
+    draft: next,
+    citations: rebaseRanges(String(draft ?? ''), next, citations),
+    aiMarks: [
+      ...rebaseRanges(String(draft ?? ''), next, aiMarks),
+      {
+        start,
+        end: start + paragraph.length,
+        at,
+        question: String(question || '').slice(0, 200),
+        answer: String(answer || '').slice(0, 400),
+      },
+    ],
+  }
+}

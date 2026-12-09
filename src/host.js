@@ -18,7 +18,7 @@ import { transcribe } from './asr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
-import { applyRewritePrompt, composeDraft, digestOf, draftPrompt, normalizeParagraph, paragraphBounds, rebaseRanges } from './draft.js'
+import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, normalizeParagraph, paragraphBounds } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { applyRevision, Producer } from './produce.js'
@@ -398,7 +398,15 @@ async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
   const draft = String(post.draft || '')
-  const bounds = paragraphBounds(draft, start, end)
+  // 没有选区时按改写文本找最像的段落，避免「点了没反应」
+  let from = Number(start)
+  let to = Number(end)
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+    const guess = bestParagraphFor(draft, replacement)
+    from = guess ? guess.start : 0
+    to = guess ? guess.end : 0
+  }
+  const bounds = paragraphBounds(draft, from, to)
   const prevBounds = paragraphBounds(draft, Math.max(0, bounds.start - 1), Math.max(0, bounds.start - 1))
   const nextBounds = paragraphBounds(draft, Math.min(draft.length, bounds.end + 1), Math.min(draft.length, bounds.end + 1))
   let paragraph = bounds.text
@@ -417,25 +425,28 @@ async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected
     if (rewritten) paragraph = rewritten
   } catch {
     // 模型失败时退回「只替换选中的句子」，至少不阻断
-    paragraph = draft.slice(bounds.start, start) + String(replacement || '') + draft.slice(end, bounds.end)
+    paragraph = draft.slice(bounds.start, from) + String(replacement || '') + draft.slice(to, bounds.end)
   }
   // 一次性落库：替换段落、重定位引用/AI 标记、追加这次讨论的标记
   const now = new Date().toISOString()
-  const nextDraft = draft.slice(0, bounds.start) + paragraph + draft.slice(bounds.end)
   const nextState = await store.mutate(tr('应用改写'), (postState) => {
     const row = (postState.posts ?? []).find(entry => entry.id === postId)
     if (!row) return postState
     const question = [...(row.chat ?? [])].reverse().find(message => message.role === 'user')?.text ?? ''
-    const mark = {
+    const applied = applyParagraphRewrite({
+      draft,
+      citations: row.citations ?? [],
+      aiMarks: row.aiMarks ?? [],
       start: bounds.start,
-      end: bounds.start + paragraph.length,
+      end: bounds.end,
+      paragraph,
       at: now,
-      question: String(question).slice(0, 200),
-      answer: String(replacement || '').slice(0, 400),
-    }
-    row.draft = nextDraft
-    row.citations = rebaseRanges(draft, nextDraft, row.citations ?? [])
-    row.aiMarks = [...rebaseRanges(draft, nextDraft, row.aiMarks ?? []), mark]
+      question,
+      answer: String(replacement || ''),
+    })
+    row.draft = applied.draft
+    row.citations = applied.citations
+    row.aiMarks = applied.aiMarks
     row.updatedAt = now
     return postState
   })
