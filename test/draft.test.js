@@ -26,23 +26,35 @@ test('提示词：编号素材、要求 JSON 与出处', () => {
   assert.match(user, /source/)
 })
 
-test('块拼接：按段落累加偏移，出处换算成字符区间', () => {
+test('块拼接：只标引用的短句，整段引用被丢弃', () => {
   const materials = [digestOf(material)]
   const out = composeDraft({
     title: '标题',
     blocks: [
-      { text: '第一段正文。', source: { m: 1, from: 10, to: 20 } },
-      { text: '第二段没有出处。', source: null },
-      { text: '第三段正文。', source: { m: 1, from: 20, to: 30 } },
+      {
+        text: '莱顿画下《册封仪式》的时候，中世纪已经结束了几百年。这提示我们，怀旧常常滞后于事实。',
+        quotes: [{ text: '中世纪已经结束了几百年', source: { m: 1, from: 10, to: 20 } }],
+      },
+      { text: '第二段没有引用。' },
     ],
   }, materials)
-  assert.equal(out.text, '第一段正文。\n\n第二段没有出处。\n\n第三段正文。')
-  assert.equal(out.citations.length, 2)
-  assert.deepEqual(out.citations[0].start, 0)
-  assert.equal(out.citations[0].end, 6)
+  assert.equal(out.text, '莱顿画下《册封仪式》的时候，中世纪已经结束了几百年。这提示我们，怀旧常常滞后于事实。\n\n第二段没有引用。')
+  assert.equal(out.citations.length, 1)
+  assert.equal(out.citations[0].start, 14)
+  assert.equal(out.citations[0].end, 14 + 11)
   assert.equal(out.citations[0].segmentText, '第一句。')
-  assert.equal(out.citations[1].start, 6 + 2 + 8 + 2)
-  assert.equal(out.title, '标题')
+
+  const whole = composeDraft({
+    blocks: [{ text: '很短的整段引用。', quotes: [{ text: '很短的整段引用。', source: { m: 1, from: 10, to: 20 } }] }],
+  }, materials)
+  assert.equal(whole.citations.length, 0)
+})
+
+test('引用片段不是原文子串时不标', () => {
+  const out = composeDraft({
+    blocks: [{ text: '正文里没有这句话。', quotes: [{ text: '素材里的原句', source: { m: 1, from: 10, to: 20 } }] }],
+  }, [digestOf(material)])
+  assert.equal(out.citations.length, 0)
 })
 
 test('无效出处被丢弃', () => {

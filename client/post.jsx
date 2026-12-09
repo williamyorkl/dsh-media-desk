@@ -33,6 +33,7 @@ export function PostView() {
   const [sel, setSel] = React.useState({ start: 0, end: 0, text: '' })
   const [cites, setCites] = React.useState(post?.citations ?? [])
   const [genBusy, setGenBusy] = React.useState(false)
+  const [confirmGen, setConfirmGen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const marksRef = React.useRef(null)
   const [busy, setBusy] = React.useState(false)
@@ -269,8 +270,17 @@ export function PostView() {
                   <div className="md-post-suggest">
                     <b>{t('梳理并生成初稿')}</b>
                     <p>{t('读这 {n} 条灵感，提炼线索，生成一篇可编辑的初稿。', { n: refs.length })}</p>
-                    <button type="button" className="md-btn is-primary is-small" disabled={!refs.length || genBusy} onClick={runGenerate}>
-                      {genBusy ? t('正在梳理…') : t('生成初稿')}
+                    <button type="button" className="md-btn is-primary is-small" disabled={!refs.length || genBusy} onClick={() => {
+                      // 已经有草稿时，先确认再覆盖
+                      if (draft.trim() && !confirmGen) {
+                        setConfirmGen(true)
+                        setTimeout(() => setConfirmGen(false), 4000)
+                        return
+                      }
+                      setConfirmGen(false)
+                      runGenerate()
+                    }}>
+                      {genBusy ? t('正在梳理…') : confirmGen ? t('确认覆盖当前草稿') : draft.trim() ? t('重新生成初稿') : t('生成初稿')}
                     </button>
                   </div>
                   {refs.map(item => {

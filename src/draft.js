@@ -39,10 +39,13 @@ export function draftPrompt(post, materials) {
     kind: material.kind,
     segments: material.segments.map(seg => ({ t: seg.start === null ? null : Math.round(seg.start), text: seg.text })),
   })))}</materials>
-输出 JSON：{"title":"可选的新标题","blocks":[{"text":"一段正文","source":{"m":1,"from":23,"to":31}}]}
+输出 JSON：{"title":"可选的新标题","blocks":[{"text":"一段正文","quotes":[{"text":"正文里引用素材原话的精确片段","source":{"m":1,"from":23,"to":31}}]}]}
 规则：
 - blocks 5–10 段，合计 800–1200 字；不要小标题、不要列表符号
-- source 只能引用上面给出的素材编号和秒数；有可靠出处就填，没有就写 null
+- quotes 是可选的，只标真正引用/转述素材原话的**短句**：必须是 text 的连续子串，
+  20–60 字，一段最多 1 处，全文 3–6 处、最多不超过 8 处
+- 不要整段引用；纯观点归纳、自己的判断、过渡句、总结都不标
+- source 只能引用上面给出的素材编号和秒数；拿不准就不标
 - 不要编造素材里没有的事实、数字、人名；可以组织、衔接、下判断
 - 中文输出，不要解释`
   return { system, user }
@@ -57,15 +60,27 @@ export function composeDraft(parsed, materials) {
   for (const block of blocks) {
     const body = String(block?.text ?? '').trim()
     if (!body) continue
-    const source = block?.source
-    const material = source ? materials[Number(source.m) - 1] : null
-    const from = Number(source?.from)
-    const to = Number(source?.to)
-    if (material && Number.isFinite(from) && Number.isFinite(to) && to >= from) {
+    const quotes = Array.isArray(block?.quotes) ? block.quotes : []
+    for (const quote of quotes.slice(0, 2)) {
+      const snippet = String(quote?.text ?? '').trim()
+      if (snippet.length < 6 || snippet.length > 120) continue
+      // 只接受段落的连续子串，且不超过段落一半，避免整段糊成高亮
+      const index = body.indexOf(snippet)
+      if (index < 0) continue
+      if (snippet.length > 80) continue
+      if (snippet.length >= body.length * 0.9) continue
+      const source = quote?.source
+      const material = source ? materials[Number(source.m) - 1] : null
+      const from = Number(source?.from)
+      const to = Number(source?.to)
+      if (!material || !Number.isFinite(from) || !Number.isFinite(to) || to < from) continue
+      const start = offset + index
+      const end = start + snippet.length
+      if (citations.some(range => range.start < end && range.end > start)) continue
       const hit = material.segments.filter(seg => seg.start !== null && seg.end !== null && seg.end > from && seg.start < to)
       citations.push({
-        start: offset,
-        end: offset + body.length,
+        start,
+        end,
         inspirationId: material.id,
         segmentStart: from,
         segmentEnd: to,
