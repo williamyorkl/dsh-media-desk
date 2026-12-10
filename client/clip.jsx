@@ -1,7 +1,7 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
 import GridLayout from 'react-grid-layout'
-import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, PORTRAIT_RATIO, normalizeClipGrid } from '../src/layout.js'
 import { joinOcrLines } from '../src/ocr-text.js'
@@ -53,7 +53,7 @@ function useClip(item) {
   return [clip, setClip]
 }
 
-function Media({ clip, running, failed, videoRef, onRetry }) {
+function Media({ clip, running, failed, videoRef, onRetry, onOpenImage }) {
   const images = clip?.images ?? []
   // 公众号文章：正文和配图按原文顺序排下来
   if (clip?.article?.blocks?.length) {
@@ -66,7 +66,11 @@ function Media({ clip, running, failed, videoRef, onRetry }) {
           </p>
         ) : null}
         {blocks.map((block, i) => block.type === 'image'
-          ? <img key={i} src={block.src} alt={t('原文配图')} loading="lazy" />
+          ? (
+            <button type="button" key={i} className="md-clip-article-img" title={t('点击看大图')} onClick={() => onOpenImage?.(block.src)}>
+              <img src={block.src} alt={t('原文配图')} loading="lazy" />
+            </button>
+          )
           : <p key={i}>{block.text}</p>)}
       </article>
     )
@@ -211,6 +215,8 @@ export function ClipTile({ item, open, onToggle }) {
   }
 
   const hasTranscript = Boolean(transcript?.segments?.length)
+  // 原文配图：点开看大图（弹窗挂在根节点，不受格子 transform 的包含块影响）
+  const articleImages = React.useMemo(() => (clip?.article?.blocks ?? []).filter(block => block.type === 'image').map(block => block.src), [clip?.article])
   const rerunClip = React.useCallback(() => {
     setClip(row => ({ ...(row ?? {}), status: 'running' }))
     startClip(item.id).then(() => loadDesk().catch(() => {})).catch(err => toast(err.message, { error: true }))
@@ -218,7 +224,8 @@ export function ClipTile({ item, open, onToggle }) {
 
   const mediaBody = (
     <div className="md-clip-card-media">
-      <Media clip={clip} running={running} failed={failed} videoRef={videoRef} onRetry={rerunClip} />
+      <Media clip={clip} running={running} failed={failed} videoRef={videoRef} onRetry={rerunClip}
+        onOpenImage={src => { const index = articleImages.indexOf(src); if (index >= 0) setDesk({ lightbox: { images: articleImages, index } }) }} />
     </div>
   )
 
@@ -448,6 +455,7 @@ export function ClipTile({ item, open, onToggle }) {
           <div className="md-clip-stack">{modules.map(card)}</div>
         )}
       </div>
+
     </>
   )
 }

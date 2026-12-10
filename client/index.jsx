@@ -210,7 +210,7 @@ function Desk() {
           {ready ? <ModelButton /> : null}
           {ready ? <UpdateBadge /> : null}
           <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
-          <span className="md-plug-ver" title="插件版本">v2.21.0</span>
+          <span className="md-plug-ver" title="插件版本">v2.22.0</span>
           {showDock ? null : <button type="button" className="md-open-dock" onClick={() => setDesk({ dockOpen: true })}><Icon name="chat" size={15} />{t('助手')}</button>}
         </header>
         <main className="md-content" key={view}>
@@ -220,12 +220,60 @@ function Desk() {
         </main>
         {ready ? <Studio /> : null}
       </div>
+      <Lightbox />
       {ready && showDock ? <ChatDock /> : null}
       {ready ? <CaptureDialog /> : null}
       <FormDialog />
       {ready ? <SettingsDialog /> : null}
       {ready ? <ModelPicker /> : null}
       <Toast />
+    </div>
+  )
+}
+
+/** 原文配图的大图弹窗：占视窗 80%，点图在「适应窗口」和「原始大小」之间切换。 */
+function Lightbox() {
+  const box = useDesk(s => s.lightbox)
+  const [zoom, setZoom] = React.useState(false)
+  const images = box?.images ?? []
+  const index = Math.max(0, Math.min(box?.index ?? 0, images.length - 1))
+  const src = images[index]
+  React.useEffect(() => { setZoom(false) }, [index, box])
+  React.useEffect(() => {
+    if (!box) return undefined
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setDesk({ lightbox: null })
+        return
+      }
+      if (event.key === 'ArrowRight' && index < images.length - 1) setDesk({ lightbox: { images, index: index + 1 } })
+      if (event.key === 'ArrowLeft' && index > 0) setDesk({ lightbox: { images, index: index - 1 } })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [box, index, images])
+  if (!box || !src) return null
+  return (
+    <div className="md-lightbox" role="dialog" aria-modal="true" aria-label={t('原文配图 {n}', { n: index + 1 })}
+      onClick={event => { if (event.target === event.currentTarget) setDesk({ lightbox: null }) }}>
+      <div className="md-lightbox-card">
+        <div className={`md-lightbox-stage ${zoom ? 'is-zoomed' : ''}`} onClick={() => setZoom(value => !value)}
+          title={zoom ? t('缩回适应窗口') : t('按原始大小查看')}>
+          <img src={src} alt={t('原文配图 {n}', { n: index + 1 })} />
+        </div>
+        <footer className="md-lightbox-bar">
+          <span className="md-lightbox-count">{index + 1} / {images.length}</span>
+          <span className="md-lightbox-hint">{zoom ? t('再点一下缩回') : t('点图片按原始大小看')}</span>
+          <span style={{ flex: 1 }} />
+          <IconButton icon="chevL" label={t('上一张')} disabled={index === 0} onClick={() => setDesk({ lightbox: { images, index: index - 1 } })} />
+          <IconButton icon="chevR" label={t('下一张')} disabled={index === images.length - 1} onClick={() => setDesk({ lightbox: { images, index: index + 1 } })} />
+          <IconButton icon={zoom ? 'zoomOut' : 'zoomIn'} label={zoom ? t('缩回适应窗口') : t('按原始大小查看')} onClick={() => setZoom(value => !value)} />
+          <a className="md-pill" href={src} download target="_blank" rel="noreferrer"><Icon name="save" size={13} />{t('下载')}</a>
+          <IconButton icon="close" label={t('关闭')} onClick={() => setDesk({ lightbox: null })} />
+        </footer>
+      </div>
     </div>
   )
 }

@@ -539,7 +539,7 @@ export function Studio() {
     if (!id) return undefined
     const onKey = (event) => {
       // 有格子放大或大图打开时，Esc 只收回它们
-      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('.md-tile.is-open,.md-viewer') && !/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) closeItem()
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('.md-tile.is-open,.md-viewer,.md-lightbox') && !/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) closeItem()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
