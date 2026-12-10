@@ -108,6 +108,19 @@ async function ytInfo(url, cookiesFile) {
   }
 }
 
+/** 图片宽高：有了它界面才能先占位，图加载完不会把正文顶得跳一下。 */
+async function imageSize(file) {
+  try {
+    const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', file])
+    const stream = JSON.parse(stdout || '{}').streams?.[0] ?? {}
+    const w = Number(stream.width) || 0
+    const h = Number(stream.height) || 0
+    return w && h ? { w, h } : {}
+  } catch {
+    return {}
+  }
+}
+
 /** 下载公众号正文里的配图（顺序即原文顺序）。 */
 async function downloadArticleImages(urls, dir) {
   const downloaded = []
@@ -122,7 +135,8 @@ async function downloadArticleImages(urls, dir) {
       const ext = type.includes('png') ? '.png' : type.includes('webp') ? '.webp' : type.includes('gif') ? '.gif' : '.jpg'
       const file = join(dir, `article-${index + 1}${ext}`)
       await writeFile(file, Buffer.from(await res.arrayBuffer()))
-      downloaded.push({ url, file })
+      const size = await imageSize(file)
+      downloaded.push({ url, file, ...size })
     } catch {}
   }
   return downloaded
@@ -245,7 +259,9 @@ async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, ma
   if (cover) result.video = { ...(result.video ?? {}), poster: await qiniuUpload(cover, clipObjectKey(clipSettings.prefix, `${itemId}-cover`, '.jpg'), clipSettings) }
   result.images = []
   for (const [index, file] of (imageFiles ?? []).slice(0, maxImages).entries()) {
-    result.images.push({ src: await qiniuUpload(file, clipObjectKey(clipSettings.prefix, `${itemId}-${index + 1}`, extname(file) || '.jpg'), clipSettings) })
+    const src = await qiniuUpload(file, clipObjectKey(clipSettings.prefix, `${itemId}-${index + 1}`, extname(file) || '.jpg'), clipSettings)
+    const size = await imageSize(file)
+    result.images.push({ src, ...size })
   }
   return result
 }
@@ -322,11 +338,12 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
     // 公众号：正文块里的图片换成上传后的地址，顺序和原文一致
     let articleBlocks = null
     if (article) {
-      const uploaded = new Map(articleFiles.map((row, index) => [row.url, stored.images?.[index]?.src]))
+      const uploaded = new Map(articleFiles.map((row, index) => [row.url, { src: stored.images?.[index]?.src, w: row.w, h: row.h }]))
       articleBlocks = article.blocks.flatMap(block => {
         if (block.type !== 'image') return [block]
-        const src = uploaded.get(block.src)
-        return src ? [{ type: 'image', src }] : []
+        const hit = uploaded.get(block.src)
+        if (!hit?.src) return []
+        return [{ type: 'image', src: hit.src, ...(hit.w && hit.h ? { w: hit.w, h: hit.h } : {}) }]
       })
     }
     const base = {
