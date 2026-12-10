@@ -1,6 +1,7 @@
 // 设置：开放接入的生图模型和保存位置。
 import React from 'react'
-import { loadDesk, saveSettings, setDesk, tagAdd, tagRemove, testImage, useDesk } from './desk.js'
+import { loadDesk, resetLayout, saveLayout, saveSettings, setDesk, tagAdd, tagRemove, testImage, useDesk } from './desk.js'
+import { LAYOUT_DEFAULTS, LAYOUT_META } from '../src/layout.js'
 import { t, useLang } from './i18n.js'
 import { updateUrl, useVersionInfo } from './version.js'
 import { Dialog, Icon } from './ui.jsx'
@@ -28,6 +29,83 @@ const LANGUAGES = [
   { value: 'en', label: () => 'English' },
 ]
 
+const MODULE_LABEL = { media: '原素材', meta: '标题与正文', transcript: '逐字稿', insight: '灵感拆解' }
+
+/**
+ * 素材排版：按媒体分开的几套网格，和前台拖动共用同一份数据（存在库里）。
+ */
+export function LayoutDialog({ onClose }) {
+  const layouts = useDesk(s => s.state?.layouts)
+  const [drafts, setDrafts] = React.useState(() => JSON.parse(JSON.stringify(layouts ?? LAYOUT_DEFAULTS)))
+  const [busy, setBusy] = React.useState(false)
+  const [saved, setSaved] = React.useState(false)
+  const rowsOf = id => drafts?.[id] ?? LAYOUT_DEFAULTS[id]
+  const edit = (id, moduleIndex, key, value) => setDrafts(current => {
+    const rows = (current?.[id] ?? LAYOUT_DEFAULTS[id]).map(row => ({ ...row }))
+    rows[moduleIndex] = { ...rows[moduleIndex], [key]: Number(value) || 0 }
+    return { ...current, [id]: rows }
+  })
+  const save = async () => {
+    setBusy(true)
+    try {
+      for (const meta of LAYOUT_META) {
+        if (JSON.stringify(rowsOf(meta.id)) === JSON.stringify(layouts?.[meta.id])) continue
+        const data = await saveLayout(meta.id, rowsOf(meta.id))
+        if (data?.state) setDesk({ state: data.state })
+      }
+      setSaved(true)
+      setTimeout(() => setSaved(false), 1600)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const restore = async (id) => {
+    setDrafts(current => ({ ...current, [id]: LAYOUT_DEFAULTS[id].map(row => ({ ...row })) }))
+    const data = await resetLayout(id)
+    if (data?.state) setDesk({ state: data.state })
+  }
+  return (
+    <Dialog title={t('素材排版')} onClose={onClose} width={760}>
+      <div className="md-form">
+        <p className="md-muted">{t('这里改的是每类媒体在素材详情里的默认排版（24 列网格）。前台拖完也会写回这里，两处永远是同一份。')}</p>
+        {LAYOUT_META.map(meta => (
+          <section key={meta.id} className="md-layout-profile">
+            <header>
+              <b>{t(meta.label)}</b>
+              <small>{t(meta.hint)}</small>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="md-btn is-small" onClick={() => restore(meta.id)}>{t('恢复默认')}</button>
+            </header>
+            <div className="md-layout-table">
+              <span className="md-layout-th" />
+              <span className="md-layout-th">{t('列 x')}</span>
+              <span className="md-layout-th">{t('行 y')}</span>
+              <span className="md-layout-th">{t('宽 w')}</span>
+              <span className="md-layout-th">{t('高 h')}</span>
+              {rowsOf(meta.id).map((row, moduleIndex) => (
+                <React.Fragment key={row.i}>
+                  <span className="md-layout-name">{t(MODULE_LABEL[row.i] ?? row.i)}</span>
+                  {['x', 'y', 'w', 'h'].map(key => (
+                    <input key={key} type="number" min="0" max={key === 'w' ? 24 : key === 'h' ? 60 : 999} value={row[key]}
+                      aria-label={`${meta.label} ${MODULE_LABEL[row.i] ?? row.i} ${key}`}
+                      onChange={event => edit(meta.id, moduleIndex, key, event.target.value)} />
+                  ))}
+                </React.Fragment>
+              ))}
+            </div>
+          </section>
+        ))}
+        <div className="md-dialog-actions">
+          <span className="md-muted">{saved ? t('已保存') : ''}</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="md-btn" onClick={onClose}>{t('关闭')}</button>
+          <button type="button" className="md-btn is-primary" disabled={busy} onClick={save}>{busy ? t('保存中…') : t('保存')}</button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
 export function SettingsDialog() {
   useLang()
   const open = useDesk(s => s.settingsOpen)
@@ -39,7 +117,8 @@ export function SettingsDialog() {
   const version = useVersionInfo()
   React.useEffect(() => {
     if (!open || !settings) return
-    const { image } = settings
+    // 设置可能来自旧版本或残缺的文件，缺 image 也不该把整个界面带崩
+    const image = settings.image ?? {}
     setForm({ source: image.source ?? 'http', protocol: image.protocol ?? 'openai', language: settings.language ?? 'auto', baseUrl: image.baseUrl, model: image.model, apiKey: '', size: image.size, quality: image.quality, toolSize: image.toolSize ?? '1536x1024', toolQuality: image.toolQuality ?? '', extra: image.extra, exportDir: settings.exportDir ?? '', generateImages: settings.generateImages !== false, imageCount: settings.imageCount, shotCount: settings.shotCount })
     setSample(null)
   }, [open, settings])
@@ -65,6 +144,13 @@ export function SettingsDialog() {
               <button type="button" key={option.value} role="radio" aria-checked={form.language === option.value} className={form.language === option.value ? 'is-on' : ''} onClick={() => set('language', option.value)}>{option.label()}</button>
             ))}
           </div>
+        </div>
+        <div className="md-field">
+          <span>{t('素材排版')}</span>
+          <button type="button" className="md-btn" onClick={() => setDesk({ layoutOpen: true })}>
+            <Icon name="scatter" size={13} />{t('按媒体调整排版')}
+          </button>
+          <small>{t('小红书视频、小红书图文、公众号各有一套网格，和前台拖动共用同一份数据。')}</small>
         </div>
         <label className="md-field">
           <span>{t('成稿保存到')}</span>

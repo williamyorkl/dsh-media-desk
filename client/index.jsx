@@ -10,7 +10,7 @@ import { InsightsView } from './insights.jsx'
 import { StyleView } from './style.jsx'
 import { ScheduleView } from './schedule.jsx'
 import { ModelButton, ModelPicker } from './modelpick.jsx'
-import { SettingsDialog } from './settings.jsx'
+import { LayoutDialog, SettingsDialog } from './settings.jsx'
 import { Studio } from './studio.jsx'
 import css from './styles.css'
 import { lang, subscribeLang, t, useLang } from './i18n.js'
@@ -192,6 +192,7 @@ function Desk() {
   // 工作区有自己的对话栏
   const focused = useDesk(s => Boolean(s.focusId))
   const showDock = dockOpen && !focused
+  const layoutOpen = useDesk(s => s.layoutOpen)
   const Active = VIEWS[view] ?? HomeView
   return (
     <div className={`md-root ${narrow ? 'is-narrow' : ''} ${width < 780 ? 'is-compact' : ''} ${showDock ? 'has-dock' : ''}`} ref={rootRef}>
@@ -210,7 +211,7 @@ function Desk() {
           {ready ? <ModelButton /> : null}
           {ready ? <UpdateBadge /> : null}
           <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
-          <span className="md-plug-ver" title="插件版本">v2.24.0</span>
+          <span className="md-plug-ver" title="插件版本">v2.25.0</span>
           {showDock ? null : <button type="button" className="md-open-dock" onClick={() => setDesk({ dockOpen: true })}><Icon name="chat" size={15} />{t('助手')}</button>}
         </header>
         <main className="md-content" key={view}>
@@ -225,6 +226,7 @@ function Desk() {
       {ready ? <CaptureDialog /> : null}
       <FormDialog />
       {ready ? <SettingsDialog /> : null}
+      {layoutOpen ? <LayoutDialog onClose={() => setDesk({ layoutOpen: false })} /> : null}
       {ready ? <ModelPicker /> : null}
       <Toast />
     </div>

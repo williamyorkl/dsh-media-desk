@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Settings, publicSettings } from '../src/settings.js'
-import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, LAYOUT_LIMITS, clampLayoutValue, normalizeClipGrid } from '../src/layout.js'
+import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, LAYOUT_DEFAULTS, LAYOUT_IDS, LAYOUT_LIMITS, clampLayoutValue, layoutProfileOf, normalizeClipGrid, normalizeLayouts } from '../src/layout.js'
 
 test('normalizeClipGrid：补齐四个模块，坐标夹回范围，未知/重复的丢掉', () => {
   const empty = normalizeClipGrid(null)
@@ -42,6 +42,41 @@ test('clampLayoutValue：助手栏 240–520 像素', () => {
   assert.equal(clampLayoutValue('chatWidth', 'abc'), null)
   assert.equal(clampLayoutValue('nope', 1), null)
   assert.equal(LAYOUT_LIMITS.chatWidth.fallback, 320)
+})
+
+test('排版按媒体分档：小红书视频/图文/公众号各走各的，其余按横竖屏', () => {
+  assert.equal(layoutProfileOf({ platform: 'xiaohongshu', video: { src: 'v' } }), 'xhsVideo')
+  assert.equal(layoutProfileOf({ platform: 'xiaohongshu', images: [{ src: 'a' }] }), 'xhsImage')
+  assert.equal(layoutProfileOf({ platform: 'wechat', article: { blocks: [] } }), 'wechat')
+  // 公众号没解析出正文时也算公众号
+  assert.equal(layoutProfileOf({ platform: 'wechat' }), 'wechat')
+  assert.equal(layoutProfileOf({ platform: 'youtube', video: {}, portrait: false }), 'landscape')
+  assert.equal(layoutProfileOf({ platform: 'douyin', video: {}, portrait: true }), 'portrait')
+  assert.equal(layoutProfileOf({}), 'landscape')
+})
+
+test('整套排版：五个档案都在，缺的补默认，脏值丢掉', () => {
+  const layouts = normalizeLayouts(null)
+  assert.deepEqual(Object.keys(layouts).sort(), [...LAYOUT_IDS].sort())
+  for (const id of LAYOUT_IDS) {
+    assert.deepEqual(layouts[id], LAYOUT_DEFAULTS[id], `${id} 应该是默认值`)
+    assert.deepEqual(layouts[id].map(row => row.i), ['media', 'meta', 'transcript', 'insight'])
+    assert.notEqual(layouts[id], LAYOUT_DEFAULTS[id], '返回新数组，别改到默认值')
+  }
+  const partial = normalizeLayouts({ wechat: [{ i: 'media', x: 99, y: -5, w: 99, h: 0 }, { i: 'nope', x: 0, y: 0, w: 1, h: 1 }] })
+  assert.equal(partial.wechat[0].x, 23, 'x 夹到 0–23')
+  assert.equal(partial.wechat[0].w, 24, 'w 最多 24')
+  assert.equal(partial.wechat[0].h, 1, 'h 至少 1')
+  assert.deepEqual(partial.wechat.map(row => row.i), ['media', 'meta', 'transcript', 'insight'])
+  assert.deepEqual(partial.xhsVideo, LAYOUT_DEFAULTS.xhsVideo)
+})
+
+test('示例数据里带着整套排版（migrateState 补上）', async () => {
+  const { buildSeed, migrateState } = await import('../src/seed.js')
+  const state = buildSeed(new Date('2026-10-31T15:00:00+08:00'))
+  delete state.layouts
+  migrateState(state)
+  assert.deepEqual(Object.keys(state.layouts).sort(), [...LAYOUT_IDS].sort())
 })
 
 test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住', async () => {

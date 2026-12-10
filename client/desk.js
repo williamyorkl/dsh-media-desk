@@ -8,7 +8,7 @@ const BASE = 'media-desk/'
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
   view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
-  railCollapsed: {}, lightbox: null, live: {}, settings: null, settingsOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
+  railCollapsed: {}, lightbox: null, live: {}, settings: null, settingsOpen: false, layoutOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
 const listeners = new Set()
 
@@ -245,6 +245,16 @@ export function postUnannotate(id, annotationId) {
 
 export function projectAdd(name, note = '') {
   return request('project', { action: 'add', name, note })
+}
+
+/** 保存一套素材排版（前台拖动、设置里改数字都走这里）。 */
+export function saveLayout(profile, grid) {
+  return request('layout', { profile, grid })
+}
+
+/** 恢复某套排版的默认值。 */
+export function resetLayout(profile) {
+  return request('layout', { profile, reset: true })
 }
 
 export function projectUpdate(id, patch) {
