@@ -19,6 +19,7 @@ import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
+import { LAYOUT_DEFAULTS, LAYOUT_META, normalizeClipGrid } from './layout.js'
 import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
@@ -860,6 +861,18 @@ async function route(ctx, store, desk, req, res) {
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
     case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
+    // 素材详情的排版档案：前台拖完写这里，设置里也读同一份
+    case 'layout': {
+      const profile = String(body.profile || '')
+      if (!LAYOUT_META.some(row => row.id === profile)) throw Object.assign(new Error(tr('没有这套排版')), { status: 400 })
+      const defaults = LAYOUT_DEFAULTS[profile]
+      const next = await store.mutate(tr('调整排版'), (draft) => {
+        const grid = body.reset === true ? defaults.map(row => ({ ...row })) : normalizeClipGrid(body.grid, defaults)
+        draft.layouts = { ...(draft.layouts ?? {}), [profile]: grid }
+        return draft
+      }, { undoable: false })
+      return json(res, 200, { state: next, layouts: next.layouts })
+    }
     case 'analyze': return json(res, 200, await analyzeItem(ctx, store, desk, String(body.id || ''), Math.min(20, Math.max(5, Number(body.limit) || 5)), { force: body.force === true }))
     case 'transcribe': return json(res, 200, await transcribeItem(ctx, store, desk, String(body.id || '')))
     case 'ocr': return json(res, 200, await ocrItem(store, String(body.id || '')))

@@ -2,6 +2,7 @@
 import { currentLang, normalizeLang } from './i18n.js'
 import { PRESET_VERSION, migratePresets, presetText, seedPresets } from './style-presets.js'
 import { ensureThreads } from './threads.js'
+import { normalizeLayouts } from './layout.js'
 
 const A = name => `media-desk/assets/${name}`
 
@@ -112,6 +113,8 @@ const SKILLS_EN = [
 
 export function migrateState(state) {
   if (state.activeStyleId === undefined) state.activeStyleId = null
+  // 素材详情的排版：按媒体分档，跟着内容存在同一个库里
+  state.layouts = normalizeLayouts(state.layouts)
   // 加入英文之前的数据都是中文示例
   if (state.sampleLang === undefined) state.sampleLang = 'zh'
   if (state.sampleLang === 'en') stashChineseLeftovers(state)

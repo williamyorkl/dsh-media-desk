@@ -27,6 +27,72 @@ export const DEFAULT_CLIP_GRID_PORTRAIT = [
   { i: 'insight', x: 10, y: 0, w: 14, h: 22 },
 ]
 
+/** 小红书图文的默认网格：素材区铺图更宽，拆解整行放下面。 */
+export const DEFAULT_GRID_XHS_IMAGE = [
+  { i: 'media', x: 0, y: 0, w: 10, h: 16 },
+  { i: 'meta', x: 10, y: 0, w: 14, h: 7 },
+  { i: 'transcript', x: 10, y: 7, w: 14, h: 5 },
+  { i: 'insight', x: 0, y: 16, w: 24, h: 10 },
+]
+
+/** 公众号文章的默认网格：正文在左栏铺长，标题正文、拆解依次在右。 */
+export const DEFAULT_GRID_WECHAT = [
+  { i: 'media', x: 0, y: 0, w: 10, h: 22 },
+  { i: 'meta', x: 10, y: 0, w: 14, h: 7 },
+  { i: 'transcript', x: 10, y: 7, w: 14, h: 5 },
+  { i: 'insight', x: 10, y: 12, w: 14, h: 15 },
+]
+
+/**
+ * 排版档案：前台拖完写回对应档案，设置里也能直接改数字。
+ * 一份内容按「它是哪种媒体」选档案，所以小红书视频、图文、公众号各有一套。
+ */
+export const LAYOUT_META = [
+  { id: 'xhsVideo', label: '小红书视频', hint: '竖屏 9:16：素材和标题在左，逐字稿、拆解并排铺右边' },
+  { id: 'xhsImage', label: '小红书图文', hint: '多图笔记：素材区铺成图片网格，拆解整行放下面' },
+  { id: 'wechat', label: '公众号文章', hint: '正文在素材区铺长，标题正文只放摘要，拆解在右下' },
+  { id: 'landscape', label: '其他 · 横屏', hint: '16:9 视频、网页素材' },
+  { id: 'portrait', label: '其他 · 竖屏', hint: '竖屏素材，但不是小红书' },
+]
+
+export const LAYOUT_IDS = LAYOUT_META.map(row => row.id)
+
+/** 每套档案的默认网格。 */
+export const LAYOUT_DEFAULTS = {
+  xhsVideo: DEFAULT_CLIP_GRID_PORTRAIT,
+  xhsImage: DEFAULT_GRID_XHS_IMAGE,
+  wechat: DEFAULT_GRID_WECHAT,
+  landscape: DEFAULT_CLIP_GRID,
+  portrait: DEFAULT_CLIP_GRID_PORTRAIT,
+}
+
+/**
+ * 一份素材该用哪套排版。
+ * @param {{platform?: string, video?: object, images?: object[], article?: object, portrait?: boolean}} media - 剪藏结果。
+ * @returns {string} 档案 id。
+ */
+export function layoutProfileOf(media) {
+  const platform = String(media?.platform || '')
+  if (media?.article || platform === 'wechat') return 'wechat'
+  if (platform === 'xiaohongshu') {
+    if (media?.video) return 'xhsVideo'
+    if ((media?.images?.length ?? 0) > 0) return 'xhsImage'
+  }
+  return media?.portrait ? 'portrait' : 'landscape'
+}
+
+/**
+ * 把库里存的整套排版夹回可用范围：缺的补默认，多出来的丢掉。
+ * @param {unknown} value - state.layouts。
+ * @returns {Record<string, object[]>} 每个档案都齐全的排版表。
+ */
+export function normalizeLayouts(value) {
+  const source = value && typeof value === 'object' ? value : {}
+  const next = {}
+  for (const id of LAYOUT_IDS) next[id] = normalizeClipGrid(source[id], LAYOUT_DEFAULTS[id])
+  return next
+}
+
 /** 宽度 / 高度小于 1 就算竖屏（9:16、3:4 都算）。 */
 export const PORTRAIT_RATIO = 1
 

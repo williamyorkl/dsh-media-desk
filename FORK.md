@@ -91,7 +91,8 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - **`react-dom` 必须 alias 到 `client/shims/react-dom.js`**：RGL 会 import `flushSync`，
   react-draggable 在传了 `nodeRef` 时不会用 `findDOMNode`；alias 掉就不会打进第二份 ReactDOM
   （打包配置在 `scripts/build.mjs`）
-- 布局分横屏 / 竖屏两套：`settings.layout.clipGrid`（宽高比 ≥ 1）和 `layout.clipGridPortrait`（< 1，
+- 布局按媒体分档存在 `state.layouts`（SQLite）里：`xhsVideo / xhsImage / wechat / landscape / portrait`，
+  `layoutProfileOf()` 按剪藏结果挑档案，前台拖动和设置里的「素材排版」写的是同一份；旧的 `settings.layout.clipGrid`（< 1，
   按 `clip.video.w/h` → `item.media.w/h` → 第一张图的自然尺寸 判断画幅），外加 `layout.chatWidth`；
   全局共用；服务端用 `src/layout.js` 的 `normalizeClipGrid` 夹范围、丢未知模块
 - 公众号文章（`mp.weixin.qq.com/s/...`）走 `src/wechat.js` 直接解析 `#js_content`：正文按「文字段 + 图片」顺序存进 `clip.article`，配图下载后上传七牛；界面在「原素材」里当文章排

@@ -1,9 +1,9 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
 import GridLayout from 'react-grid-layout'
-import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveSettings, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveLayout, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
-import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, PORTRAIT_RATIO, normalizeClipGrid } from '../src/layout.js'
+import { LAYOUT_DEFAULTS, PORTRAIT_RATIO, layoutProfileOf, normalizeClipGrid } from '../src/layout.js'
 import { joinOcrLines } from '../src/ocr-text.js'
 import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
@@ -133,7 +133,7 @@ export function ClipTile({ item, open, onToggle }) {
   const videoRef = React.useRef(null)
   const wrapRef = React.useRef(null)
   // 画幅：竖屏和横屏用两套网格，按素材自己的宽高比挑
-  const layoutSettings = useDesk(s => s.settings?.layout)
+  const layouts = useDesk(s => s.state?.layouts)
   const [ratio, setRatio] = React.useState(null)
   const videoSize = item.clip?.video
   React.useEffect(() => {
@@ -158,9 +158,10 @@ export function ClipTile({ item, open, onToggle }) {
     return () => { alive = false }
   }, [item.id, videoSize?.w, videoSize?.h, item.media?.w, item.media?.h, item.clip?.images])
   const portrait = ratio !== null && ratio < PORTRAIT_RATIO
-  const gridKey = portrait ? 'clipGridPortrait' : 'clipGrid'
-  const gridDefaults = portrait ? DEFAULT_CLIP_GRID_PORTRAIT : DEFAULT_CLIP_GRID
-  const savedGrid = layoutSettings?.[gridKey]
+  // 按媒体选排版档案：小红书视频 / 小红书图文 / 公众号 / 其他横竖屏
+  const profile = layoutProfileOf({ platform: clip?.platform, video: clip?.video, images: clip?.images, article: clip?.article, portrait })
+  const gridDefaults = LAYOUT_DEFAULTS[profile]
+  const savedGrid = layouts?.[profile]
   const layout = React.useMemo(() => normalizeClipGrid(savedGrid, gridDefaults), [savedGrid, gridDefaults])
   const gridWidth = useElementWidth(wrapRef)
   const layoutRef = React.useRef(layout)
@@ -168,9 +169,11 @@ export function ClipTile({ item, open, onToggle }) {
   const saveGrid = React.useCallback((next) => {
     const clean = normalizeClipGrid(next.map(row => ({ i: row.i, x: row.x, y: row.y, w: row.w, h: row.h })), gridDefaults)
     if (JSON.stringify(clean) === JSON.stringify(layoutRef.current)) return
-    saveSettings({ layout: { [gridKey]: clean } }, { silent: true })
+    saveLayout(profile, clean)
+      .then(data => { if (data?.state) setDesk({ state: data.state }) })
+      .catch(err => toast(err.message, { error: true }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridKey])
+  }, [profile])
   const seek = (start) => {
     const video = videoRef.current
     if (!video) return
