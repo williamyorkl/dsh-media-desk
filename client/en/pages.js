@@ -14,6 +14,8 @@ export const PAGES = {
   // 侧栏与项目页：改名
   重命名项目: 'Rename project',
   双击改名: 'Double-click to rename',
+  收起侧栏: 'Collapse sidebar',
+  展开侧栏: 'Expand sidebar',
   // 共用的表：状态、类型、平台、风格分类（util.js）
   灵感: 'Idea',
   大纲: 'Outline',
