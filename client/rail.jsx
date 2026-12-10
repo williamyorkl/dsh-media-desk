@@ -1,6 +1,6 @@
 // 首页左侧栏：灵感（全部）和项目同级并列；项目展开后级联显示它下面的灵感。
 import React from 'react'
-import { loadDesk, openItem, projectAdd, projectPin, projectRemove, projectUpdate, setDesk, toast, useDesk } from './desk.js'
+import { loadDesk, openItem, projectAdd, projectPin, projectRemove, projectUpdate, saveSettings, setDesk, toast, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 import { isIdea } from './util.js'
@@ -19,6 +19,9 @@ export function Rail() {
   const [editing, setEditing] = React.useState(null)
   const [editName, setEditName] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  // 收起状态存在全局设置里，刷新后还记得
+  const collapsed = useDesk(s => s.settings?.layout?.railCollapsed) === true
+  const toggleRail = () => saveSettings({ layout: { railCollapsed: !collapsed } }, { silent: true })
 
   const roots = items.filter(isIdea)
   // 置顶的排前面，其余按创建时间
@@ -57,13 +60,24 @@ export function Rail() {
     setAdding(false)
   })
 
+  if (collapsed) {
+    return (
+      <aside className="md-rail is-collapsed" aria-label={t('灵感与项目')}>
+        <button type="button" className="md-rail-toggle" aria-label={t('展开侧栏')} title={t('展开侧栏')} onClick={toggleRail}><Icon name="chevR" size={13} /></button>
+      </aside>
+    )
+  }
+
   return (
     <aside className="md-rail" aria-label={t('灵感与项目')}>
-      <button type="button" className={`md-rail-all ${active === null ? 'is-on' : ''}`} onClick={() => setDesk({ view: 'home', projectId: null, selectMode: false, selection: [] })}>
-        <Icon name="scatter" size={14} />
-        <span>{t('全部灵感')}</span>
-        <b>{roots.length}</b>
-      </button>
+      <div className="md-rail-top">
+        <button type="button" className={`md-rail-all ${active === null ? 'is-on' : ''}`} onClick={() => setDesk({ view: 'home', projectId: null, selectMode: false, selection: [] })}>
+          <Icon name="scatter" size={14} />
+          <span>{t('全部灵感')}</span>
+          <b>{roots.length}</b>
+        </button>
+        <button type="button" className="md-rail-toggle" aria-label={t('收起侧栏')} title={t('收起侧栏')} onClick={toggleRail}><Icon name="chevL" size={12} /></button>
+      </div>
 
       <div className="md-rail-head">
         <span>{t('项目')}</span>

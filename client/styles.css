@@ -119,7 +119,13 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 /* 画布 */
 .md-home { position: absolute; inset: 0; display: flex; }
 .md-home-main { position: relative; flex: 1; min-width: 0; }
-.md-rail { flex: none; width: 208px; display: flex; flex-direction: column; gap: 2px; padding: 12px 10px 14px 14px; border-right: .5px solid var(--line); overflow: auto; }
+.md-rail { flex: none; width: 208px; display: flex; flex-direction: column; gap: 2px; padding: 12px 10px 14px 14px; border-right: .5px solid var(--line); overflow: auto; transition: width .26s var(--ease), padding .26s var(--ease); }
+/* 收起后只留一条窄条，点箭头展开 */
+.md-rail.is-collapsed { width: 34px; padding: 10px 0 14px; align-items: center; gap: 6px; overflow: hidden; }
+.md-rail-top { display: flex; align-items: center; gap: 2px; }
+.md-rail-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--ink2); cursor: pointer; }
+.md-rail-toggle:hover { color: var(--ink); background: var(--hover); }
+.md-rail-top .md-rail-all { flex: 1; min-width: 0; }
 .md-rail-all { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink2); font-size: 12.5px; cursor: pointer; text-align: left; }
 .md-rail-all b { margin-left: auto; color: var(--ink3); font-weight: 500; font-variant-numeric: tabular-nums; }
 .md-rail-all.is-on, .md-rail-project.is-on > .md-rail-row { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }

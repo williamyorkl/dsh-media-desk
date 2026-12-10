@@ -17,6 +17,8 @@ const DEFAULTS = {
   language: 'auto',
   // 界面布局：助手栏宽度 + 素材详情的格子（横屏 / 竖屏各一套，拖过就记住）
   layout: {
+    // 首页左边栏是否收起：收起后只留一条窄条
+    railCollapsed: false,
     chatWidth: LAYOUT_LIMITS.chatWidth.fallback,
     clipGrid: DEFAULT_CLIP_GRID.map(row => ({ ...row })),
     clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT.map(row => ({ ...row })),
@@ -47,6 +49,7 @@ export class Settings {
         layout: {
           ...DEFAULTS.layout,
           ...(saved.layout ?? {}),
+          railCollapsed: saved.layout?.railCollapsed === true,
           clipGrid: normalizeClipGrid(saved.layout?.clipGrid ?? DEFAULT_CLIP_GRID),
           clipGridPortrait: normalizeClipGrid(saved.layout?.clipGridPortrait ?? DEFAULT_CLIP_GRID_PORTRAIT, DEFAULT_CLIP_GRID_PORTRAIT),
         },
@@ -144,6 +147,10 @@ export class Settings {
         if (patch.layout[key] === undefined) continue
         if (!Array.isArray(patch.layout[key])) throw Object.assign(new Error(tr('界面布局无效')), { status: 400 })
         next.layout = { ...next.layout, [key]: normalizeClipGrid(patch.layout[key], defaults) }
+      }
+      if (patch.layout.railCollapsed !== undefined) {
+        if (typeof patch.layout.railCollapsed !== 'boolean') throw Object.assign(new Error(tr('界面布局无效')), { status: 400 })
+        next.layout = { ...next.layout, railCollapsed: patch.layout.railCollapsed }
       }
       if (patch.layout.chatWidth !== undefined) {
         const value = clampLayoutValue('chatWidth', patch.layout.chatWidth)
