@@ -3,6 +3,8 @@
 /** 助手栏宽度（像素）的允许范围。 */
 export const LAYOUT_LIMITS = {
   chatWidth: { min: 240, max: 520, fallback: 320 },
+  // 口播稿对照的字号（像素）
+  voiceSize: { min: 12, max: 26, fallback: 15 },
 }
 
 /** 素材详情的四个模块，网格里按 id 对位。 */
