@@ -672,7 +672,9 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 
 /* 图文笔记：所有原图铺成网格，铺满模块、一张不落（单图按原比例完整显示） */
 .md-clip-gallery { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 2), minmax(0, 1fr)); gap: 6px; width: 100%; height: 100%; overflow: hidden; }
-.md-clip-gallery a { display: block; min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; background: color-mix(in srgb, #fff 6%, #14110f); }
+.md-clip-gallery a, .md-clip-gallery .md-clip-gallery-img { display: block; min-width: 0; min-height: 0; overflow: hidden; border: 0; padding: 0; border-radius: 8px; background: color-mix(in srgb, #fff 6%, #14110f); cursor: zoom-in; }
+.md-clip-gallery .md-clip-gallery-img img { transition: opacity .15s var(--ease); }
+.md-clip-gallery .md-clip-gallery-img:hover img { opacity: .92; }
 .md-clip-gallery img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .md-clip-card.is-meta .md-clip-card-body b { font-size: 13.5px; line-height: 20px; }
 .md-clip-card.is-meta .md-clip-card-body p { margin: 0; color: var(--ink2); font-size: 12.5px; line-height: 20px; white-space: pre-wrap; }
