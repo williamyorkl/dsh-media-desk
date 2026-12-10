@@ -83,9 +83,9 @@ function Media({ clip, running, failed, videoRef, onRetry, onOpenImage }) {
     return (
       <div className={`md-clip-gallery ${images.length === 1 ? 'is-single' : ''}`} style={{ '--cols': cols, '--rows': rows }}>
         {images.map((row, i) => (
-          <a key={row.src || i} href={row.src} target="_blank" rel="noreferrer" title={t('查看原图 {n}', { n: i + 1 })}>
+          <button type="button" key={row.src || i} className="md-clip-gallery-img" title={t('点击看大图')} onClick={() => onOpenImage?.(row.src)}>
             <img src={row.src} alt={t('原图 {n}', { n: i + 1 })} loading="lazy" />
-          </a>
+          </button>
         ))}
       </div>
     )
@@ -220,6 +220,12 @@ export function ClipTile({ item, open, onToggle }) {
   const hasTranscript = Boolean(transcript?.segments?.length)
   // 原文配图：点开看大图（弹窗挂在根节点，不受格子 transform 的包含块影响）
   const articleImages = React.useMemo(() => (clip?.article?.blocks ?? []).filter(block => block.type === 'image').map(block => block.src), [clip?.article])
+  const galleryImages = React.useMemo(() => (clip?.images ?? []).map(row => row.src).filter(Boolean), [clip?.images])
+  const openImage = React.useCallback((src) => {
+    const list = articleImages.length ? articleImages : galleryImages
+    const index = Math.max(0, list.indexOf(src))
+    if (list.length) setDesk({ lightbox: { images: list, index } })
+  }, [articleImages, galleryImages])
   const rerunClip = React.useCallback(() => {
     setClip(row => ({ ...(row ?? {}), status: 'running' }))
     startClip(item.id).then(() => loadDesk().catch(() => {})).catch(err => toast(err.message, { error: true }))
@@ -228,7 +234,7 @@ export function ClipTile({ item, open, onToggle }) {
   const mediaBody = (
     <div className="md-clip-card-media">
       <Media clip={clip} running={running} failed={failed} videoRef={videoRef} onRetry={rerunClip}
-        onOpenImage={src => { const index = articleImages.indexOf(src); if (index >= 0) setDesk({ lightbox: { images: articleImages, index } }) }} />
+        onOpenImage={openImage} />
     </div>
   )
 
