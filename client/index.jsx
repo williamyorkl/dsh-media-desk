@@ -210,7 +210,7 @@ function Desk() {
           {ready ? <ModelButton /> : null}
           {ready ? <UpdateBadge /> : null}
           <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
-          <span className="md-plug-ver" title="插件版本">v2.23.0</span>
+          <span className="md-plug-ver" title="插件版本">v2.24.0</span>
           {showDock ? null : <button type="button" className="md-open-dock" onClick={() => setDesk({ dockOpen: true })}><Icon name="chat" size={15} />{t('助手')}</button>}
         </header>
         <main className="md-content" key={view}>
@@ -231,47 +231,138 @@ function Desk() {
   )
 }
 
-/** 原文配图的大图弹窗：占视窗 80%，点图在「适应窗口」和「原始大小」之间切换。 */
+/** 原文配图的大图弹窗：占视窗 80%，双指捏合缩放、拖动平移（Mac 三指拖移也能用）。 */
 function Lightbox() {
   const box = useDesk(s => s.lightbox)
-  const [zoom, setZoom] = React.useState(false)
   const images = box?.images ?? []
   const index = Math.max(0, Math.min(box?.index ?? 0, images.length - 1))
   const src = images[index]
-  React.useEffect(() => { setZoom(false) }, [index, box])
+  const stageRef = React.useRef(null)
+  const dragRef = React.useRef(null)
+  const [view, setView] = React.useState({ scale: 1, x: 0, y: 0 })
+  const [dragging, setDragging] = React.useState(false)
+
+  const close = () => setDesk({ lightbox: null })
+  const go = next => setDesk({ lightbox: { images, index: next } })
+  const reset = () => setView({ scale: 1, x: 0, y: 0 })
+
+  // 以某个点为锚缩放：该点（舞台坐标）在屏幕上保持不动
+  const zoomTo = (scale, cx, cy) => setView(v => {
+    const next = Math.min(8, Math.max(1, scale))
+    if (next === v.scale) return v
+    const img = stageRef.current?.querySelector('img')
+    const ox = img?.offsetLeft ?? 0
+    const oy = img?.offsetTop ?? 0
+    const k = next / v.scale
+    return { scale: next, x: cx - ox - (cx - ox - v.x) * k, y: cy - oy - (cy - oy - v.y) * k }
+  })
+  const zoomAt = (factor, cx, cy) => setView(v => {
+    const next = Math.min(8, Math.max(1, v.scale * factor))
+    if (next !== v.scale) {
+      const img = stageRef.current?.querySelector('img')
+      const ox = img?.offsetLeft ?? 0
+      const oy = img?.offsetTop ?? 0
+      const k = next / v.scale
+      return { scale: next, x: cx - ox - (cx - ox - v.x) * k, y: cy - oy - (cy - oy - v.y) * k }
+    }
+    return v
+  })
+
+  const zoomBy = (factor) => {
+    const el = stageRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    zoomAt(factor, rect.width / 2, rect.height / 2)
+  }
+
+  React.useEffect(() => { reset() }, [index, box])
+
   React.useEffect(() => {
     if (!box) return undefined
     const onKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        setDesk({ lightbox: null })
+        close()
         return
       }
-      if (event.key === 'ArrowRight' && index < images.length - 1) setDesk({ lightbox: { images, index: index + 1 } })
-      if (event.key === 'ArrowLeft' && index > 0) setDesk({ lightbox: { images, index: index - 1 } })
+      if (event.key === 'ArrowRight' && index < images.length - 1) go(index + 1)
+      if (event.key === 'ArrowLeft' && index > 0) go(index - 1)
+      if (event.key === '+' || event.key === '=') zoomBy(1.25)
+      if (event.key === '-') zoomBy(0.8)
+      if (event.key === '0') reset()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [box, index, images])
+
+  // 触控板：双指捏合 = ctrl + wheel（缩放），双指滑动 = wheel（放大后平移）
+  React.useEffect(() => {
+    const el = stageRef.current
+    if (!el || !src) return undefined
+    const onWheel = (event) => {
+      event.preventDefault()
+      const rect = el.getBoundingClientRect()
+      if (event.ctrlKey) {
+        zoomAt(Math.exp(-event.deltaY * 0.01), event.clientX - rect.left, event.clientY - rect.top)
+        return
+      }
+      setView(v => (v.scale > 1 ? { ...v, x: v.x - event.deltaX, y: v.y - event.deltaY } : v))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [src, index])
+
+  const onPointerDown = (event) => {
+    if (event.button !== 0 || view.scale <= 1) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
+    setDragging(true)
+  }
+  const onPointerMove = (event) => {
+    const start = dragRef.current
+    if (!start || start.id !== event.pointerId) return
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
+    dragRef.current = { ...start, x: event.clientX, y: event.clientY }
+    setView(v => ({ ...v, x: v.x + dx, y: v.y + dy }))
+  }
+  const onPointerUp = (event) => {
+    if (dragRef.current?.id !== event.pointerId) return
+    dragRef.current = null
+    setDragging(false)
+  }
+  const onDoubleClick = (event) => {
+    const el = stageRef.current
+    if (!el) return
+    if (view.scale > 1) { reset(); return }
+    const rect = el.getBoundingClientRect()
+    zoomTo(2.5, event.clientX - rect.left, event.clientY - rect.top)
+  }
+
   if (!box || !src) return null
+  const pannable = view.scale > 1
   return (
     <div className="md-lightbox" role="dialog" aria-modal="true" aria-label={t('原文配图 {n}', { n: index + 1 })}
-      onClick={event => { if (event.target === event.currentTarget) setDesk({ lightbox: null }) }}>
+      onClick={event => { if (event.target === event.currentTarget) close() }}>
       <div className="md-lightbox-card">
-        <div className={`md-lightbox-stage ${zoom ? 'is-zoomed' : ''}`} onClick={() => setZoom(value => !value)}
-          title={zoom ? t('缩回适应窗口') : t('按原始大小查看')}>
-          <img src={src} alt={t('原文配图 {n}', { n: index + 1 })} />
+        <div ref={stageRef} className={`md-lightbox-stage ${pannable ? 'is-pannable' : ''} ${dragging ? 'is-dragging' : ''}`}
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+          onDoubleClick={onDoubleClick}>
+          <img src={src} alt={t('原文配图 {n}', { n: index + 1 })} draggable={false}
+            style={{ transform: `translate(${Math.round(view.x)}px, ${Math.round(view.y)}px) scale(${view.scale.toFixed(3)})` }} />
         </div>
         <footer className="md-lightbox-bar">
           <span className="md-lightbox-count">{index + 1} / {images.length}</span>
-          <span className="md-lightbox-hint">{zoom ? t('再点一下缩回') : t('点图片按原始大小看')}</span>
+          <span className="md-lightbox-hint">{pannable ? t('拖动平移 · 双指捏合继续放大') : t('双指捏合缩放 · 双击放大')}</span>
           <span style={{ flex: 1 }} />
-          <IconButton icon="chevL" label={t('上一张')} disabled={index === 0} onClick={() => setDesk({ lightbox: { images, index: index - 1 } })} />
-          <IconButton icon="chevR" label={t('下一张')} disabled={index === images.length - 1} onClick={() => setDesk({ lightbox: { images, index: index + 1 } })} />
-          <IconButton icon={zoom ? 'zoomOut' : 'zoomIn'} label={zoom ? t('缩回适应窗口') : t('按原始大小查看')} onClick={() => setZoom(value => !value)} />
+          <IconButton icon="chevL" label={t('上一张')} disabled={index === 0} onClick={() => go(index - 1)} />
+          <IconButton icon="chevR" label={t('下一张')} disabled={index === images.length - 1} onClick={() => go(index + 1)} />
+          <IconButton icon="zoomOut" label={t('缩小')} disabled={!pannable} onClick={() => zoomBy(0.8)} />
+          <button type="button" className="md-lightbox-zoom" title={t('恢复适应窗口')} onClick={reset}>{Math.round(view.scale * 100)}%</button>
+          <IconButton icon="zoomIn" label={t('放大')} disabled={view.scale >= 8} onClick={() => zoomBy(1.25)} />
           <a className="md-pill" href={src} download target="_blank" rel="noreferrer"><Icon name="save" size={13} />{t('下载')}</a>
-          <IconButton icon="close" label={t('关闭')} onClick={() => setDesk({ lightbox: null })} />
+          <IconButton icon="close" label={t('关闭')} onClick={close} />
         </footer>
       </div>
     </div>
