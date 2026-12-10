@@ -12,7 +12,7 @@ import { Icon, IconButton } from './ui.jsx'
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
 
-const NAME = { xiaohongshu: '小红书', youtube: 'YouTube', x: 'X', bilibili: 'B站', douyin: '抖音', web: '网页' }
+const NAME = { xiaohongshu: '小红书', youtube: 'YouTube', x: 'X', bilibili: 'B站', douyin: '抖音', web: '网页', wechat: '公众号' }
 const POLL_MS = 1400
 const COUNTS = [5, 10, 15, 20]
 
@@ -53,8 +53,24 @@ function useClip(item) {
   return [clip, setClip]
 }
 
-function Media({ clip, running, failed, videoRef }) {
+function Media({ clip, running, failed, videoRef, onRetry }) {
   const images = clip?.images ?? []
+  // 公众号文章：正文和配图按原文顺序排下来
+  if (clip?.article?.blocks?.length) {
+    const blocks = clip.article.blocks
+    return (
+      <article className="md-clip-article">
+        {clip.article.author || clip.article.publishedAt ? (
+          <p className="md-clip-article-byline">
+            {[clip.article.author, clip.article.publishedAt ? new Date(clip.article.publishedAt).toLocaleDateString('zh-CN') : ''].filter(Boolean).join(' · ')}
+          </p>
+        ) : null}
+        {blocks.map((block, i) => block.type === 'image'
+          ? <img key={i} src={block.src} alt={t('原文配图')} loading="lazy" />
+          : <p key={i}>{block.text}</p>)}
+      </article>
+    )
+  }
   if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
   // 图文笔记：所有图片按框排成网格，一张不落，也不放大到溢出
   if (images.length) {
@@ -70,8 +86,22 @@ function Media({ clip, running, failed, videoRef }) {
       </div>
     )
   }
-  if (running) return <div className="md-clip-wait"><span className="md-shimmer">{t('正在下载原视频…')}</span></div>
-  if (failed) return <div className="md-clip-wait">{t('没剪藏成功')}<small>{clip?.error}</small></div>
+  if (running) return <div className="md-clip-wait"><span className="md-shimmer">{t('正在抓取原文…')}</span></div>
+  if (failed) return (
+    <div className="md-clip-wait">
+      {t('没剪藏成功')}<small>{clip?.error}</small>
+      {onRetry ? <button type="button" className="md-btn is-small" onClick={onRetry}>{t('重新抓取原文')}</button> : null}
+    </div>
+  )
+  // 有链接却没抓到东西：给一个补救的入口，不用重新导入
+  if (clip?.text && !clip?.video && !images.length) {
+    return (
+      <div className="md-clip-wait">
+        {clip.text.length <= 200 ? t('只抓到了摘要，原文还没抓下来') : t('这条没有视频')}
+        {onRetry ? <button type="button" className="md-btn is-small" onClick={onRetry}>{t('重新抓取原文')}</button> : null}
+      </div>
+    )
+  }
   return <div className="md-clip-wait">{t('这条没有视频')}</div>
 }
 
@@ -181,10 +211,14 @@ export function ClipTile({ item, open, onToggle }) {
   }
 
   const hasTranscript = Boolean(transcript?.segments?.length)
+  const rerunClip = React.useCallback(() => {
+    setClip(row => ({ ...(row ?? {}), status: 'running' }))
+    startClip(item.id).then(() => loadDesk().catch(() => {})).catch(err => toast(err.message, { error: true }))
+  }, [item.id])
 
   const mediaBody = (
     <div className="md-clip-card-media">
-      <Media clip={clip} running={running} failed={failed} videoRef={videoRef} />
+      <Media clip={clip} running={running} failed={failed} videoRef={videoRef} onRetry={rerunClip} />
     </div>
   )
 
@@ -192,7 +226,7 @@ export function ClipTile({ item, open, onToggle }) {
     <>
       {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
       <TagChips item={{ ...item, clip }} max={6} />
-      {clip?.text ? <p>{clip.text}</p> : null}
+      {clip?.article ? (clip?.summary ? <p>{clip.summary}</p> : null) : clip?.text ? <p>{clip.text}</p> : null}
       {clip?.video && images.length ? (
         <div className="md-clip-shots">
           {images.map((row, i) => (

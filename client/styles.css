@@ -616,6 +616,12 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-clip-card-media { width: 100%; height: 100%; background: #14110f; }
 .md-clip-card-media video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .md-clip-card-media .md-clip-wait { height: 100%; }
+/* 公众号原文：正文和配图按原文顺序排下来，当一篇可以读的文章 */
+.md-clip-article { height: 100%; overflow: auto; padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 12px; background: var(--card); }
+.md-clip-article-byline { margin: 0; color: var(--ink3); font-size: 11.5px; letter-spacing: .02em; }
+.md-clip-article p { margin: 0; color: var(--ink2); font-size: 13.5px; line-height: 23px; white-space: pre-wrap; }
+.md-clip-article img { display: block; width: 100%; height: auto; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+
 /* 图文笔记：所有原图铺成网格，铺满模块、一张不落（单图按原比例完整显示） */
 .md-clip-gallery { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 2), minmax(0, 1fr)); gap: 6px; width: 100%; height: 100%; overflow: hidden; }
 .md-clip-gallery a { display: block; min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; background: color-mix(in srgb, #fff 6%, #14110f); }

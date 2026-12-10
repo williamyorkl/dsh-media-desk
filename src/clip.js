@@ -1,13 +1,14 @@
 // 链接剪藏：抓元数据、下载视频、压到网页能播的尺寸，再落到本地或七牛。
 // 下载优先用平台自己的脚本（小红书），其余平台一律走 yt-dlp（YouTube / X / B 站 / 抖音…）。
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { harvest } from './harvest.js'
 import { asrStatus, transcribe } from './asr.js'
 import { ocrFiles, ocrStatus } from './ocr.js'
+import { isWechatArticle, wechatArticle } from './wechat.js'
 
 const run = promisify(execFile)
 const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
@@ -105,6 +106,26 @@ async function ytInfo(url, cookiesFile) {
     type: 'video',
     socialTags: Array.isArray(data.tags) ? data.tags.slice(0, 10) : [],
   }
+}
+
+/** 下载公众号正文里的配图（顺序即原文顺序）。 */
+async function downloadArticleImages(urls, dir) {
+  const downloaded = []
+  for (const [index, url] of (urls ?? []).entries()) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', referer: 'https://mp.weixin.qq.com/' },
+        signal: AbortSignal.timeout(20_000),
+      })
+      if (!res.ok) continue
+      const type = String(res.headers.get('content-type') || '').toLowerCase()
+      const ext = type.includes('png') ? '.png' : type.includes('webp') ? '.webp' : type.includes('gif') ? '.gif' : '.jpg'
+      const file = join(dir, `article-${index + 1}${ext}`)
+      await writeFile(file, Buffer.from(await res.arrayBuffer()))
+      downloaded.push({ url, file })
+    } catch {}
+  }
+  return downloaded
 }
 
 /** 下到临时目录，返回视频文件路径（图片笔记则返回 null + 图片列表）。 */
@@ -206,7 +227,7 @@ async function storeLocal({ video, cover, imageFiles }, itemId, filesDir) {
     if (result.video) result.video.poster = result.poster
   }
   result.images = []
-  for (const [index, file] of (imageFiles ?? []).slice(0, 6).entries()) {
+  for (const [index, file] of (imageFiles ?? []).slice(0, maxImages).entries()) {
     const name = `clip-${itemId}-${index + 1}${extname(file) || '.jpg'}`
     await copyFile(file, join(filesDir, name))
     result.images.push({ src: `media-desk/files/${name}` })
@@ -214,7 +235,7 @@ async function storeLocal({ video, cover, imageFiles }, itemId, filesDir) {
   return result
 }
 
-async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings) {
+async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, maxImages = 6) {
   const result = { storage: 'qiniu' }
   if (video) {
     const url = await qiniuUpload(video, clipObjectKey(clipSettings.prefix, itemId, extname(video) || '.mp4'), clipSettings)
@@ -223,7 +244,7 @@ async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings) {
   }
   if (cover) result.video = { ...(result.video ?? {}), poster: await qiniuUpload(cover, clipObjectKey(clipSettings.prefix, `${itemId}-cover`, '.jpg'), clipSettings) }
   result.images = []
-  for (const [index, file] of (imageFiles ?? []).slice(0, 6).entries()) {
+  for (const [index, file] of (imageFiles ?? []).slice(0, maxImages).entries()) {
     result.images.push({ src: await qiniuUpload(file, clipObjectKey(clipSettings.prefix, `${itemId}-${index + 1}`, extname(file) || '.jpg'), clipSettings) })
   }
   return result
@@ -242,7 +263,15 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
     const clipSettings = storageOf(settings)
     let info
     let media
-    if (platform === 'xiaohongshu') {
+    let article = null
+    let articleFiles = []
+    if (isWechatArticle(url)) {
+      // 公众号文章：页面里就有全文和配图，抓下来再按顺序落到七牛
+      article = await wechatArticle(url)
+      articleFiles = await downloadArticleImages(article.images, dir)
+      info = { platform: 'wechat', title: article.title, text: article.text, summary: article.summary, author: article.author, publishedAt: article.publishedAt, images: [], socialTags: topicsOf(article.text) }
+      media = { video: null, images: articleFiles.map(row => row.file) }
+    } else if (platform === 'xiaohongshu') {
       info = await xhsInfo(url)
       media = await download(url, platform, dir, clipSettings.cookiesFile)
     } else {
@@ -277,19 +306,29 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
     const stored = remoteOnly
       ? { storage: 'link', images: imageFiles.slice(0, 6).map(src => ({ src })) }
       : clipSettings.storage === 'qiniu'
-        ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings)
-        : await storeLocal({ video, cover, imageFiles }, itemId, filesDir)
+        ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, article ? 12 : 6)
+        : await storeLocal({ video, cover, imageFiles: article ? imageFiles.slice(0, 12) : imageFiles }, itemId, filesDir)
 
     // 图片素材：先认出图里的文字，分析才有内容可用
     let ocr = null
     if (!media.video && imageFiles.length && clipSettings.ocr !== false && ocrStatus().ok) {
       try {
-        const result = await ocrFiles(imageFiles)
+        const result = await ocrFiles(imageFiles.slice(0, 6))
         if (result.text) ocr = { text: result.text, engine: 'vision', images: result.items.length, at: new Date().toISOString() }
       } catch {}
     }
 
     // 第一步（下载→压缩→上传）完成后先落一次，让视频能马上看
+    // 公众号：正文块里的图片换成上传后的地址，顺序和原文一致
+    let articleBlocks = null
+    if (article) {
+      const uploaded = new Map(articleFiles.map((row, index) => [row.url, stored.images?.[index]?.src]))
+      articleBlocks = article.blocks.flatMap(block => {
+        if (block.type !== 'image') return [block]
+        const src = uploaded.get(block.src)
+        return src ? [{ type: 'image', src }] : []
+      })
+    }
     const base = {
       status: 'running',
       stage: video && clipSettings.asr.enabled ? 'transcribing' : 'done',
@@ -297,6 +336,8 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       sourceUrl: url,
       title: info.title || '',
       text: info.text || '',
+      ...(info.summary ? { summary: info.summary } : {}),
+      ...(articleBlocks ? { article: { title: article.title, author: article.author, publishedAt: article.publishedAt, blocks: articleBlocks } } : {}),
       socialTags: info.socialTags ?? topicsOf(info.text),
       ...stored,
     }
