@@ -14,6 +14,13 @@ export const PAGES = {
   // 侧栏与项目页：改名
   重命名项目: 'Rename project',
   双击改名: 'Double-click to rename',
+  点击看大图: 'Open larger image',
+  原文配图: 'Article image',
+  '原文配图 {n}': 'Article image {n}',
+  按原始大小查看: 'View at full size',
+  缩回适应窗口: 'Fit to window',
+  再点一下缩回: 'Click again to fit',
+  点图片按原始大小看: 'Click the image for full size',
   收起侧栏: 'Collapse sidebar',
   展开侧栏: 'Expand sidebar',
   // 共用的表：状态、类型、平台、风格分类（util.js）

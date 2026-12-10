@@ -619,6 +619,21 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 /* 公众号原文：正文和配图按原文顺序排下来，当一篇可以读的文章 */
 .md-clip-article { height: 100%; overflow: auto; padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 12px; background: var(--card); }
 .md-clip-article-byline { margin: 0; color: var(--ink3); font-size: 11.5px; letter-spacing: .02em; }
+.md-clip-article-img { display: block; width: 100%; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: none; cursor: zoom-in; }
+.md-clip-article-img img { display: block; width: 100%; height: auto; transition: opacity .15s var(--ease); }
+.md-clip-article-img:hover img { opacity: .92; }
+
+/* 原文配图的大图弹窗：占视窗 80%，点图在「适应窗口」和「原始大小」之间切换 */
+.md-lightbox { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 4vh 4vw; background: color-mix(in srgb, #000 55%, transparent); backdrop-filter: blur(16px) saturate(140%); animation: md-fade .2s both; }
+.md-lightbox-card { display: flex; flex-direction: column; width: 80vw; height: 80vh; max-width: 100%; max-height: 100%; overflow: hidden; border-radius: var(--r-panel); background: var(--card); box-shadow: var(--dsw-elevation-prominent); }
+.md-lightbox-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: auto; background: color-mix(in srgb, var(--ink) 8%, var(--card)); cursor: zoom-in; }
+.md-lightbox-stage img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.md-lightbox-stage.is-zoomed { align-items: flex-start; justify-content: flex-start; cursor: zoom-out; }
+.md-lightbox-stage.is-zoomed img { max-width: none; max-height: none; width: auto; }
+.md-lightbox-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: .5px solid var(--line); }
+.md-lightbox-count { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.md-lightbox-hint { color: var(--ink3); font-size: 11.5px; }
+
 .md-clip-article p { margin: 0; color: var(--ink2); font-size: 13.5px; line-height: 23px; white-space: pre-wrap; }
 .md-clip-article img { display: block; width: 100%; height: auto; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 
