@@ -68,7 +68,7 @@ function Media({ clip, running, failed, videoRef, onRetry, onOpenImage }) {
         {blocks.map((block, i) => block.type === 'image'
           ? (
             <button type="button" key={i} className="md-clip-article-img" title={t('点击看大图')} onClick={() => onOpenImage?.(block.src)}>
-              <img src={block.src} alt={t('原文配图')} loading="lazy" />
+              <img src={block.src} alt={t('原文配图')} width={block.w || undefined} height={block.h || undefined} />
             </button>
           )
           : <p key={i}>{block.text}</p>)}
