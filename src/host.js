@@ -494,6 +494,32 @@ async function autolinkItem(ctx, store, desk, postId, itemId, quote) {
  * 生成初稿：把关联的灵感压成摘要交给模型，产出带出处的可编辑初稿。
  * 出处换算成正文的字符区间，前端负责高亮和悬停溯源。
  */
+/**
+ * 口播稿：用当前这篇成稿生成 ChatTTS 脚本，存在帖子上。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {object} store - 状态存储。
+ * @param {string} id - 帖子 id。
+ * @returns {Promise<{post: object, script: object}>} 更新后的帖子。
+ */
+async function generateVoiceScript(ctx, store, id) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === id)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!String(post.draft || '').trim()) throw Object.assign(new Error(tr('先写点正文，再生成口播稿')), { status: 400 })
+  const { system, user } = voiceScriptPrompts(post)
+  const result = await callModel(ctx, { system, user, maxTokens: 3000, light: true, signal: AbortSignal.timeout(180_000) })
+  const text = cleanVoiceScript(result.text)
+  if (!text) throw Object.assign(new Error(tr('模型没有返回口播稿，请重试')), { status: 502 })
+  const now = new Date().toISOString()
+  const next = await store.mutate(tr('生成口播稿'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === id)
+    if (row) row.voiceScript = { text, at: now, model: result.model }
+    return draft
+  })
+  const updated = (next.posts ?? []).find(row => row.id === id)
+  return { post: updated, script: updated?.voiceScript ?? null }
+}
+
 async function generateDraft(ctx, store, desk, id) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === id)
@@ -878,6 +904,7 @@ async function route(ctx, store, desk, req, res) {
     case 'ocr': return json(res, 200, await ocrItem(store, String(body.id || '')))
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
+    case 'voice-script': return json(res, 200, await generateVoiceScript(ctx, store, String(body.id || '')))
     case 'autolink': return json(res, 200, await autolinkItem(ctx, store, desk, String(body.postId || ''), String(body.itemId || ''), String(body.quote || '')))
     case 'apply-rewrite': return json(res, 200, await applyRewriteTurn(ctx, store, desk, body))
     case 'project': {

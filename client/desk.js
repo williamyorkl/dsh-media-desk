@@ -247,6 +247,11 @@ export function projectAdd(name, note = '') {
   return request('project', { action: 'add', name, note })
 }
 
+/** 用当前这篇稿子生成口播稿（ChatTTS 脚本）。 */
+export function voiceScript(id) {
+  return request('voice-script', { id })
+}
+
 /** 保存一套素材排版（前台拖动、设置里改数字都走这里）。 */
 export function saveLayout(profile, grid) {
   return request('layout', { profile, grid })

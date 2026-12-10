@@ -17,6 +17,8 @@ const DEFAULTS = {
   language: 'auto',
   // 界面布局：助手栏宽度 + 素材详情的格子（横屏 / 竖屏各一套，拖过就记住）
   layout: {
+    // 口播稿对照的字号（像素）
+    voiceSize: 15,
     // 左边栏是否收起：首页/项目页一套，编辑器（帖子页）默认收起，留出写字的地方
     railCollapsed: false,
     editorRailCollapsed: true,
@@ -50,6 +52,7 @@ export class Settings {
         layout: {
           ...DEFAULTS.layout,
           ...(saved.layout ?? {}),
+          voiceSize: clampLayoutValue('voiceSize', saved.layout?.voiceSize ?? 15),
           railCollapsed: saved.layout?.railCollapsed === true,
           editorRailCollapsed: saved.layout?.editorRailCollapsed !== false,
           clipGrid: normalizeClipGrid(saved.layout?.clipGrid ?? DEFAULT_CLIP_GRID),
@@ -154,6 +157,10 @@ export class Settings {
         if (patch.layout[key] === undefined) continue
         if (typeof patch.layout[key] !== 'boolean') throw Object.assign(new Error(tr('界面布局无效')), { status: 400 })
         next.layout = { ...next.layout, [key]: patch.layout[key] }
+      }
+      if (patch.layout.voiceSize !== undefined) {
+        if (!Number.isFinite(Number(patch.layout.voiceSize))) throw Object.assign(new Error(tr('界面布局无效')), { status: 400 })
+        next.layout = { ...next.layout, voiceSize: clampLayoutValue('voiceSize', Number(patch.layout.voiceSize)) }
       }
       if (patch.layout.chatWidth !== undefined) {
         const value = clampLayoutValue('chatWidth', patch.layout.chatWidth)

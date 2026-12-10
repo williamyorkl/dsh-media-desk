@@ -83,7 +83,7 @@ test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住'
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-layout-'))
   try {
     const settings = new Settings(dir)
-    assert.deepEqual((await settings.read()).layout, { railCollapsed: false, editorRailCollapsed: true, chatWidth: 320, clipGrid: DEFAULT_CLIP_GRID, clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT })
+    assert.deepEqual((await settings.read()).layout, { voiceSize: 15, railCollapsed: false, editorRailCollapsed: true, chatWidth: 320, clipGrid: DEFAULT_CLIP_GRID, clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT })
 
     const tweaked = [
       { i: 'media', x: 0, y: 0, w: 12, h: 14 },
@@ -92,7 +92,7 @@ test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住'
       { i: 'insight', x: 0, y: 14, w: 24, h: 12 },
     ]
     await settings.update({ layout: { clipGrid: tweaked, chatWidth: 380 } })
-    assert.deepEqual(publicSettings(await settings.read()).layout, { railCollapsed: false, editorRailCollapsed: true, chatWidth: 380, clipGrid: tweaked, clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT })
+    assert.deepEqual(publicSettings(await settings.read()).layout, { voiceSize: 15, railCollapsed: false, editorRailCollapsed: true, chatWidth: 380, clipGrid: tweaked, clipGridPortrait: DEFAULT_CLIP_GRID_PORTRAIT })
 
     // 只改一条，另一条保持
     await settings.update({ layout: { chatWidth: 100 } })
@@ -124,6 +124,11 @@ test('Settings 存 layout：默认给整套格子，脏值拒绝，越界夹住'
     assert.equal((await settings.read()).layout.editorRailCollapsed, true)
     await settings.update({ layout: { editorRailCollapsed: false } })
     assert.equal((await settings.read()).layout.editorRailCollapsed, false)
+    // 口播稿字号：12–26 之间，越界夹住
+    await settings.update({ layout: { voiceSize: 40 } })
+    assert.equal((await settings.read()).layout.voiceSize, 26)
+    await settings.update({ layout: { voiceSize: 14 } })
+    assert.equal((await settings.read()).layout.voiceSize, 14)
     assert.equal((await settings.read()).layout.railCollapsed, true)
   } finally {
     await rm(dir, { recursive: true, force: true })

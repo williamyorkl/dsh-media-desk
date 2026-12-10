@@ -2,7 +2,7 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
+import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, saveSettings, setChatSelection, setDesk, toast, useDesk, voiceScript } from './desk.js'
 import { candidateMaterials, locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
 import { threadForMark } from '../src/threads.js'
 import { DurationMeter } from './duration.jsx'
@@ -45,6 +45,26 @@ export function PostView() {
   const [saving, setSaving] = React.useState(false)
   const [savedAt, setSavedAt] = React.useState(post?.updatedAt ?? null)
   const [confirmGen, setConfirmGen] = React.useState(false)
+  // 口播稿对照：右侧栏换成 ChatTTS 脚本
+  const [voiceOpen, setVoiceOpen] = React.useState(false)
+  const [voiceBusy, setVoiceBusy] = React.useState(false)
+  const voiceSize = useDesk(s => s.settings?.layout?.voiceSize) ?? 15
+  const script = post.voiceScript ?? null
+  const runVoice = async () => {
+    setVoiceBusy(true)
+    try {
+      await voiceScript(post.id)
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setVoiceBusy(false)
+    }
+  }
+  const changeVoiceSize = (delta) => {
+    const next = Math.min(26, Math.max(12, Number(voiceSize) + delta))
+    if (next !== voiceSize) saveSettings({ layout: { voiceSize: next } }, { silent: true })
+  }
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
   const [menuSource, setMenuSource] = React.useState(null)
@@ -517,6 +537,9 @@ export function PostView() {
             <span className={`md-post-save ${dirty ? 'is-dirty' : ''}`}>
               {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存 {time}', { time: new Date(savedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : ''}
             </span>
+            <button type="button" className={`md-btn is-small ${voiceOpen ? 'is-on' : ''}`} onClick={() => setVoiceOpen(open => !open)}>
+              <Icon name="play" size={12} />{t('口播稿')}
+            </button>
             <button type="button" className="md-btn is-small" onClick={flush} disabled={saving}>{saving ? t('保存中…') : t('保存')}</button>
             <button type="button" className="md-post-trash" aria-label={t('删除帖子')} onClick={removePost}><Icon name="trash" size={14} /></button>
           </header>
@@ -659,8 +682,42 @@ export function PostView() {
               </div>
             ) : null}
 
-            <aside className="md-post-side">
-              <div className="md-post-tabs">
+            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''}`}>
+              {voiceOpen ? (
+                <div className="md-voice">
+                  <header className="md-voice-head">
+                    <b>{t('口播稿')}</b>
+                    <span className="md-voice-size" role="group" aria-label={t('口播稿字号')}>
+                      <button type="button" onClick={() => changeVoiceSize(-1)} disabled={voiceSize <= 12} aria-label={t('减小字号')}>A−</button>
+                      <span>{voiceSize}</span>
+                      <button type="button" onClick={() => changeVoiceSize(1)} disabled={voiceSize >= 26} aria-label={t('增大字号')}>A＋</button>
+                    </span>
+                    <span style={{ flex: 1 }} />
+                    {script ? <button type="button" className="md-btn is-small" onClick={() => { navigator.clipboard?.writeText(script.text).then(() => toast(t('已复制')), () => {}) }}>{t('复制')}</button> : null}
+                  </header>
+                  <div className="md-voice-body" style={{ '--voice-size': `${voiceSize}px` }}>
+                    {voiceBusy ? <p className="md-voice-empty md-shimmer">{t('正在按这篇稿子生成口播稿…')}</p> : script?.text ? (
+                      script.text.split('\n').map((line, index) => {
+                        const text = line.trim()
+                        if (!text) return null
+                        if (/^#{1,3}\s/.test(text)) return <h4 key={index}>{text.replace(/^#{1,3}\s/, '')}</h4>
+                        // 把 [pause: 0.7s] 这类标记单独上色，读的时候一眼能看出停顿
+                        const parts = text.split(/(\[[^\]]+\])/g)
+                        return <p key={index}>{parts.map((part, i) => (/^\[/.test(part) ? <em key={i} className="md-voice-tag">{part}</em> : part))}</p>
+                      })
+                    ) : (
+                      <p className="md-voice-empty">{t('还没有口播稿。点下面按钮，用当前这篇稿子生成一份 ChatTTS 能直接读的脚本。')}</p>
+                    )}
+                  </div>
+                  <footer className="md-voice-foot">
+                    <button type="button" className="md-btn is-primary is-small" disabled={voiceBusy || !draft.trim()} onClick={runVoice}>
+                      {voiceBusy ? t('正在生成…') : script ? t('重新生成口播稿') : t('生成口播稿')}
+                    </button>
+                    {script?.at ? <small className="md-muted">{t('生成于 {time}', { time: new Date(script.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</small> : null}
+                  </footer>
+                </div>
+              ) : null}
+              <div className="md-post-tabs" style={voiceOpen ? { display: 'none' } : undefined}>
                 <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('关联的灵感')} <b>{refs.length}</b></button>
                 <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length + aiMarks.length}</b></button>
               </div>
