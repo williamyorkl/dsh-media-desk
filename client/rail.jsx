@@ -8,7 +8,7 @@ import { isIdea } from './util.js'
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
 
-export function Rail() {
+export function Rail({ scope = 'home' }) {
   const projects = useDesk(s => s.state?.projects) ?? EMPTY_LIST
   const items = useDesk(s => s.state?.items) ?? EMPTY_LIST
   const posts = useDesk(s => s.state?.posts) ?? EMPTY_LIST
@@ -19,9 +19,16 @@ export function Rail() {
   const [editing, setEditing] = React.useState(null)
   const [editName, setEditName] = React.useState('')
   const [busy, setBusy] = React.useState(false)
-  // 收起状态存在全局设置里，刷新后还记得
-  const collapsed = useDesk(s => s.settings?.layout?.railCollapsed) === true
-  const toggleRail = () => saveSettings({ layout: { railCollapsed: !collapsed } }, { silent: true })
+  // 收起状态：先认这次点击的，再认设置里存的。首页和编辑器各记各的，编辑器默认收起。
+  const settingKey = scope === 'editor' ? 'editorRailCollapsed' : 'railCollapsed'
+  const saved = useDesk(s => s.settings?.layout?.[settingKey])
+  const local = useDesk(s => s.railCollapsed?.[scope])
+  const collapsed = local ?? (scope === 'editor' ? saved !== false : saved === true)
+  const toggleRail = () => {
+    const next = !collapsed
+    setDesk(s => ({ railCollapsed: { ...(s.railCollapsed ?? {}), [scope]: next } }))
+    saveSettings({ layout: { [settingKey]: next } }, { silent: true })
+  }
 
   const roots = items.filter(isIdea)
   // 置顶的排前面，其余按创建时间

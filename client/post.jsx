@@ -223,7 +223,7 @@ export function PostView() {
   if (!post) {
     return (
       <div className="md-page-row">
-        <Rail />
+        <Rail scope="editor" />
         <div className="md-page-body"><div className="md-page"><p className="md-muted">{t('这个帖子不存在，可能已经被删除了。')}</p></div></div>
       </div>
     )
@@ -499,7 +499,7 @@ export function PostView() {
 
   return (
     <div className="md-page-row">
-      <Rail />
+      <Rail scope="editor" />
       <div className="md-page-body">
         <div className="md-post-view">
           <header className="md-post-head">
