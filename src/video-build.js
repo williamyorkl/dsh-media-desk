@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { downloadOriginal } from './clip.js'
+import { downloadOriginal, refreshCookies } from './clip.js'
 
 const run = promisify(execFile)
 
@@ -175,8 +175,12 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
   }
   stage('assets', `导入素材 ${used.size} 条`)
   const assets = new Map()
+  // 同一条视频被两条素材引用时只下一次原片
+  const sourceCache = new Map()
   const dir = join(tmpdir(), `desk-cut-${Date.now()}`)
   await mkdir(dir, { recursive: true })
+  // 下原片前先把 YouTube cookies 从浏览器刷一遍，不然容易撞「确认你不是机器人」
+  if (highQuality) await refreshCookies(clipSettings?.cookieRefresh)
   try {
     let index = 0
     for (const [itemId, shot] of used) {
@@ -189,13 +193,19 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         let local = ''
         // 先用原片（导入时那份是压缩过的，做成片会糊）
         if (highQuality && item?.clip?.sourceUrl) {
-          const sub = join(dir, itemId)
-          await mkdir(sub, { recursive: true })
-          try {
-            local = await downloadOriginal(item.clip.sourceUrl, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920 })
-          } catch (err) {
-            local = ''
-            stage('assets', `原片没下下来，用七牛那份：${err.message.split('\n')[0].slice(0, 60)}`)
+          const url = item.clip.sourceUrl
+          if (sourceCache.has(url)) {
+            local = sourceCache.get(url)
+          } else {
+            const sub = join(dir, `src-${itemId}`)
+            await mkdir(sub, { recursive: true })
+            try {
+              local = await downloadOriginal(url, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920 })
+              if (local) sourceCache.set(url, local)
+            } catch (err) {
+              local = ''
+              stage('assets', `原片没下下来，用七牛那份：${String(err.stderr || err.message).split('\n').filter(Boolean).at(-1)?.slice(0, 80)}`)
+            }
           }
         }
         if (!local) {

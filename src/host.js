@@ -893,6 +893,23 @@ async function transcribeItem(ctx, store, desk, id) {
   }
 }
 
+/**
+ * 标题是不是空壳：没标题、只有「- YouTube」、或者干脆是链接本身。
+ * 这种标题要等剪藏拿到真标题后替换掉，不然素材页和匹配都没法用。
+ * @param {string} title - 当前标题。
+ * @param {string} [url] - 原始链接。
+ * @returns {boolean} 是否该换掉。
+ */
+export function weakTitle(title, url = '') {
+  const text = String(title ?? '').trim()
+  if (!text) return true
+  if (text === url) return true
+  if (/^https?:\/\//i.test(text)) return true
+  if (/^[-–—\s]*YouTube\s*$/i.test(text)) return true
+  if (/^-?\s*微博$/.test(text)) return true
+  return false
+}
+
 /** 启动一次剪藏：先把状态写成 running，下载和上传在后台跑，前端轮询。 */
 async function startClip(ctx, store, desk, id) {
   if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
@@ -917,6 +934,8 @@ async function startClip(ctx, store, desk, id) {
       const target = draft.items.find(row => row.id === id)
       if (target) {
         target.clip = patch
+        // 收藏时抓到的是「- YouTube」这种空壳标题时，用剪藏拿到的真标题补上
+        if (patch.title && weakTitle(target.title, link)) target.title = String(patch.title).slice(0, 160)
         // 封面：有视频用首帧，没有视频用第一张图；视频条目的 media.src 保持视频本身
         const cover = patch.video?.poster || patch.images?.[0]?.src
         if (cover) {

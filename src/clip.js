@@ -87,7 +87,7 @@ async function xhsInfo(url) {
 const cookieArgs = cookiesFile => (cookiesFile ? ['--cookies', cookiesFile] : [])
 
 /** 取 cookie 前先跑一次刷新命令（比如从浏览器重新导出），失败不打断剪藏。 */
-async function refreshCookies(command) {
+export async function refreshCookies(command) {
   if (!command) return
   try {
     await exec('bash', ['-lc', command], { timeout: 120_000 })
