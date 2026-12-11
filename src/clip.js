@@ -9,6 +9,7 @@ import { harvest } from './harvest.js'
 import { asrStatus, transcribe } from './asr.js'
 import { ocrFiles, ocrStatus } from './ocr.js'
 import { isWechatArticle, wechatArticle } from './wechat.js'
+import { layoutProfileOf } from './layout.js'
 
 const run = promisify(execFile)
 const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
@@ -350,6 +351,13 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       status: 'running',
       stage: video && clipSettings.asr.enabled ? 'transcribing' : 'done',
       platform: info.platform ?? platform,
+      // 排版档案在服务端定一次，前端不再靠猜：素材一落定就写进去
+      profile: layoutProfileOf({
+        platform: info.platform ?? platform,
+        video: video ? { src: 'x' } : null,
+        images: stored.images ?? [],
+        article: articleBlocks ? { blocks: articleBlocks } : null,
+      }),
       sourceUrl: url,
       title: info.title || '',
       text: info.text || '',

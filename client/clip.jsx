@@ -161,7 +161,9 @@ export function ClipTile({ item, open, onToggle }) {
   }, [item.id, videoSize?.w, videoSize?.h, item.media?.w, item.media?.h, item.clip?.images])
   const portrait = ratio !== null && ratio < PORTRAIT_RATIO
   // 按媒体选排版档案：小红书视频 / 小红书图文 / 公众号 / 其他横竖屏
-  const profile = layoutProfileOf({ platform: clip?.platform, video: clip?.video, images: clip?.images, article: clip?.article, portrait })
+  const profile = clip?.profile
+    ?? (clip?.status === 'running' && clip?.platform === 'xiaohongshu' && !clip?.video && !(clip?.images?.length) ? 'xhsVideo' : null)
+    ?? layoutProfileOf({ platform: clip?.platform, video: clip?.video, images: clip?.images, article: clip?.article, portrait })
   const gridDefaults = LAYOUT_DEFAULTS[profile]
   const savedGrid = layouts?.[profile]
   const layout = React.useMemo(() => normalizeClipGrid(savedGrid, gridDefaults), [savedGrid, gridDefaults])
