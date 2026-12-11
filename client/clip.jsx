@@ -272,6 +272,9 @@ export function ClipTile({ item, open, onToggle }) {
     </ol>
   ) : clip?.transcriptError ? (
     <p className="md-clip-muted">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
+  ) : clip?.video ? (
+    // 视频还在转写：先把这一格占住，否则网格会空出一列、看起来像排错了
+    <p className="md-clip-muted md-shimmer">{t('正在转写逐字稿…')}</p>
   ) : null
 
   const insightBody = (
