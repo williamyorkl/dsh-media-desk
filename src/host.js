@@ -1401,6 +1401,8 @@ export default {
       ready: saved => imageReady(saved, Boolean(imageTool(ctx))),
       generate: (image, prompt, options) => image.source === 'tool' ? generateToolImage(ctx, image, prompt, options) : generateImage(image, prompt, options),
     })
+    // 启动标记：排查「改了代码到底有没有真的重载」时看这一行（~/Documents…/media-desk/boot.log）
+    writeFile(join(store.root, 'boot.log'), `${new Date().toISOString()} voice-audio 1\n`, { flag: 'a' }).catch(() => {})
     const monid = createMonidRunner()
     const desk = {
       settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map(),
