@@ -77,6 +77,10 @@ export async function postUpdate(id, patch) {
   patchPost(id, patch)
   return { state: snapshot.state }
 }
+export async function postVideoCard(id, raw) {
+  patchPost(id, { videoCard: raw.trim() ? { raw, at: new Date().toISOString() } : null })
+  return { posts: snapshot.state.posts }
+}
 
 const stub = async () => ({})
 

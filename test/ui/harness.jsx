@@ -2,7 +2,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { PostView } from '../../client/post.jsx'
-import { seed } from './fake-desk.js'
+import { getDesk, seed } from './fake-desk.js'
 
 const item = (id, title, extra = {}) => ({
   id, title, kind: 'web', body: '', tags: [], status: 'idea', personaIds: [],
@@ -36,5 +36,8 @@ seed({
   },
   settings: { layout: {}, language: 'zh' },
 })
+
+// 点击测试要读结果：把内存里的状态挂到 window 上
+window.__desk = getDesk
 
 createRoot(document.getElementById('root')).render(<PostView />)

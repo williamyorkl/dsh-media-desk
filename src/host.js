@@ -1429,6 +1429,11 @@ async function route(ctx, store, desk, req, res) {
             if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
             if (Number.isFinite(Number(body.fontSize))) post.fontSize = Math.max(13, Math.min(24, Math.round(Number(body.fontSize))))
             if (Array.isArray(body.aiMarks)) post.aiMarks = normalizeMarks(body.aiMarks)
+            // 剪辑执行卡（Chat Card）原文：先原样存着，解析和排时间轴在下一步接
+            if (body.videoCard && typeof body.videoCard.raw === 'string') {
+              const raw = body.videoCard.raw.slice(0, 200_000)
+              post.videoCard = raw.trim() ? { raw, at: now } : null
+            }
             if (Array.isArray(body.citations)) {
               post.citations = body.citations.slice(0, 200).map(row => ({
                 start: Math.max(0, Math.round(Number(row?.start) || 0)),

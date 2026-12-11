@@ -75,7 +75,7 @@ if (!(await cdpAlive())) {
 }
 
 await run(process.execPath, [BUILD], { timeout: 120_000 })
-await open(`file://${HARNESS}`)
+await open(`file://${HARNESS}?t=${Date.now()}`)
 
 let s = await state()
 check('初始：参考 2 / 片源 0', s.tabs, ['参考 2', '片源 0', '标注 0'])
@@ -125,6 +125,36 @@ await clickTab(1)
 await settle()
 s = await state()
 check('片源页：那条还在', s.rows, ['一条电影切片'])
+
+// 视频稿：把剪辑卡贴进去、保存，落到帖子上
+const CARD = `# 【剪辑卡】测试
+
+## 片段 01｜开篇
+口播: 第一段。
+画面:
+  1. @一条电影切片 | 抬头看 | 触发=开头
+`
+await js(`(() => {
+  const b = [...document.querySelectorAll('.md-post-head button')].find(x => x.textContent.trim() === '视频稿')
+  if (!b) return 'missing'
+  b.click()
+  return 'ok'
+})()`)
+await settle()
+check('视频稿面板打开', await js(`document.querySelectorAll('.md-video-panel').length`), 1)
+
+await run('agent-browser', ['--cdp', PORT, 'fill', '.md-video-input', CARD], { timeout: 30_000 })
+await settle()
+await js(`(() => {
+  const b = [...document.querySelectorAll('.md-video-head button')].find(x => x.textContent.includes('保存'))
+  if (!b) return 'missing'
+  b.click()
+  return 'ok'
+})()`)
+await settle()
+const card = await js(`window.__desk().state.posts[0].videoCard?.raw ?? ''`)
+check('卡片原文存进帖子', card.includes('片段 01｜开篇'), true)
+check('片段计数', String(await js(`document.querySelector('.md-video-head small')?.textContent ?? ''`)).startsWith('1 个片段'), true)
 
 if (failures.length) {
   console.error(`\n${failures.length} 项失败`)
