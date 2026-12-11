@@ -59,7 +59,8 @@ function audioProgress(script) {
 export function VoicePanel({ post }) {
   const [script, setScript] = React.useState(post?.voiceScript ?? null)
   const [status, setStatus] = React.useState(null)
-  const [busyId, setBusyId] = React.useState('')
+  // 哪几段正在生成（可以同时有几段排队，worker 自己串行）
+  const [busy, setBusy] = React.useState({})
   const [playingId, setPlayingId] = React.useState('')
   const [editing, setEditing] = React.useState(null)
   const [draftText, setDraftText] = React.useState('')
@@ -87,6 +88,7 @@ export function VoicePanel({ post }) {
     })
   }, [post.id])
 
+  const pendingRef = React.useRef({})
   const audioRef = React.useRef(null)
   const scriptRef = React.useRef(script)
   const stopRef = React.useRef(null)
@@ -162,22 +164,38 @@ export function VoicePanel({ post }) {
 
   const generateOne = async (para, options = {}) => {
     if (!para?.id) return null
-    setBusyId(para.id)
+    // 同一段已经在生成：复用那一次，别让本地模型白跑第二遍
+    const running = pendingRef.current[para.id]
+    if (running) return running
+    setBusy(prev => ({ ...prev, [para.id]: true }))
     setError('')
-    try {
-      const result = options.reroll ? await voiceReroll(post.id, para.id) : await voiceSay(post.id, para.id)
-      if (result.script) applyScript(result.script)
-      return result.script ?? scriptRef.current
-    } catch (err) {
-      setError(err.message || String(err))
-      throw err
-    } finally {
-      setBusyId('')
-    }
+    const task = (async () => {
+      try {
+        const result = options.reroll ? await voiceReroll(post.id, para.id) : await voiceSay(post.id, para.id)
+        if (result.script) applyScript(result.script)
+        return result.script ?? scriptRef.current
+      } catch (err) {
+        setError(err.message || String(err))
+        throw err
+      } finally {
+        setBusy((prev) => {
+          if (!prev[para.id]) return prev
+          const next = { ...prev }
+          delete next[para.id]
+          return next
+        })
+      }
+    })()
+    pendingRef.current[para.id] = task
+    // 清理用 then 而不是 finally：别再造一个没人接的 rejected promise
+    task.then(() => {}, () => {}).then(() => {
+      if (pendingRef.current[para.id] === task) delete pendingRef.current[para.id]
+    })
+    return task
   }
 
   const playParagraph = async (para) => {
-    if (busyId) return
+    // 播放和生成是两件事：本地模型在跑的时候，已经有的音频照样能放
     try {
       if (!para.audio || para.stale) {
         const next = await generateOne(para)
@@ -197,10 +215,18 @@ export function VoicePanel({ post }) {
     }
   }
 
+  // 生成完要不要自动试听：用户正在听别的段时不要抢，问都不问就切走很烦
+  const idleToPlay = () => {
+    const audio = audioRef.current
+    return !audio || audio.paused
+  }
+
   const regenerate = async (para) => {
-    if (busyId) return
+    if (pendingRef.current[para.id]) return
+    const free = idleToPlay()
     try {
       const next = await generateOne(para)
+      if (!free) return
       const fresh = next?.sections?.flatMap(section => section.paragraphs).find(row => row.id === para.id)
       if (fresh?.audio) await playFile(fresh.audio.file, fresh.id)
     } catch {
@@ -209,9 +235,11 @@ export function VoicePanel({ post }) {
   }
 
   const reroll = async (para) => {
-    if (busyId) return
+    if (pendingRef.current[para.id]) return
+    const free = idleToPlay()
     try {
       const next = await generateOne(para, { reroll: true })
+      if (!free) return
       const fresh = next?.sections?.flatMap(section => section.paragraphs).find(row => row.id === para.id)
       if (fresh?.audio) await playFile(fresh.audio.file, fresh.id)
     } catch {
@@ -225,6 +253,31 @@ export function VoicePanel({ post }) {
     if (audio) audio.pause()
     setSequence('idle')
     setPlayingId('')
+  }
+
+  /**
+   * 顺序播放时往后预生成：本地推理是实时的 2.9 倍，播完一段的时间里大概只能生成三分之一段，
+   * 所以只补下一段根本不够，一次排 3 段。已经在下游排队的段不会重复排队（generateOne 里查在途）。
+   */
+  const prefetchAhead = (from, si, pi, depth = 3) => {
+    let found = 0
+    let s = si
+    let p = pi + 1
+    while (found < depth && s < from.sections.length) {
+      const section = from.sections[s]
+      if (p >= section.paragraphs.length) {
+        s += 1
+        p = 0
+        continue
+      }
+      const row = section.paragraphs[p]
+      p += 1
+      if (!String(row.text ?? '').trim()) continue
+      if (row.audio && !row.stale) continue
+      if (pendingRef.current[row.id]) continue
+      found += 1
+      generateOne(row).catch(() => {})
+    }
   }
 
   const playAll = async () => {
@@ -241,18 +294,23 @@ export function VoicePanel({ post }) {
       for (const [si, section] of current.sections.entries()) {
         for (const [pi, paragraph] of section.paragraphs.entries()) {
           if (stop.current) return
-          const live = current.sections[si].paragraphs[pi]
+          // 预生成可能已经把这段的音频补上了，每轮都读最新的一份，别拿旧快照判断
+          const snapshot = scriptRef.current ?? current
+          current = snapshot
+          const live = snapshot.sections[si]?.paragraphs?.[pi] ?? paragraph
           if (!String(live.text ?? '').trim()) continue
           let row = live
           if (!row.audio || row.stale) {
             setPlayingId(row.id)
             const next = await generateOne(row)
             if (stop.current) return
-            current = next
+            current = next ?? current
             applyScript(next)
-            row = next.sections[si].paragraphs[pi]
+            row = next?.sections?.[si]?.paragraphs?.[pi] ?? row
           }
           if (!row?.audio) continue
+          // 一边播一边把后面几段排上，少卡几次
+          prefetchAhead(current, si, pi)
           await playFile(row.audio.file, row.id)
           if (stop.current) return
           const gap = gapAfter(current, si, pi)
@@ -398,7 +456,7 @@ export function VoicePanel({ post }) {
             {section.title ? <h4>{section.title}</h4> : null}
             {section.paragraphs.map((paragraph, pi) => {
               const isEditing = editing === paragraph.id
-              const isBusy = busyId === paragraph.id
+              const isBusy = Boolean(busy[paragraph.id])
               const isPlaying = playingId === paragraph.id
               const stale = Boolean(paragraph.audio && paragraph.stale)
               const missingHere = !paragraph.audio
