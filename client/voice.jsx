@@ -402,19 +402,27 @@ export function VoicePanel({ post }) {
               const isPlaying = playingId === paragraph.id
               const stale = Boolean(paragraph.audio && paragraph.stale)
               const missingHere = !paragraph.audio
+              // 文字改过（stale）的旧音频不给播放键：放出来跟文字对不上
+              const playable = Boolean(paragraph.audio && !paragraph.stale)
               return (
                 <div className={`md-voice-para${isPlaying ? ' is-playing' : ''}${isBusy ? ' is-busy' : ''}`} key={paragraph.id}>
                   <div className="md-voice-row">
-                    <button
-                      type="button"
-                      className={`md-voice-play${isPlaying ? ' is-on' : ''}`}
-                      onClick={() => playParagraph(paragraph)}
-                      disabled={isBusy}
-                      title={isBusy ? t('正在生成…') : t('试听这一段')}
-                      aria-label={t('试听这一段')}
-                    >
-                      {isBusy ? <span className="md-voice-spin" /> : <Icon name={isPlaying ? 'stop' : 'play'} size={11} fill={!isPlaying} />}
-                    </button>
+                    {isBusy ? (
+                      <span className="md-voice-slot" aria-hidden="true"><span className="md-voice-spin" /></span>
+                    ) : playable ? (
+                      <button
+                        type="button"
+                        className={`md-voice-play${isPlaying ? ' is-on' : ''}`}
+                        onClick={() => playParagraph(paragraph)}
+                        title={t('试听这一段')}
+                        aria-label={t('试听这一段')}
+                      >
+                        <Icon name={isPlaying ? 'stop' : 'play'} size={11} fill={!isPlaying} />
+                      </button>
+                    ) : (
+                      // 没有音频就不给播放键：空位留着，文字才不会跟上面错位
+                      <span className="md-voice-slot" aria-hidden="true" />
+                    )}
                     <div className="md-voice-text">
                       {isEditing ? (
                         <textarea
@@ -445,7 +453,7 @@ export function VoicePanel({ post }) {
                       )}
                     </div>
                     <span className={`md-voice-time${stale || missingHere ? ' is-stale' : ''}`}>
-                      {paragraph.audio && !paragraph.stale ? clock(paragraph.audio.dur) : stale ? t('已过时') : '—'}
+                      {isBusy ? '…' : playable ? clock(paragraph.audio.dur) : stale ? t('已过时') : t('待生成')}
                     </span>
                   </div>
                   {!isEditing ? (
@@ -463,12 +471,20 @@ export function VoicePanel({ post }) {
                         />
                         <span>s</span>
                       </label>
-                      <button type="button" className="md-voice-mini" disabled={isBusy || !ready} onClick={() => regenerate(paragraph)}>
-                        {isBusy ? t('生成中…') : t('重新生成')}
+                      <button
+                        type="button"
+                        className={`md-voice-mini${playable ? '' : ' is-primary'}`}
+                        disabled={isBusy || !ready}
+                        onClick={() => regenerate(paragraph)}
+                        title={playable ? t('重做这一段') : t('用这段文字生成音频')}
+                      >
+                        {isBusy ? t('生成中…') : playable ? t('重新生成') : t('生成')}
                       </button>
-                      <button type="button" className="md-voice-mini" disabled={isBusy || !ready} onClick={() => reroll(paragraph)} title={t('不改字，换个语气再抽一版')}>
-                        {t('换一版')}
-                      </button>
+                      {playable || isBusy ? (
+                        <button type="button" className="md-voice-mini" disabled={isBusy || !ready} onClick={() => reroll(paragraph)} title={t('不改字，换个语气再抽一版')}>
+                          {t('换一版')}
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -513,7 +529,9 @@ export function VoicePanel({ post }) {
         </div>
         <div className="md-voice-footline">
           <small className="md-muted">
-            {total ? t('总长约 {time}', { time: clock(total) }) : null}
+            {total && progress.done < progress.total
+              ? t('已有音频 {time}', { time: clock(total) })
+              : total ? t('总长约 {time}', { time: clock(total) }) : null}
             {progress.done ? ` · ${t('已生成 {n} 段', { n: progress.done })}` : ''}
           </small>
           <span style={{ flex: 1 }} />
