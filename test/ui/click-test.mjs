@@ -176,6 +176,18 @@ check('解析：镜头数 2', await js(`document.querySelectorAll('.md-shot-list
 check('解析：素材绑定行是已绑定状态', await js(`document.querySelectorAll('.md-ref-row.is-ok').length`), 1)
 check('解析页签已选中', await js(`document.querySelector('.md-video-tabs button.is-on')?.textContent ?? ''`), '解析2')
 
+// 场景：点「场景」展开缩略图
+await js(`(() => {
+  const b = document.querySelector('.md-shot-scene')
+  if (!b) return 'missing'
+  b.click()
+  return 'ok'
+})()`)
+await settle()
+await sleep(300)
+check('场景条展开', await js(`document.querySelectorAll('.md-scene-strip').length`), 1)
+check('场景条有缩略图位', await js(`document.querySelectorAll('.md-scene-strip > button').length`), 3)
+
 // 成片区：能打开/重新导出
 check('成片播放器在', await js(`document.querySelectorAll('.md-video-result video').length`), 1)
 check('成片按钮两个', await js(`document.querySelectorAll('.md-video-result-bar button').length`), 2)

@@ -313,14 +313,41 @@ export function retimeSegments(segments, draft, marks) {
     const endMs = Math.max(startMs + 400, msAt(norm.idx[segment.end]))
     const timed = { ...segment, startMs, endMs, durationMs: endMs - startMs }
     let cursor = startMs
-    timed.shots = (segment.shots ?? []).map((shot) => {
+    const shots = (segment.shots ?? []).map((shot) => {
       let atMs = shot.trigger ? triggerMs(timed, shot.trigger) : null
       if (atMs === null || atMs === undefined || atMs < cursor || atMs > endMs) atMs = cursor
       cursor = atMs
       return { ...shot, atMs }
     })
+    timed.shots = shots
     return timed
   })
+}
+
+/**
+ * 同一段里几个镜头落在同一时刻（触发词没写或没对上）时，把它们按顺序摊开，
+ * 否则每个只能分到十几帧，成片里就是一连串 0.5 秒的闪。
+ * @param {object[]} shots - 已经算过 atMs 的镜头。
+ * @param {number} startMs - 片段起点。
+ * @param {number} endMs - 片段终点。
+ * @returns {object[]} 摊开后的镜头。
+ */
+export function spreadShots(shots, startMs, endMs) {
+  const list = (shots ?? []).map(shot => ({ ...shot }))
+  let i = 0
+  while (i < list.length) {
+    let j = i
+    while (j + 1 < list.length && Math.abs(list[j + 1].atMs - list[i].atMs) < 1) j += 1
+    if (j > i) {
+      const from = Math.max(startMs, list[i].atMs)
+      const next = list[j + 1]?.atMs ?? endMs
+      const span = Math.max(0, next - from)
+      const step = span / (j - i + 1)
+      for (let k = i; k <= j; k += 1) list[k].atMs = Math.round(from + step * (k - i))
+    }
+    i = j + 1
+  }
+  return list
 }
 
 /**
@@ -339,7 +366,13 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
 
   const retimed = retimeSegments(segments, draft, marks)
   const bound = retimed.map((segment) => {
-    const shots = parseShots(segment.picture).map((shot) => ({
+    // 同一段里后面的镜头没写片名时，跟着前面那条走（「使用《教父》素材——A；念到 X 时，B」里的 B 也是教父）
+    let carried = ''
+    const shots = parseShots(segment.picture).map((shot, i) => {
+      const material = shot.material || (i > 0 ? carried : '')
+      if (shot.material) carried = shot.material
+      return { ...shot, material, inherited: !shot.material && Boolean(material) }
+    }).map((shot) => ({
       ...shot,
       atMs: shot.trigger ? triggerMs(segment, shot.trigger) ?? segment.startMs : segment.startMs,
     }))
@@ -349,7 +382,8 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
       if (shot.atMs < cursor || shot.atMs > segment.endMs) shot.atMs = cursor
       cursor = shot.atMs
     }
-    return { ...segment, shots }
+    // 几个镜头挤在同一时刻的，按顺序摊开，别在成片里变成一串 0.5 秒闪
+    return { ...segment, shots: spreadShots(shots, segment.startMs, segment.endMs) }
   })
 
   // 素材：卡片里提到的片名 → 素材库里的标题

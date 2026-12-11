@@ -448,4 +448,9 @@ export const PAGES = {
   重新导出: 'Re-export',
   '已在 ChatCut 里打开工程': 'Opened the project in ChatCut',
   '还没有 ChatCut 工程，先点「在 ChatCut 里剪」': 'No ChatCut project yet — run “Cut in ChatCut” first',
+
+  场景: 'Scene',
+  '从 {time} 起': 'from {time}',
+  从头: 'Start',
+  '切镜头中…': 'Finding scenes…',
 }

@@ -19,6 +19,8 @@ export function canvasOf(aspect) {
   return String(aspect ?? '').includes('16:9') ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }
 }
 
+// 起点可以是第 0 帧；时长至少 1 帧
+const toFrame = ms => Math.max(0, Math.round((Number(ms) || 0) * BUILD_FPS / 1000))
 const msToFrames = ms => Math.max(1, Math.floor((Number(ms) || 0) * BUILD_FPS / 1000))
 
 /** 一句话按标点切成字幕卡，时间按字数分。 */
@@ -47,6 +49,30 @@ export function captionCards(mark, max = CAPTION_MAX) {
     acc += (piece.length / total) * span
     return { text: piece, startMs, endMs: Math.round(acc) }
   })
+}
+
+/**
+ * 一个镜头在时间轴上的位置：起点、长度、素材内起点。
+ * 素材不够长就只用剩下的部分；被前一个镜头挡住就往后挪。
+ * @param {object} input - segmentNo/shotIndex/atMs/nextAtMs/segmentEndMs/picks/durationMs/cursorFrame。
+ * @returns {{startFrame: number, durationFrames: number, sourceInUs: number}|null} 放不下时返回 null。
+ */
+export function shotSpan({ segmentNo, shotIndex, atMs, nextAtMs, segmentEndMs, picks = {}, durationMs = 0, cursorFrame = 0 }) {
+  const segEnd = toFrame(segmentEndMs)
+  let startFrame = toFrame(atMs)
+  if (startFrame < cursorFrame) startFrame = cursorFrame
+  if (startFrame >= segEnd) return null
+  const endFrame = Math.min(segEnd, Math.max(startFrame + 15, toFrame(nextAtMs ?? segmentEndMs)))
+  const want = Math.max(1, endFrame - startFrame)
+  const pickSec = Math.max(0, Number(picks[`${segmentNo}-${shotIndex}`]) || 0)
+  const remainMs = durationMs ? durationMs - pickSec * 1000 : 0
+  const usable = durationMs ? Math.floor((remainMs * BUILD_FPS) / 1000) : want
+  if (durationMs && usable <= 0) return null
+  return {
+    startFrame,
+    durationFrames: Math.max(1, Math.min(want, usable)),
+    sourceInUs: Math.round(pickSec * 1_000_000),
+  }
 }
 
 /** 本地视频时长（毫秒）。 */
@@ -89,7 +115,7 @@ export async function exportProject(client, projectId, { resolution = '1080p' } 
  * @param {object} options - 构建参数。
  * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
  */
-export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], onProgress = () => {} }) {
+export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], picks = {}, onProgress = () => {} }) {
   if (!voicePath) throw new Error('还没有配音音频，先生成口播')
   const stage = (name, detail = '') => onProgress({ stage: name, detail, at: new Date().toISOString() })
 
@@ -172,28 +198,30 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         if (!shot.materialItemId) continue
         const asset = assets.get(shot.materialItemId)
         if (!asset) continue
-        let startFrame = msToFrames(shot.atMs)
-        if (startFrame < cursorFrame) startFrame = cursorFrame
-        if (startFrame >= segEnd) continue
-        const nextAt = shots[i + 1]?.atMs
-        const endFrame = Math.min(segEnd, Math.max(startFrame + 15, msToFrames(nextAt ?? segment.endMs)))
-        const want = Math.max(1, endFrame - startFrame)
-        // 素材不够长就只用现有长度，不硬撑
-        const usable = asset.durationMs ? Math.floor(asset.durationMs * BUILD_FPS / 1000) : want
-        const durationFrames = Math.max(1, Math.min(want, usable))
+        const span = shotSpan({
+          segmentNo: segment.no,
+          shotIndex: shot.index,
+          atMs: shot.atMs,
+          nextAtMs: shots[i + 1]?.atMs,
+          segmentEndMs: segment.endMs,
+          picks,
+          durationMs: asset.durationMs ?? 0,
+          cursorFrame,
+        })
+        if (!span) continue
         adds.push({
           type: 'video',
           assetId: asset.assetId,
           trackId: videoTrackId,
-          startFrame,
-          durationFrames,
-          sourceIn: 0,
+          startFrame: span.startFrame,
+          durationFrames: span.durationFrames,
+          sourceIn: span.sourceInUs,
           // 铺满画布：素材尺寸五花八门，contain 会留一圈黑边
           fit: 'cover',
           // 只要画面：素材原声不要，否则会跟配音抢音轨（只加画面就不带音轨，muted 会报错）
           media: 'video',
         })
-        cursorFrame = startFrame + durationFrames
+        cursorFrame = span.startFrame + span.durationFrames
       }
     }
     for (let i = 0; i < adds.length; i += 20) {
@@ -212,8 +240,8 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
           trackId: captionTrackId,
           captionsItemId: track.captionsItemId,
           ref: `c${i}-${card.startMs}`,
-          startFrame: msToFrames(card.startMs),
-          durationFrames: Math.max(2, msToFrames(card.endMs) - msToFrames(card.startMs)),
+          startFrame: toFrame(card.startMs),
+          durationFrames: Math.max(2, toFrame(card.endMs) - toFrame(card.startMs)),
           text: card.text,
         }))
         await client.call('edit_captions', { projectId, action: 'batch', revision: track.revision, edits })

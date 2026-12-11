@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { payloadOf, REQUIRED_TOOLS } from '../src/chatcut.js'
-import { canvasOf, captionCards } from '../src/video-build.js'
+import { canvasOf, captionCards, shotSpan } from '../src/video-build.js'
 
 test('payloadOf：取第一条能解析的 JSON，后面的提示文字不当结果', () => {
   const result = {
@@ -48,4 +48,31 @@ test('captionCards：一句太长时按标点继续切，不超过上限', () =>
 
 test('captionCards：空文本不出卡', () => {
   assert.deepEqual(captionCards({ text: '   ', startMs: 0, endMs: 1000 }), [])
+})
+
+test('shotSpan：挑了场景就从那个秒数开始', () => {
+  const span = shotSpan({ segmentNo: 1, shotIndex: 0, atMs: 10_000, nextAtMs: 14_000, segmentEndMs: 20_000, picks: { '1-0': 12.5 }, durationMs: 60_000 })
+  assert.equal(span.startFrame, 300)
+  assert.equal(span.sourceInUs, 12_500_000)
+  assert.equal(span.durationFrames, 120)
+})
+
+test('shotSpan：素材不够长就只用剩下的', () => {
+  const span = shotSpan({ segmentNo: 2, shotIndex: 1, atMs: 0, nextAtMs: 10_000, segmentEndMs: 10_000, picks: { '2-1': 28 }, durationMs: 30_000 })
+  // 只剩 2 秒 → 60 帧
+  assert.equal(span.durationFrames, 60)
+})
+
+test('shotSpan：起点已经超过素材长度就不放', () => {
+  assert.equal(shotSpan({ segmentNo: 3, shotIndex: 0, atMs: 0, nextAtMs: 5000, segmentEndMs: 5000, picks: { '3-0': 40 }, durationMs: 30_000 }), null)
+})
+
+test('shotSpan：被前一个镜头挡住就往后挪', () => {
+  const span = shotSpan({ segmentNo: 4, shotIndex: 0, atMs: 1000, nextAtMs: 18_000, segmentEndMs: 20_000, durationMs: 60_000, cursorFrame: 450 })
+  assert.equal(span.startFrame, 450)
+  assert.equal(span.durationFrames, 90)
+})
+
+test('shotSpan：超出片段结尾就不放', () => {
+  assert.equal(shotSpan({ segmentNo: 5, shotIndex: 0, atMs: 9000, nextAtMs: 9500, segmentEndMs: 9000, durationMs: 60_000 }), null)
 })

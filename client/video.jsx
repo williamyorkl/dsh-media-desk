@@ -2,7 +2,7 @@
 // 「解析」是纯本地拆卡：片段对到稿子的字符区间、按字数估时间、拆镜头、绑定素材。
 // 排时间轴、调 ChatCut 还在后面的步骤。
 import React from 'react'
-import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen } from './desk.js'
+import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen, videoPick, videoScenes } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -40,6 +40,7 @@ export function VideoPanel({ post }) {
   const [plan, setPlan] = React.useState(post.videoPlan ?? null)
   const [parsing, setParsing] = React.useState(false)
   const [build, setBuild] = React.useState(null)
+  const [picks, setPicks] = React.useState(post.videoPicks ?? {})
   const videos = useDesk(s => s.state?.items) ?? []
   const videoItems = React.useMemo(() => videos.filter(item => item?.clip?.video?.src || item?.kind === 'video'), [videos])
   const [view, setView] = React.useState(post.videoPlan ? 'plan' : 'raw')
@@ -119,6 +120,22 @@ export function VideoPanel({ post }) {
     }
   }
 
+  /** 取一条素材的镜头起点（带缩略图）。 */
+  const loadScenes = async (itemId) => {
+    const data = await videoScenes(post.id, itemId)
+    return data?.scenes ?? []
+  }
+
+  /** 记下这一镜从素材的第几秒开始。 */
+  const pickScene = async (shotKey, seconds) => {
+    try {
+      const data = await videoPick(post.id, shotKey, seconds)
+      setPicks(data?.picks ?? {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
   /** 把《片名》绑到某条视频上，绑完重新解析一遍。 */
   const bind = async (title, itemId) => {
     try {
@@ -182,6 +199,9 @@ export function VideoPanel({ post }) {
           onOpen={openProject}
           videos={videoItems}
           onBind={bind}
+          picks={picks}
+          onScenes={loadScenes}
+          onPick={pickScene}
         />
       )}
 
@@ -209,7 +229,27 @@ const STAGE_LABEL = {
 }
 
 /** 解析结果：总览 + 素材清单 + 逐段镜头。 */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, videos = [], onBind }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, videos = [], onBind, picks = {}, onScenes, onPick }) {
+  const [sceneFor, setSceneFor] = React.useState(null)
+  const [sceneCache, setSceneCache] = React.useState({})
+
+  /** 点「场景」：展开这一条素材的镜头缩略图；再点一次收起。 */
+  const toggleScenes = async (segment, shot) => {
+    const key = `${segment.no}-${shot.index}`
+    if (sceneFor === key) {
+      setSceneFor(null)
+      return
+    }
+    setSceneFor(key)
+    const itemId = shot.materialItemId
+    if (!itemId || sceneCache[itemId]) return
+    try {
+      const scenes = await onScenes?.(itemId)
+      setSceneCache(current => ({ ...current, [itemId]: scenes ?? [] }))
+    } catch {
+      setSceneCache(current => ({ ...current, [itemId]: [] }))
+    }
+  }
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
   return (
@@ -277,16 +317,45 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
               <small>{t('{n} 镜', { n: segment.shots.length })}</small>
             </header>
             <ul>
-              {segment.shots.map((shot, index) => (
-                <li key={index}>
-                  <time>{clock(shot.atMs)}</time>
-                  <span>
-                    {shot.material ? <em>《{shot.material}》</em> : null}
-                    {shot.text}
-                  </span>
-                  {shot.effect ? <small>{shot.effect}</small> : null}
-                </li>
-              ))}
+              {segment.shots.map((shot, index) => {
+                const key = `${segment.no}-${shot.index}`
+                const pick = picks[key]
+                const open = sceneFor === key
+                const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
+                return (
+                  <li key={index}>
+                    <time>{clock(shot.atMs)}</time>
+                    <span>
+                      {shot.material ? <em>《{shot.material}》</em> : null}
+                      {shot.text}
+                    </span>
+                    {shot.effect ? <small>{shot.effect}</small> : null}
+                    {shot.materialItemId ? (
+                      <button type="button" className={`md-shot-scene ${pick !== undefined ? 'is-on' : ''}`} onClick={() => toggleScenes(segment, shot)}>
+                        {pick !== undefined ? t('从 {time} 起', { time: clock(pick * 1000) }) : t('场景')}
+                      </button>
+                    ) : null}
+                    {open ? (
+                      <div className="md-scene-strip">
+                        {!scenes ? <span className="md-scene-loading">{t('切镜头中…')}</span> : null}
+                        {scenes?.length ? scenes.map((scene, i) => (
+                          <button
+                            type="button"
+                            key={i}
+                            className={pick !== undefined && Math.abs(pick - scene.t) < 0.2 ? 'is-on' : ''}
+                            title={t('从 {time} 起', { time: clock(scene.t * 1000) })}
+                            onClick={() => onPick?.(key, scene.t)}
+                          >
+                            {scene.thumb ? <img src={scene.thumb} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
+                            <small>{clock(scene.t * 1000)}</small>
+                          </button>
+                        )) : null}
+                        {scenes?.length ? <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button> : null}
+                      </div>
+                    ) : null}
+                  </li>
+                )
+              })}
             </ul>
           </li>
         ))}

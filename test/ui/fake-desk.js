@@ -137,3 +137,5 @@ export async function videoJob() {
 export async function videoBind() { return { plan: null } }
 export async function videoExport() { return { started: true } }
 export async function videoOpen() { return { projectId: 'p1' } }
+export async function videoScenes() { return { scenes: [{ t: 0, thumb: '' }, { t: 12.4, thumb: '' }] } }
+export async function videoPick() { return { picks: {} } }

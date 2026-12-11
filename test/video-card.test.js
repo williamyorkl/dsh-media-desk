@@ -143,7 +143,8 @@ test('buildVideoPlan：总时长、素材绑定、缺素材的警告', () => {
 
   const godfather = plan.refs.find(ref => ref.title === '教父')
   assert.equal(godfather.itemId, 'it_godfather')
-  assert.equal(godfather.count, 2)
+  // 片段 1 两个镜头都算教父（第二个是从前一个继承的）+ 片段 2 一个
+  assert.equal(godfather.count, 3)
   assert.deepEqual(plan.warnings, [])
 })
 

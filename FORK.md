@@ -207,6 +207,17 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 主轨用 **wav**（`mergeVoice format:'wav'`）：mp3 按帧对齐会累积漂移，字幕会错位。
   `voiceMarks()` 给出每段在音轨上的毫秒，`buildVideoPlan({marks})` 用它把估算时间换成真实时间。
 
+### 场景绑定（每个镜头从素材的哪一秒开始）
+
+- `src/scenes.js`：`detectSceneCuts`（ffmpeg `select=gt(scene,0.3)` + 解析 `pts_time`）和 `extractFrame`。
+  纯本地，不花额度；切点 < 0.5s 的当淡入丢掉。
+- 路由 `video/scenes`：下载素材 → 切镜头 → 抽 240px 缩略图到 `files/scene_*.jpg`，
+  结果缓存在 `post.videoScenes[itemId]`（7 天）。
+- 路由 `video/pick`：`post.videoPicks['<片段号>-<镜头号>'] = 秒`，构建时变成 `sourceIn`。
+- UI：镜头行右边一个「场景」小按钮，点开是缩略图条，选一格就记住；「从头」清掉。
+- 卡片里同一段后面的镜头没写片名时，继承前面那条（「使用《教父》——A；念到 X 时，B」里的 B 也是教父）。
+- 同一段里几个镜头落在同一时刻时，`spreadShots` 把它们摊开，否则成片里会是一串 0.5 秒闪。
+
 ### 页面点击回归
 
 `npm run ui-test`：把真的 `PostView` 挂到一个静态页（`test/ui/`，`./desk.js` 换成

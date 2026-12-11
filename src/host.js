@@ -26,6 +26,7 @@ import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { buildVideoPlan } from './video-card.js'
 import { ChatCutClient } from './chatcut.js'
+import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -586,6 +587,56 @@ async function generateDraft(ctx, store, desk, id) {
 }
 
 /**
+ * 一条素材的镜头起点：本地切镜头 + 抽缩略图，结果缓存在 post.videoScenes 里。
+ * @param {object} store - 文档层。
+ * @param {{postId: string, itemId: string, force?: boolean}} body - 请求。
+ * @returns {Promise<{scenes: {t: number, thumb: string}[]}>} 每个场景的起点和缩略图。
+ */
+async function videoScenes(store, body) {
+  const postId = String(body.postId || '')
+  const itemId = String(body.itemId || '')
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  const item = (state.items ?? []).find(row => row.id === itemId)
+  if (!item) throw Object.assign(new Error(tr('找不到这条素材')), { status: 404 })
+  const cached = post?.videoScenes?.[itemId]
+  if (!body.force && cached?.length && Date.now() - Date.parse(cached[0]?.at ?? 0) < 7 * 24 * 3600 * 1000) {
+    return { scenes: cached }
+  }
+  const src = item.clip?.video?.src ?? item.media?.src ?? ''
+  if (!src) throw Object.assign(new Error(tr('这条素材没有视频')), { status: 400 })
+  const dir = await mkdtemp(join(tmpdir(), 'desk-scene-'))
+  try {
+    let local = ''
+    if (/^https?:/i.test(src)) {
+      const res = await fetch(src)
+      if (!res.ok) throw new Error(tr('下载素材失败（{status}）', { status: res.status }))
+      local = join(dir, 'scene.mp4')
+      await writeFile(local, Buffer.from(await res.arrayBuffer()))
+    } else if (src.startsWith('media-desk/files/')) {
+      local = join(store.filesDir, src.slice('media-desk/files/'.length))
+    }
+    if (!local) throw new Error(tr('这条素材没有可读的视频文件'))
+    const { starts } = await detectSceneCuts(local)
+    const short = String(itemId).replace(/[^\w-]/g, '').slice(-8)
+    const scenes = []
+    for (const [index, t] of starts.entries()) {
+      const name = `scene_${short}_${index}.jpg`
+      const ok = await extractFrame(local, t, join(store.filesDir, name))
+      scenes.push({ t: Math.round(t * 10) / 10, thumb: ok ? `media-desk/files/${name}` : '', at: new Date().toISOString() })
+    }
+    await store.mutate(tr('切镜头'), (draft) => {
+      const row = (draft.posts ?? []).find(entry => entry.id === postId)
+      if (row) row.videoScenes = { ...(row.videoScenes ?? {}), [itemId]: scenes }
+      return draft
+    }, { undoable: false })
+    return { scenes }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/**
  * 重新导出：工程已经建好（可能人在 ChatCut 里改过），只重跑一遍导出。
  * @param {object} store - 文档层。
  * @param {object} desk - 插件实例状态。
@@ -683,6 +734,7 @@ async function startVideoBuild(store, desk, postId) {
         voicePath: voice.path,
         filesDir: store.filesDir,
         items: state.items ?? [],
+        picks: post.videoPicks ?? {},
         onProgress,
       })
       // 成片复制进 files 目录，网页里能直接播
@@ -1439,6 +1491,23 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
     }
     case 'video/build': return json(res, 200, await startVideoBuild(store, desk, String(body.postId || '')))
+    case 'video/scenes': return json(res, 200, await videoScenes(store, body))
+    case 'video/pick': {
+      const shotKey = String(body.shotKey || '').slice(0, 60)
+      const seconds = Number(body.seconds)
+      let picks = {}
+      await store.mutate(tr('调整镜头起点'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === String(body.postId || ''))
+        if (!row) return draft
+        const map = { ...(row.videoPicks ?? {}) }
+        if (Number.isFinite(seconds) && seconds >= 0) map[shotKey] = seconds
+        else delete map[shotKey]
+        row.videoPicks = map
+        picks = map
+        return draft
+      }, { undoable: false })
+      return json(res, 200, { picks })
+    }
     case 'video/export': return json(res, 200, await startVideoExport(store, desk, String(body.postId || '')))
     case 'video/open': return json(res, 200, await openVideoProject(store, String(body.postId || '')))
     case 'video/job': {

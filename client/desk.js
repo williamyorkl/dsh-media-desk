@@ -247,6 +247,16 @@ export function videoBuild(postId) {
   return request('video/build', { postId })
 }
 
+/** 一条素材的镜头起点（本地切镜头 + 缩略图）。 */
+export function videoScenes(postId, itemId) {
+  return request('video/scenes', { postId, itemId })
+}
+
+/** 记下某个镜头从素材的第几秒开始（传 null 取消）。 */
+export function videoPick(postId, shotKey, seconds) {
+  return request('video/pick', { postId, shotKey, seconds })
+}
+
 /** 重新导出：工程已经在（可能人在 ChatCut 里改过），只重跑导出。 */
 export function videoExport(postId) {
   return request('video/export', { postId })
