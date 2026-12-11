@@ -1,0 +1,535 @@
+// 口播稿侧栏：分段试听、改字重生成、换一版、顺序播放、一键导出。
+//
+// 这里的「段」是工作台口径：口播稿里的一个非空行。每段一条独立音频，
+// 段尾停顿只是数字（pause），改它不用重新推理。
+import React from 'react'
+import {
+  saveSettings, setDesk, toast, useDesk,
+  voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript, voiceStatusInfo,
+} from './desk.js'
+import { t } from './i18n.js'
+import { Icon } from './ui.jsx'
+
+const FILE_BASE = 'media-desk/files/'
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function codeOf(line) {
+  return line.split(/(\[[^\]]+\])/g).map((part, index) => (/^\[/.test(part) ? <em key={index} className="md-voice-tag">{part}</em> : part))
+}
+
+function clock(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+/** 这一段之后该留多久：小节最后一段多喘半口气。 */
+function gapAfter(script, si, pi) {
+  const section = script?.sections?.[si]
+  if (!section) return 0
+  const paragraph = section.paragraphs?.[pi]
+  const pause = Number(paragraph?.pause) || 0
+  const lastInSection = pi === section.paragraphs.length - 1
+  const isLast = si === script.sections.length - 1
+  if (!lastInSection) return pause
+  return isLast ? 0 : pause + 0.35
+}
+
+function totalSeconds(script) {
+  let total = 0
+  for (const [si, section] of (script?.sections ?? []).entries()) {
+    section.paragraphs.forEach((paragraph, pi) => {
+      total += Number(paragraph?.audio?.dur) || 0
+      total += gapAfter(script, si, pi)
+    })
+  }
+  return total
+}
+
+function audioProgress(script) {
+  const rows = (script?.sections ?? []).flatMap(section => section.paragraphs).filter(row => row.text?.trim())
+  const done = rows.filter(row => row.audio && !row.stale).length
+  return { done, total: rows.length }
+}
+
+export function VoicePanel({ post }) {
+  const [script, setScript] = React.useState(post?.voiceScript ?? null)
+  const [status, setStatus] = React.useState(null)
+  const [busyId, setBusyId] = React.useState('')
+  const [playingId, setPlayingId] = React.useState('')
+  const [editing, setEditing] = React.useState(null)
+  const [draftText, setDraftText] = React.useState('')
+  const [job, setJob] = React.useState(null)
+  const [sequence, setSequence] = React.useState('idle')
+  const [error, setError] = React.useState('')
+  const [exporting, setExporting] = React.useState(false)
+  const [scriptBusy, setScriptBusy] = React.useState(false)
+
+  // 服务端每次都会回一份最新脚本：本地状态和工作台快照一起更新，
+  // 这样关掉再打开侧栏不会退回旧数据（快照只在 loadDesk 时重取）。
+  const applyScript = React.useCallback((next) => {
+    if (!next) return
+    setScript(next)
+    setDesk((snapshot) => {
+      const posts = snapshot.state?.posts
+      if (!posts) return snapshot
+      let hit = false
+      const rows = posts.map((row) => {
+        if (row.id !== post.id) return row
+        hit = true
+        return { ...row, voiceScript: next }
+      })
+      return hit ? { ...snapshot, state: { ...snapshot.state, posts: rows } } : snapshot
+    })
+  }, [post.id])
+
+  const audioRef = React.useRef(null)
+  const scriptRef = React.useRef(script)
+  const stopRef = React.useRef(null)
+  const voiceSize = useDesk(s => s.settings?.layout?.voiceSize) ?? 15
+
+  scriptRef.current = script
+
+  React.useEffect(() => {
+    let alive = true
+    voiceStatusInfo()
+      .then((info) => { if (alive) setStatus(info) })
+      .catch(() => { if (alive) setStatus({ ok: false, reason: '' }) })
+    return () => { alive = false }
+  }, [])
+
+  // 卸载时把音频和顺序播放停掉，别在切页面后继续响
+  React.useEffect(() => () => {
+    if (stopRef.current) stopRef.current.current = true
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+      audio.src = ''
+    }
+  }, [])
+
+  // 后台补齐任务：跑着就轮询进度
+  React.useEffect(() => {
+    if (!job || job.status !== 'running') return undefined
+    const timer = setInterval(async () => {
+      try {
+        const result = await voiceJob(post.id)
+        setJob(result.job)
+        if (result.script) applyScript(result.script)
+        if (result.job && result.job.status !== 'running') {
+          if (result.job.status === 'done') toast(t('全部生成完了'))
+          else if (result.job.status === 'partial') toast(t('有几段没生成成功，可以单独重试'), { error: true })
+          else if (result.job.status === 'error') toast(result.job.error || t('生成中断了'), { error: true })
+        }
+      } catch {
+        /* 轮询失败就等下一轮 */
+      }
+    }, 1400)
+    return () => clearInterval(timer)
+  }, [job?.status, post.id])
+
+  const ensureAudio = () => {
+    if (!audioRef.current) {
+      const audio = new Audio()
+      audio.preload = 'auto'
+      audio.addEventListener('play', () => setPlayingId(audio.dataset.para || ''))
+      audio.addEventListener('ended', () => setPlayingId(''))
+      audioRef.current = audio
+    }
+    return audioRef.current
+  }
+
+  const playFile = (file, paraId) => new Promise((resolve, reject) => {
+    const audio = ensureAudio()
+    audio.dataset.para = paraId || ''
+    audio.src = `${FILE_BASE}${file}`
+    const cleanup = () => {
+      audio.removeEventListener('ended', onEnd)
+      audio.removeEventListener('pause', onEnd)
+      audio.removeEventListener('error', onError)
+    }
+    const onEnd = () => { cleanup(); resolve() }
+    const onError = () => { cleanup(); reject(new Error(t('这段播不出来，试着重生成一次'))) }
+    audio.addEventListener('ended', onEnd)
+    audio.addEventListener('pause', onEnd)
+    audio.addEventListener('error', onError)
+    audio.play().catch((err) => { cleanup(); reject(err) })
+  })
+
+  const generateOne = async (para, options = {}) => {
+    if (!para?.id) return null
+    setBusyId(para.id)
+    setError('')
+    try {
+      const result = options.reroll ? await voiceReroll(post.id, para.id) : await voiceSay(post.id, para.id)
+      if (result.script) applyScript(result.script)
+      return result.script ?? scriptRef.current
+    } catch (err) {
+      setError(err.message || String(err))
+      throw err
+    } finally {
+      setBusyId('')
+    }
+  }
+
+  const playParagraph = async (para) => {
+    if (busyId) return
+    try {
+      if (!para.audio || para.stale) {
+        const next = await generateOne(para)
+        const fresh = next?.sections?.flatMap(section => section.paragraphs).find(row => row.id === para.id)
+        if (fresh?.audio) await playFile(fresh.audio.file, fresh.id)
+        return
+      }
+      const audio = ensureAudio()
+      if (audio.dataset.para === para.id && !audio.paused) {
+        audio.pause()
+        setPlayingId('')
+        return
+      }
+      await playFile(para.audio.file, para.id)
+    } catch (err) {
+      if (err?.name !== 'AbortError') toast(err.message || String(err), { error: true })
+    }
+  }
+
+  const regenerate = async (para) => {
+    if (busyId) return
+    try {
+      const next = await generateOne(para)
+      const fresh = next?.sections?.flatMap(section => section.paragraphs).find(row => row.id === para.id)
+      if (fresh?.audio) await playFile(fresh.audio.file, fresh.id)
+    } catch {
+      /* 错误已经显示在面板里 */
+    }
+  }
+
+  const reroll = async (para) => {
+    if (busyId) return
+    try {
+      const next = await generateOne(para, { reroll: true })
+      const fresh = next?.sections?.flatMap(section => section.paragraphs).find(row => row.id === para.id)
+      if (fresh?.audio) await playFile(fresh.audio.file, fresh.id)
+    } catch {
+      /* 同上 */
+    }
+  }
+
+  const stopSequence = () => {
+    if (stopRef.current) stopRef.current.current = true
+    const audio = audioRef.current
+    if (audio) audio.pause()
+    setSequence('idle')
+    setPlayingId('')
+  }
+
+  const playAll = async () => {
+    if (sequence === 'running') {
+      stopSequence()
+      return
+    }
+    const stop = { current: false }
+    stopRef.current = stop
+    setSequence('running')
+    setError('')
+    try {
+      let current = scriptRef.current
+      for (const [si, section] of current.sections.entries()) {
+        for (const [pi, paragraph] of section.paragraphs.entries()) {
+          if (stop.current) return
+          const live = current.sections[si].paragraphs[pi]
+          if (!String(live.text ?? '').trim()) continue
+          let row = live
+          if (!row.audio || row.stale) {
+            setPlayingId(row.id)
+            const next = await generateOne(row)
+            if (stop.current) return
+            current = next
+            applyScript(next)
+            row = next.sections[si].paragraphs[pi]
+          }
+          if (!row?.audio) continue
+          await playFile(row.audio.file, row.id)
+          if (stop.current) return
+          const gap = gapAfter(current, si, pi)
+          if (gap > 0) await sleep(gap * 1000)
+        }
+      }
+    } catch (err) {
+      if (!stop.current) toast(err.message || String(err), { error: true })
+    } finally {
+      if (stopRef.current === stop) stopRef.current = null
+      setSequence('idle')
+      setPlayingId('')
+    }
+  }
+
+  const runGenerateAll = async () => {
+    setError('')
+    try {
+      const result = await voiceAll(post.id)
+      setJob(result.job)
+    } catch (err) {
+      setError(err.message || String(err))
+    }
+  }
+
+  const runExport = async () => {
+    setExporting(true)
+    setError('')
+    try {
+      const result = await voiceExportFile(post.id)
+      const stamped = scriptRef.current ? { ...scriptRef.current, lastExport: { path: result.path, duration: result.duration, at: new Date().toISOString() } } : null
+      if (stamped) applyScript(stamped)
+      toast(t('已导出：{path}', { path: result.path }))
+    } catch (err) {
+      setError(err.message || String(err))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const persist = async (sections) => {
+    const next = { ...scriptRef.current, sections }
+    applyScript(next)
+    try {
+      const result = await voiceSave(post.id, sections)
+      if (result.script) applyScript(result.script)
+    } catch (err) {
+      toast(err.message || String(err), { error: true })
+    }
+  }
+
+  const commitText = async (si, pi) => {
+    const paragraph = script?.sections?.[si]?.paragraphs?.[pi]
+    if (!paragraph) return
+    const value = String(draftText ?? '').trim()
+    setEditing(null)
+    if (!value || value === paragraph.text) return
+    const sections = script.sections.map((section, sIdx) => ({
+      ...section,
+      paragraphs: section.paragraphs.map((row, pIdx) => (sIdx === si && pIdx === pi ? { ...row, text: value } : row)),
+    }))
+    await persist(sections)
+  }
+
+  const commitPause = async (si, pi, raw) => {
+    const paragraph = script?.sections?.[si]?.paragraphs?.[pi]
+    if (!paragraph) return
+    const value = Math.min(3, Math.max(0.05, Math.round((Number(raw) || 0.45) * 100) / 100))
+    if (Math.abs(value - Number(paragraph.pause || 0)) < 0.001) return
+    const sections = script.sections.map((section, sIdx) => ({
+      ...section,
+      paragraphs: section.paragraphs.map((row, pIdx) => (sIdx === si && pIdx === pi ? { ...row, pause: value } : row)),
+    }))
+    await persist(sections)
+  }
+
+  const runScript = async () => {
+    setScriptBusy(true)
+    setError('')
+    try {
+      const result = await voiceScript(post.id)
+      applyScript(result.script)
+      toast(t('口播稿已更新'))
+    } catch (err) {
+      setError(err.message || String(err))
+    } finally {
+      setScriptBusy(false)
+    }
+  }
+
+  const changeVoiceSize = (delta) => {
+    const next = Math.min(26, Math.max(12, Number(voiceSize) + delta))
+    if (next !== voiceSize) saveSettings({ layout: { voiceSize: next } }, { silent: true })
+  }
+
+  const paragraphs = script?.sections?.flatMap(section => section.paragraphs) ?? []
+  const progress = audioProgress(script)
+  const total = totalSeconds(script)
+  const missing = progress.total - progress.done
+  const ready = status?.ok !== false
+  const running = job?.status === 'running'
+
+  return (
+    <div className="md-voice">
+      <header className="md-voice-head">
+        <b>{t('口播稿')}</b>
+        <span className="md-voice-size" role="group" aria-label={t('口播稿字号')}>
+          <button type="button" onClick={() => changeVoiceSize(-1)} disabled={voiceSize <= 12} aria-label={t('减小字号')}>A−</button>
+          <span>{voiceSize}</span>
+          <button type="button" onClick={() => changeVoiceSize(1)} disabled={voiceSize >= 26} aria-label={t('增大字号')}>A＋</button>
+        </span>
+        <span style={{ flex: 1 }} />
+        {script ? <span className="md-voice-count">{t('{done}/{n} 段', { done: progress.done, n: progress.total })}</span> : null}
+        {script ? (
+          <button
+            type="button"
+            className="md-btn is-small"
+            onClick={() => {
+              const text = script.sections.map(section => `## ${section.title}\n${section.paragraphs.map(row => `${row.text}${Number(row.pause) ? `[pause: ${Number(row.pause).toFixed(1)}s]` : ''}`).join('\n')}`).join('\n\n')
+              navigator.clipboard?.writeText(text).then(() => toast(t('已复制')), () => {})
+            }}
+          >
+            {t('复制')}
+          </button>
+        ) : null}
+      </header>
+
+      <div className="md-voice-body" style={{ '--voice-size': `${voiceSize}px` }}>
+        {!ready ? (
+          <p className="md-voice-empty md-voice-warn">{status?.reason || t('本机没有可用的 ChatTTS 环境，先按文档装好再回来。')}</p>
+        ) : null}
+
+        {!script ? (
+          <p className="md-voice-empty">{t('还没有口播稿。点下面按钮，用当前这篇稿子生成一份带分段和停顿标记的口播稿。')}</p>
+        ) : null}
+
+        {script && !paragraphs.length ? (
+          <p className="md-voice-empty">{t('口播稿是空的，先重新生成一份。')}</p>
+        ) : null}
+
+        {script?.sections?.map((section, si) => (
+          <div className="md-voice-sec" key={`${si}-${section.title}`}>
+            {section.title ? <h4>{section.title}</h4> : null}
+            {section.paragraphs.map((paragraph, pi) => {
+              const isEditing = editing === paragraph.id
+              const isBusy = busyId === paragraph.id
+              const isPlaying = playingId === paragraph.id
+              const stale = Boolean(paragraph.audio && paragraph.stale)
+              const missingHere = !paragraph.audio
+              return (
+                <div className={`md-voice-para${isPlaying ? ' is-playing' : ''}${isBusy ? ' is-busy' : ''}`} key={paragraph.id}>
+                  <div className="md-voice-row">
+                    <button
+                      type="button"
+                      className={`md-voice-play${isPlaying ? ' is-on' : ''}`}
+                      onClick={() => playParagraph(paragraph)}
+                      disabled={isBusy}
+                      title={isBusy ? t('正在生成…') : t('试听这一段')}
+                      aria-label={t('试听这一段')}
+                    >
+                      {isBusy ? <span className="md-voice-spin" /> : <Icon name={isPlaying ? 'stop' : 'play'} size={11} fill={!isPlaying} />}
+                    </button>
+                    <div className="md-voice-text">
+                      {isEditing ? (
+                        <textarea
+                          className="md-voice-edit"
+                          value={draftText}
+                          autoFocus
+                          rows={Math.max(2, Math.ceil((draftText.length || 10) / 18))}
+                          onChange={event => setDraftText(event.target.value)}
+                          onBlur={() => commitText(si, pi)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape') { setEditing(null) }
+                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); commitText(si, pi) }
+                          }}
+                        />
+                      ) : (
+                        <p
+                          role="button"
+                          tabIndex={0}
+                          className="md-voice-line"
+                          onClick={() => { setEditing(paragraph.id); setDraftText(paragraph.text) }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setEditing(paragraph.id); setDraftText(paragraph.text) }
+                          }}
+                          title={t('点一下改这一段')}
+                        >
+                          {codeOf(paragraph.text)}
+                        </p>
+                      )}
+                    </div>
+                    <span className={`md-voice-time${stale || missingHere ? ' is-stale' : ''}`}>
+                      {paragraph.audio && !paragraph.stale ? clock(paragraph.audio.dur) : stale ? t('已过时') : '—'}
+                    </span>
+                  </div>
+                  {!isEditing ? (
+                    <div className="md-voice-acts">
+                      <label className="md-voice-chip" title={t('这一段之后的停顿')}>
+                        <span>{t('停顿')}</span>
+                        <input
+                          key={`${paragraph.id}-${paragraph.pause}`}
+                          type="number"
+                          min="0.05"
+                          max="3"
+                          step="0.1"
+                          defaultValue={Number(paragraph.pause || 0).toFixed(1)}
+                          onBlur={event => commitPause(si, pi, event.target.value)}
+                        />
+                        <span>s</span>
+                      </label>
+                      <button type="button" className="md-voice-mini" disabled={isBusy || !ready} onClick={() => regenerate(paragraph)}>
+                        {isBusy ? t('生成中…') : t('重新生成')}
+                      </button>
+                      <button type="button" className="md-voice-mini" disabled={isBusy || !ready} onClick={() => reroll(paragraph)} title={t('不改字，换个语气再抽一版')}>
+                        {t('换一版')}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        ))}
+
+        {error ? <p className="md-voice-error">{error}</p> : null}
+      </div>
+
+      <footer className="md-voice-foot is-column">
+        {running ? (
+          <div className="md-voice-progress">
+            <div className="md-voice-progress-bar">
+              <span style={{ width: `${job.total ? Math.round((job.done / job.total) * 100) : 0}%` }} />
+            </div>
+            <small>{t('正在生成第 {done}/{n} 段…', { done: Math.min(job.done + 1, job.total), n: job.total })}</small>
+          </div>
+        ) : null}
+        <div className="md-voice-bar">
+          <button
+            type="button"
+            className={`md-btn is-small${sequence === 'running' ? ' is-on' : ''}`}
+            onClick={playAll}
+            disabled={!script || !paragraphs.length || !ready}
+          >
+            <Icon name={sequence === 'running' ? 'stop' : 'play'} size={12} fill={sequence !== 'running'} />
+            {sequence === 'running' ? t('停止') : t('顺序播放')}
+          </button>
+          {running ? (
+            <button type="button" className="md-btn is-small" onClick={async () => { try { await voiceCancel(post.id) } catch { /* 任务可能刚好结束 */ } }}>{t('暂停生成')}</button>
+          ) : (
+            <button type="button" className="md-btn is-small" onClick={runGenerateAll} disabled={!script || !paragraphs.length || !ready || !missing}>
+              {missing ? t('生成全部（缺 {n}）', { n: missing }) : t('全部已生成')}
+            </button>
+          )}
+          <span style={{ flex: 1 }} />
+          <button type="button" className="md-btn is-primary is-small" onClick={runExport} disabled={!progress.total || !progress.done || exporting}>
+            {exporting ? t('导出中…') : t('一键导出')}
+          </button>
+        </div>
+        <div className="md-voice-footline">
+          <small className="md-muted">
+            {total ? t('总长约 {time}', { time: clock(total) }) : null}
+            {progress.done ? ` · ${t('已生成 {n} 段', { n: progress.done })}` : ''}
+          </small>
+          <span style={{ flex: 1 }} />
+          {script?.lastExport?.path ? (
+            <button type="button" className="md-voice-link" onClick={() => voiceRevealFile(post.id).catch(() => {})}>
+              {t('打开上次导出')}
+            </button>
+          ) : null}
+          {script?.at ? (
+            <small className="md-muted">{t('生成于 {time}', { time: new Date(script.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</small>
+          ) : null}
+        </div>
+        <button type="button" className="md-btn is-small md-voice-gen" disabled={scriptBusy || !String(post?.draft || '').trim()} onClick={runScript}>
+          {scriptBusy ? t('正在生成…') : script ? t('重新生成口播稿') : t('生成口播稿')}
+        </button>
+      </footer>
+    </div>
+  )
+}

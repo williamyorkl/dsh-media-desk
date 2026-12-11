@@ -9,6 +9,8 @@ const DEFAULTS = {
   // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型
   assistant: { provider: '', model: '' },
   voice: '',
+  // 口播音频（本机 ChatTTS）：音色、线程、默认停顿、以及换机器时要改的路径
+  voiceAudio: { seed: 13, threads: 4, gap: 0.45, pythonPath: '', modelDir: '' },
   exportDir: '',
   clip: { storage: 'local', bucket: '', domain: '', prefix: 'media-desk/clips', asr: { enabled: true, model: '', lang: 'zh' } },
   generateImages: true,
@@ -48,6 +50,7 @@ export class Settings {
         ...saved,
         image: { ...DEFAULTS.image, ...saved.image },
         assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) },
+        voiceAudio: { ...DEFAULTS.voiceAudio, ...(saved.voiceAudio ?? {}) },
         clip: { ...DEFAULTS.clip, ...(saved.clip ?? {}) },
         layout: {
           ...DEFAULTS.layout,
@@ -143,6 +146,27 @@ export class Settings {
       }
     }
     if (typeof patch.voice === 'string') next.voice = patch.voice.slice(0, 8000)
+    if (patch.voiceAudio && typeof patch.voiceAudio === 'object') {
+      const audio = patch.voiceAudio
+      if (audio.seed !== undefined) {
+        const seed = Number(audio.seed)
+        if (!Number.isFinite(seed) || seed < 0 || seed > 2147483647) throw Object.assign(new Error(tr('音色编号要是 0 以上的整数')), { status: 400 })
+        next.voiceAudio.seed = Math.floor(seed)
+      }
+      if (audio.threads !== undefined) {
+        const threads = Number(audio.threads)
+        if (!Number.isFinite(threads)) throw Object.assign(new Error(tr('线程数无效')), { status: 400 })
+        next.voiceAudio.threads = clamp(threads, 1, 8, next.voiceAudio.threads)
+      }
+      if (audio.gap !== undefined) {
+        const gap = Number(audio.gap)
+        if (!Number.isFinite(gap)) throw Object.assign(new Error(tr('停顿长度无效')), { status: 400 })
+        next.voiceAudio.gap = Math.min(3, Math.max(0.05, Math.round(gap * 100) / 100))
+      }
+      for (const key of ['pythonPath', 'modelDir']) {
+        if (typeof audio[key] === 'string') next.voiceAudio[key] = audio[key].trim().slice(0, 500)
+      }
+    }
     if (typeof patch.exportDir === 'string') next.exportDir = patch.exportDir.trim().slice(0, 500)
     if (typeof patch.generateImages === 'boolean') next.generateImages = patch.generateImages
     if (patch.imageCount !== undefined) next.imageCount = clamp(patch.imageCount, 0, 4, current.imageCount)

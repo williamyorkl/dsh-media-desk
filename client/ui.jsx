@@ -31,6 +31,7 @@ const PATHS = {
   zoomOut: 'M6 12h12',
   target: 'M12 4v3M12 17v3M4 12h3M17 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   play: 'M8 5.5v13l11-6.5z',
+  stop: 'M7.5 7.5h9v9h-9z',
   undo: 'M8 6L4 10l4 4M4 10h10a5 5 0 0 1 0 10h-3',
   bolt: 'M13 3L5 14h6l-1 7 8-11h-6z',
   refresh: 'M19 8a8 8 0 0 0-14-1L4 9M5 16a8 8 0 0 0 14 1l1-2M4 4v5h5M20 20v-5h-5',

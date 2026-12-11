@@ -252,6 +252,51 @@ export function voiceScript(id) {
   return request('voice-script', { id })
 }
 
+/** 口播音频：本机 ChatTTS 能不能跑、worker 在不在。 */
+export function voiceStatusInfo() {
+  return request('voice/status', {})
+}
+
+/** 合成一段口播音频（已有且没改字就直接复用）。 */
+export function voiceSay(postId, paraId) {
+  return request('voice/say', { postId, paraId })
+}
+
+/** 不改字，换个语气再抽一版。 */
+export function voiceReroll(postId, paraId) {
+  return request('voice/reroll', { postId, paraId })
+}
+
+/** 保存段落文字 / 停顿的改动。 */
+export function voiceSave(postId, sections) {
+  return request('voice/save', { postId, sections })
+}
+
+/** 把还缺音频的段排到后台慢慢补。 */
+export function voiceAll(postId) {
+  return request('voice/all', { postId })
+}
+
+/** 查后台补齐任务的进度（顺带拿最新的脚本）。 */
+export function voiceJob(postId) {
+  return request('voice/job', { postId })
+}
+
+/** 让后台补齐任务停在当前这段之后。 */
+export function voiceCancel(postId) {
+  return request('voice/cancel', { postId })
+}
+
+/** 把所有段合成一条 mp3 导出。 */
+export function voiceExportFile(postId) {
+  return request('voice/export', { postId })
+}
+
+/** 在访达里打开上次导出的音频。 */
+export function voiceRevealFile(postId) {
+  return request('voice/reveal', { postId })
+}
+
 /** 保存一套素材排版（前台拖动、设置里改数字都走这里）。 */
 export function saveLayout(profile, grid) {
   return request('layout', { profile, grid })
