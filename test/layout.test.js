@@ -71,6 +71,25 @@ test('整套排版：五个档案都在，缺的补默认，脏值丢掉', () =>
   assert.deepEqual(partial.xhsVideo, LAYOUT_DEFAULTS.xhsVideo)
 })
 
+test('老剪藏补上排版档案：小红书视频/图文、公众号三类能确定', async () => {
+  const { buildSeed, migrateState } = await import('../src/seed.js')
+  const state = buildSeed(new Date('2026-10-31T15:00:00+08:00'))
+  state.items[0].clip = { platform: 'xiaohongshu', video: { src: 'v' } }
+  state.items[1].clip = { platform: 'xiaohongshu', images: [{ src: 'a' }] }
+  state.items[2].clip = { platform: 'wechat', article: { blocks: [] } }
+  state.items[3].clip = { platform: 'youtube', video: { src: 'v' } }
+  migrateState(state)
+  assert.equal(state.items[0].clip.profile, 'xhsVideo')
+  assert.equal(state.items[1].clip.profile, 'xhsImage')
+  assert.equal(state.items[2].clip.profile, 'wechat')
+  // 其他平台不写死，留给前端按画幅判断
+  assert.equal(state.items[3].clip.profile, undefined)
+  // 已经有的不覆盖
+  state.items[0].clip.profile = 'xhsImage'
+  migrateState(state)
+  assert.equal(state.items[0].clip.profile, 'xhsImage')
+})
+
 test('示例数据里带着整套排版（migrateState 补上）', async () => {
   const { buildSeed, migrateState } = await import('../src/seed.js')
   const state = buildSeed(new Date('2026-10-31T15:00:00+08:00'))
