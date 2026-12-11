@@ -2,9 +2,9 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
+import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postFootage, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
 import { candidateMaterials, locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
-import { inPool, poolsOf } from '../src/pools.js'
+import { pickableFor, postRefs, toggleId, withoutId } from '../src/pools.js'
 import { threadForMark } from '../src/threads.js'
 import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
@@ -233,10 +233,9 @@ export function PostView() {
     )
   }
 
-  const refs = (post.inspirationIds ?? []).map(id => items.find(row => row.id === id)).filter(Boolean)
-  // 参考写作用，片源剪辑用：两边分开列，写稿只吃参考
-  const ideaRefs = refs.filter(item => inPool(item, 'idea'))
-  const footageRefs = refs.filter(item => inPool(item, 'footage'))
+  // 参考和片源是帖子上的两份独立清单：inspirationIds / footageIds。
+  // 在片源里删一条，参考里那条还在——两个页签不共享同一个列表。
+  const { idea: ideaRefs, footage: footageRefs } = postRefs(post, items)
   // 上次生成初稿用到的材料凭据（主机记在帖子上）
   const draftSources = post.draftSources ?? null
   const sourcesTip = draftSources
@@ -247,7 +246,9 @@ export function PostView() {
       ].join('\n')).join('\n\n')
     : ''
   // 所有还没关联的灵感都能加：本项目的排在前面，刚加的笔记也在里面
-  const candidates = candidateMaterials(items, post.projectId, refs.map(ref => ref.id))
+  // 两边的候选各自排除已关联的：参考按池筛（只挑灵感），片源只要有视频就能挑
+  const ideaCandidates = candidateMaterials(items, post.projectId, post.inspirationIds ?? []).filter(row => pickableFor(row, 'idea'))
+  const footageCandidates = candidateMaterials(items, post.projectId, post.footageIds ?? []).filter(row => pickableFor(row, 'footage'))
   const annotations = post.annotations ?? []
 
   const captureSel = () => {
@@ -468,25 +469,50 @@ export function PostView() {
     })
   }
 
+  // 参考：只改 inspirationIds，片源那份不动
   const toggleRef = async (id) => {
-    const ids = refs.some(ref => ref.id === id) ? refs.filter(ref => ref.id !== id).map(ref => ref.id) : [...refs.map(ref => ref.id), id]
     try {
-      await postLink(post.id, ids)
+      await postLink(post.id, toggleId(post.inspirationIds, id))
       await loadDesk()
     } catch (err) {
       toast(err.message, { error: true })
     }
   }
 
-  // 把一条素材移出这篇稿子：只断开关联，正文、标注和讨论都不动（再加回来就都还在）
+  // 片源：只改 footageIds，参考那份不动
+  const toggleFootage = async (id) => {
+    try {
+      await postFootage(post.id, toggleId(post.footageIds, id))
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
+  // 把一条素材移出参考：只断开关联，正文、标注和讨论都不动（再加回来就都还在）
   const removeRef = async (item) => {
     if (busy) return
     setBusy(true)
     try {
-      await postLink(post.id, refs.filter(ref => ref.id !== item.id).map(ref => ref.id))
+      await postLink(post.id, withoutId(post.inspirationIds, item.id))
       setOpenRef(current => (current === item.id ? null : current))
       await loadDesk()
-      toast(t('已把「{title}」移出这篇稿子', { title: item.title }))
+      toast(t('已把「{title}」移出参考', { title: item.title }))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // 移出片源：只动 footageIds
+  const removeFootage = async (item) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await postFootage(post.id, withoutId(post.footageIds, item.id))
+      await loadDesk()
+      toast(t('已把「{title}」移出片源', { title: item.title }))
     } catch (err) {
       toast(err.message, { error: true })
     } finally {
@@ -740,8 +766,7 @@ export function PostView() {
                   <div className="md-post-add">
                     <input value={picker} onChange={event => setPicker(event.target.value)} placeholder={t('搜索要关联的灵感')} />
                     <div className="md-post-add-list">
-                      {candidates
-                        .filter(row => inPool(row, 'idea'))
+                      {ideaCandidates
                         .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''} ${row.body ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
                         .slice(0, 20)
                         .map((row, index, list) => {
@@ -776,9 +801,9 @@ export function PostView() {
                         <button type="button" className="md-post-ref-head" onClick={() => openItem(item.id)}>
                           <Icon name="film" size={11} />
                           <span>{item.title}</span>
-                          <small>{item.clip?.video?.w && item.clip?.video?.h ? `${item.clip.video.w}×${item.clip.video.h}` : poolsOf(item).includes('idea') ? t('两用') : t('片源')}</small>
+                          <small>{item.clip?.video?.w && item.clip?.video?.h ? `${item.clip.video.w}×${item.clip.video.h}` : t('片源')}</small>
                         </button>
-                        <button type="button" className="md-post-ref-del" aria-label={t('移出「{title}」', { title: item.title })} title={t('移出「{title}」', { title: item.title })} disabled={busy} onClick={() => removeRef(item)}>
+                        <button type="button" className="md-post-ref-del" aria-label={t('移出片源「{title}」', { title: item.title })} title={t('移出片源「{title}」', { title: item.title })} disabled={busy} onClick={() => removeFootage(item)}>
                           <Icon name="close" size={11} />
                         </button>
                       </div>
@@ -788,12 +813,11 @@ export function PostView() {
                   <div className="md-post-add">
                     <input value={picker} onChange={event => setPicker(event.target.value)} placeholder={t('搜索要关联的片源')} />
                     <div className="md-post-add-list">
-                      {candidates
-                        .filter(row => inPool(row, 'footage'))
+                      {footageCandidates
                         .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''} ${row.body ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
                         .slice(0, 20)
                         .map(row => (
-                          <button type="button" key={row.id} onClick={() => toggleRef(row.id)}>
+                          <button type="button" key={row.id} onClick={() => toggleFootage(row.id)}>
                             <Icon name="plus" size={11} />
                             <span>{row.title}</span>
                             <small>{row.clip?.platform ?? row.kind}</small>

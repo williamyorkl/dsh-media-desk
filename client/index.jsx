@@ -81,13 +81,13 @@ function CaptureDialog() {
               <small>{t('会自动读取页面的标题、简介和封面。')}</small>
             </label>
             <div className="md-field">
-              <span>{t('放进哪个池')}</span>
+              <span>{t('放进哪里')}</span>
               <div className="md-chips">
-                <button type="button" className={purpose === 'idea' ? 'is-on' : ''} onClick={() => setPurpose('idea')}>{t('参考')}</button>
-                <button type="button" className={purpose === 'footage' ? 'is-on' : ''} onClick={() => setPurpose('footage')}>{t('片源')}</button>
+                <button type="button" className={purpose === 'idea' ? 'is-on' : ''} onClick={() => setPurpose('idea')}>{t('灵感')}</button>
+                <button type="button" className={purpose === 'footage' ? 'is-on' : ''} onClick={() => setPurpose('footage')}>{t('素材')}</button>
                 <button type="button" className={purpose === 'both' ? 'is-on' : ''} onClick={() => setPurpose('both')}>{t('两用')}</button>
               </div>
-              <small>{purpose === 'footage' ? t('片源只存视频，不转录、不拆解，留给剪辑用。') : purpose === 'both' ? t('既拆解也留着剪辑。') : t('参考会转录、拆解，用来写稿。')}</small>
+              <small>{purpose === 'footage' ? t('素材只存视频，不转录、不拆解，留给剪辑用。') : purpose === 'both' ? t('既拆解也留着剪辑。') : t('灵感会转录、拆解，用来写稿。')}</small>
             </div>
           </>
         ) : tab === 'file' ? (

@@ -43,7 +43,8 @@
     "test": "node --test test/*.test.js",
     "assets": "python3 scripts/gen-assets.py",
     "index": "node scripts/build-index.mjs",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "ui-test": "node test/ui/click-test.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-plugin-market-index": "^0.2.1-rc.2",

@@ -3,7 +3,6 @@ import { callModel, modelStatus } from './ai.js'
 import { digestText, tagNamesOf } from './draft.js'
 import { tr } from './i18n.js'
 import { newId } from './ops.js'
-import { inPool } from './pools.js'
 import { alignThread, ensureThreads, normalizeSection, normalizeThread, normalizeSelection, pruneThreads, pushMessages, threadId, threadOf, threadsOf } from './threads.js'
 
 const MAX_HISTORY = 12
@@ -29,10 +28,10 @@ export async function postChatTurn(ctx, store, { postId, message, threadId: want
   const picked = normalizeSelection(selection) ?? existing?.selection ?? null
   const history = (existing?.messages ?? []).slice(-MAX_HISTORY)
 
-  // 讨论是写稿的事，片源不进来（它的逐字稿即使有，也只会干扰这一段的话境）
+  // 讨论是写稿的事：只带参考清单里的素材（片源在 post.footageIds，不在这里）
   const materials = (post.inspirationIds ?? [])
     .map(refId => state.items.find(item => item.id === refId))
-    .filter(item => item && inPool(item, 'idea'))
+    .filter(Boolean)
     .map(item => ({ title: item.title, text: digestText(item, { tags: tagNamesOf(item, state) }) }))
 
   const draft = String(post.draft ?? '')

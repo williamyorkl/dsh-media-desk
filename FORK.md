@@ -162,6 +162,23 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
   往 `host.js` 里加调用记得同步 import 列表
 
+## 素材分区：参考 / 片源（v2.31.0）
+
+写稿和剪辑是两条流水线，素材分成两个池，帖子分成两份清单：
+
+- **库**（`item.pools`）：`idea` 进灵感墙、跑转录+拆解；`footage` 进素材页，只存视频不转录。
+  两个都能有（知识视频两用）。老数据没这个字段 → 一律当 `idea`，不需要迁移。
+- **帖子**（`post.inspirationIds` / `post.footageIds`）：参考给写稿，片源给剪辑，**互不影响**。
+  从片源删一条不会动参考——之前两个页签共用 `inspirationIds` 时踩过这个坑（删一个两边都没）。
+- 初稿、口播、帖子讨论只读 `inspirationIds`；`referenceItem` 的候选也只挑 `idea` 池。
+- 老帖子第一次 GET 时自动把「纯片源」从 `inspirationIds` 挪到 `footageIds`（两用的留在参考）。
+
+### 页面点击回归
+
+`npm run ui-test`：把真的 `PostView` 挂到一个静态页（`test/ui/`，`./desk.js` 换成
+`fake-desk.js`），用本机 CDP（默认 9222）真的点，断言「片源增删不影响参考」。
+需要先有一个带调试端口的 Chrome（见 `browser-cdp` skill）；没有就跳过，不挡 `npm test`。
+
 ## 构建与装到本地 DSH
 
 ```bash

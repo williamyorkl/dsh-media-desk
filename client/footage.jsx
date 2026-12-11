@@ -130,8 +130,8 @@ export function FootageView() {
                   <button type="button" className="md-footage-title" onClick={() => openItem(item.id)}>{item.title}</button>
                   <small className="md-footage-meta">{metaOf(item)}</small>
                   <div className="md-footage-pools">
-                    <PoolChip on={poolsOf(item).includes('idea')} label={t('参考')} onClick={() => togglePool(item, 'idea')} />
-                    <PoolChip on={poolsOf(item).includes('footage')} label={t('片源')} onClick={() => togglePool(item, 'footage')} />
+                    <PoolChip on={poolsOf(item).includes('idea')} label={t('灵感')} onClick={() => togglePool(item, 'idea')} />
+                    <PoolChip on={poolsOf(item).includes('footage')} label={t('素材')} onClick={() => togglePool(item, 'footage')} />
                   </div>
                 </div>
               </article>

@@ -1,0 +1,133 @@
+// 页面点击回归：起一个静态页面挂真组件 + 假 desk，用 CDP 真的点，断言 DOM 和计数。
+// 依赖本机已开的 Chrome 调试端口（browser-cdp skill 的 9222）。
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+const PORT = process.env.CDP_PORT || '9222'
+const HARNESS = fileURLToPath(new URL('./harness.html', import.meta.url))
+const BUILD = fileURLToPath(new URL('./build.mjs', import.meta.url))
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function cdpAlive() {
+  try {
+    const { stdout } = await run('curl', ['-s', '--max-time', '2', `http://127.0.0.1:${PORT}/json/version`])
+    return stdout.includes('Browser')
+  } catch {
+    return false
+  }
+}
+
+async function open(url) {
+  await run('agent-browser', ['--cdp', PORT, 'open', url], { timeout: 30_000 })
+  await sleep(500)
+}
+
+async function js(expression) {
+  const { stdout } = await run('agent-browser', ['--cdp', PORT, 'eval', expression], { timeout: 30_000 })
+  const text = String(stdout).trim().split('\n').filter(Boolean).at(-1) ?? ''
+  // agent-browser 会把结果再 JSON 编码一层：先解外层，再解里面那层
+  let value = text
+  for (let i = 0; i < 2 && typeof value === 'string'; i += 1) {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      break
+    }
+  }
+  return value
+}
+
+const clickTab = index => js(`(() => { document.querySelectorAll('.md-post-tabs button')[${index}].click(); return 'ok' })()`)
+const state = () => js(`JSON.stringify({
+  tabs: [...document.querySelectorAll('.md-post-tabs button')].map(b => b.textContent.trim()),
+  rows: [...document.querySelectorAll('.md-post-ref-head span')].map(e => e.textContent),
+  picker: [...document.querySelectorAll('.md-post-add-list button')].map(b => b.textContent.trim()),
+})`)
+const clickPicker = keyword => js(`(() => {
+  const el = [...document.querySelectorAll('.md-post-add-list button')].find(b => b.textContent.includes(${JSON.stringify(keyword)}))
+  if (!el) return 'missing'
+  el.click()
+  return 'ok'
+})()`)
+const clickRemove = keyword => js(`(() => {
+  const row = [...document.querySelectorAll('.md-post-ref')].find(r => r.textContent.includes(${JSON.stringify(keyword)}))
+  if (!row) return 'missing'
+  row.querySelector('.md-post-ref-del').click()
+  return 'ok'
+})()`)
+
+const failures = []
+function check(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected)
+  console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : `\n    期望 ${JSON.stringify(expected)}\n    实际 ${JSON.stringify(actual)}`}`)
+  if (!ok) failures.push(name)
+}
+
+/** 点完等一拍，React 重渲染不是同步的。 */
+async function settle() { await sleep(250) }
+
+if (!(await cdpAlive())) {
+  console.error(`没有检测到 CDP（127.0.0.1:${PORT}）。先按 browser-cdp skill 起一个带调试端口的 Chrome，再跑。`)
+  process.exit(2)
+}
+
+await run(process.execPath, [BUILD], { timeout: 120_000 })
+await open(`file://${HARNESS}`)
+
+let s = await state()
+check('初始：参考 2 / 片源 0', s.tabs, ['参考 2', '片源 0', '标注 0'])
+check('初始：参考里两条', s.rows, ['一篇文章', '一条电影切片'])
+
+await clickTab(1) // 片源
+await settle()
+s = await state()
+check('片源页：空的', s.rows, [])
+check('片源页：有视频的都能挑（含参考里那条）', s.picker, ['一条电影切片youtube', '另一条片源youtube'])
+
+await clickPicker('一条电影切片')
+await settle()
+s = await state()
+check('加进片源：片源 1，参考不动', s.tabs, ['参考 2', '片源 1', '标注 0'])
+check('加进片源：列表里出现了', s.rows, ['一条电影切片'])
+
+// 这就是之前的 bug：从片源删，参考也跟着没了
+await clickRemove('一条电影切片')
+await settle()
+s = await state()
+check('从片源删：片源 0，参考还是 2', s.tabs, ['参考 2', '片源 0', '标注 0'])
+
+await clickTab(0) // 参考
+await settle()
+s = await state()
+check('回参考：那条还在', s.rows, ['一篇文章', '一条电影切片'])
+
+// 反过来：加进参考，再从参考删，片源不受影响
+await clickTab(1)
+await settle()
+await clickPicker('一条电影切片')
+await settle()
+await clickTab(0)
+await settle()
+s = await state()
+check('前置：参考 2 / 片源 1', s.tabs, ['参考 2', '片源 1', '标注 0'])
+check('参考页的候选里不该再有它', s.picker.includes('一条电影切片youtube'), false)
+
+await clickRemove('一条电影切片')
+await settle()
+s = await state()
+check('从参考删：参考 1，片源还是 1', s.tabs, ['参考 1', '片源 1', '标注 0'])
+check('从参考删：参考列表少一条', s.rows, ['一篇文章'])
+
+await clickTab(1)
+await settle()
+s = await state()
+check('片源页：那条还在', s.rows, ['一条电影切片'])
+
+if (failures.length) {
+  console.error(`\n${failures.length} 项失败`)
+  process.exit(1)
+}
+console.log('\n全部通过')

@@ -223,6 +223,10 @@ export function postLink(id, inspirationIds) {
   return request('post', { action: 'link', id, inspirationIds })
 }
 
+export function postFootage(id, footageIds) {
+  return request('post', { action: 'link', id, footageIds })
+}
+
 export function applyRewrite(postId, payload) {
   return request('apply-rewrite', { postId, ...payload })
 }

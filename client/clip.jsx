@@ -414,8 +414,8 @@ export function ClipTile({ item, open, onToggle }) {
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
         <span className="md-pools" role="group" aria-label={t('素材分区')}>
-          <button type="button" className={`md-pool-chip ${pools.includes('idea') ? 'is-on' : ''}`} onClick={() => togglePool('idea')}>{t('参考')}</button>
-          <button type="button" className={`md-pool-chip ${pools.includes('footage') ? 'is-on' : ''}`} onClick={() => togglePool('footage')}>{t('片源')}</button>
+          <button type="button" className={`md-pool-chip ${pools.includes('idea') ? 'is-on' : ''}`} onClick={() => togglePool('idea')}>{t('灵感')}</button>
+          <button type="button" className={`md-pool-chip ${pools.includes('footage') ? 'is-on' : ''}`} onClick={() => togglePool('footage')}>{t('素材')}</button>
         </span>
         {clip?.stage === 'transcribing' ? <span className="md-tile-meta md-shimmer">{t('转写中…')}</span> : null}
         <button type="button" className={`md-btn is-small ${picked.length ? 'is-on' : ''}`} onClick={() => setPickOpen(open => !open)}>
