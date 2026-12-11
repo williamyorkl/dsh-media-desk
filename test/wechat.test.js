@@ -53,3 +53,70 @@ test('标题、摘要、作者、发布时间（ct 是秒）', () => {
   const bare = parseMeta('<html></html>')
   assert.deepEqual(bare, { title: '', summary: '', author: '', publishedAt: null })
 })
+
+// 新版「文字消息」页（page_type 2 / item_show_type 10）：没有 #js_content，
+// 正文只在页内脚本的 cgiDataNew 里，换行是 \x0a 转义（罗辑思维 2026-12-11 那篇就是这样）
+const TEXT_PAGE = `<!doctype html><html><head>
+<meta property="og:title" content="有时候，让人恢复精力的不是休息，而是变化" />
+</head><body>
+<script>
+window.cgiDataNew = {
+  nick_name: '罗辑思维',
+  title: '有时候，让人恢复精力的不是休息，而是变化',
+  desc: '',
+  content_noencode: '周末休息了两天。\\x0a\\x0a休息的关键不在停，在换\\x0a\\x0a第三步：换一个地方\\n\\n换条路回家也算。',
+  create_time: '2026-12-11 16:13',
+  ori_create_time: '1796976811' * 1,
+  page_type: '2' * 1,
+  item_show_type: '10' * 1,
+  picture_page_info_list: [
+                  ],
+  text_page_info: {
+              content: '周末休息了两天。\\x0a\\x0a休息的关键不在停，在换',
+              },
+}
+</script>
+</body></html>`
+
+test('新版文字消息页：正文从页内脚本拿，转义的换行拆成段落', () => {
+  assert.equal(parseArticle(TEXT_PAGE).blocks.length, 4)
+  const body = parseArticle(TEXT_PAGE)
+  assert.deepEqual(body.blocks.map(b => b.type), ['text', 'text', 'text', 'text'])
+  assert.equal(body.blocks[0].text, '周末休息了两天。')
+  assert.equal(body.blocks.at(-1).text, '换条路回家也算。')
+  assert.deepEqual(body.images, [])
+  assert.equal(body.text, '周末休息了两天。\n\n休息的关键不在停，在换\n\n第三步：换一个地方\n\n换条路回家也算。')
+  assert.doesNotMatch(body.text, /\\x0a/, '转义没解开就会把 \\x0a 当正文')
+  // 老版那条路径不能被新分支吃掉
+  assert.equal(parseArticle(HTML).blocks[0].text, '第一段重点。')
+})
+
+test('新版文字消息页：作者和发布时间在 cgiDataNew 里', () => {
+  const meta = parseMeta(TEXT_PAGE)
+  assert.equal(meta.title, '有时候，让人恢复精力的不是休息，而是变化')
+  assert.equal(meta.author, '罗辑思维')
+  assert.equal(meta.publishedAt, new Date(1796976811 * 1000).toISOString())
+  // 只有「2026-12-11 16:13」这种字符串时按北京时间算
+  const dated = parseMeta("<script>window.cgiDataNew = {create_time: '2026-12-11 16:13'}</script>")
+  assert.equal(dated.publishedAt, '2026-12-11T08:13:00.000Z')
+})
+
+test('图片消息：配图从 picture_page_info_list 拿，只认列表里那几张', () => {
+  const page = `<html><body><script>
+window.cgiDataNew = {
+  title: '图片消息',
+  content_noencode: '',
+  picture_page_info_list: [
+    { cdn_url: 'https://mmbiz.qpic.cn/p/0?wx_fmt=jpeg', width: '1080' },
+    { cdn_url: 'https://mmbiz.qpic.cn/p/1?wx_fmt=png' },
+    { cdn_url: 'https://mmbiz.qpic.cn/p/0?wx_fmt=jpeg' },
+  ],
+  text_page_info: { content: '图注：四张图' },
+  video_page_info: { cdn_url: 'https://mmbiz.qpic.cn/other/0?wx_fmt=jpeg' },
+}
+</script></body></html>`
+  const body = parseArticle(page)
+  assert.deepEqual(body.images, ['https://mmbiz.qpic.cn/p/0?wx_fmt=jpeg', 'https://mmbiz.qpic.cn/p/1?wx_fmt=png'])
+  assert.deepEqual(body.blocks.map(b => b.type), ['text', 'image', 'image'])
+  assert.equal(body.blocks[0].text, '图注：四张图')
+})
