@@ -10,6 +10,7 @@ import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
 import { createTipLinger, REF_LINGER_MS, TIP_LINGER_MS } from './tip.js'
 import { Icon } from './ui.jsx'
+import { VideoPanel } from './video.jsx'
 import { VoicePanel } from './voice.jsx'
 
 const mmss = (seconds) => {
@@ -49,6 +50,8 @@ export function PostView() {
   const [confirmGen, setConfirmGen] = React.useState(false)
   // 口播稿对照：右侧栏换成 ChatTTS 脚本
   const [voiceOpen, setVoiceOpen] = React.useState(false)
+  // 视频稿：右侧栏换成 ChatCut 的剪辑执行卡
+  const [videoOpen, setVideoOpen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
   const [menuSource, setMenuSource] = React.useState(null)
@@ -550,8 +553,11 @@ export function PostView() {
             <span className={`md-post-save ${dirty ? 'is-dirty' : ''}`}>
               {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存 {time}', { time: new Date(savedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : ''}
             </span>
-            <button type="button" className={`md-btn is-small ${voiceOpen ? 'is-on' : ''}`} onClick={() => setVoiceOpen(open => !open)}>
+            <button type="button" className={`md-btn is-small ${voiceOpen ? 'is-on' : ''}`} onClick={() => { setVideoOpen(false); setVoiceOpen(open => !open) }}>
               <Icon name="play" size={12} />{t('口播稿')}
+            </button>
+            <button type="button" className={`md-btn is-small ${videoOpen ? 'is-on' : ''}`} onClick={() => { setVoiceOpen(false); setVideoOpen(open => !open) }}>
+              <Icon name="film" size={12} />{t('视频稿')}
             </button>
             <button type="button" className="md-btn is-small" onClick={flush} disabled={saving}>{saving ? t('保存中…') : t('保存')}</button>
             <button type="button" className="md-post-trash" aria-label={t('删除帖子')} onClick={removePost}><Icon name="trash" size={14} /></button>
@@ -695,9 +701,10 @@ export function PostView() {
               </div>
             ) : null}
 
-            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''}`}>
+            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''} ${videoOpen ? 'is-video' : ''}`}>
               {voiceOpen ? <VoicePanel key={post.id} post={post} /> : null}
-              <div className="md-post-tabs" style={voiceOpen ? { display: 'none' } : undefined}>
+              {videoOpen ? <VideoPanel key={post.id} post={post} /> : null}
+              <div className="md-post-tabs" style={voiceOpen || videoOpen ? { display: 'none' } : undefined}>
                 <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('参考')} <b>{ideaRefs.length}</b></button>
                 <button type="button" className={tab === 'footage' ? 'is-on' : ''} onClick={() => setTab('footage')}>{t('片源')} <b>{footageRefs.length}</b></button>
                 <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length + aiMarks.length}</b></button>

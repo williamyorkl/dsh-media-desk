@@ -173,6 +173,13 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 初稿、口播、帖子讨论只读 `inspirationIds`；`referenceItem` 的候选也只挑 `idea` 池。
 - 老帖子第一次 GET 时自动把「纯片源」从 `inspirationIds` 挪到 `footageIds`（两用的留在参考）。
 
+### 视频稿（剪辑执行卡）
+
+- 帖子页顶栏「视频稿」按钮（口播稿旁边），右侧栏变成一整个 textarea，贴 ChatCut 的剪辑卡。
+- 只做原文保存：`post.videoCard = { raw, at }`（`POST post {action:'update', videoCard:{raw}}`）。
+  空内容会存成 null。**解析、镜头表、调 ChatCut 还没接**。
+- 卡片格式见 `docs/chatcut-video-plan.md` 的 §5.4。
+
 ### 页面点击回归
 
 `npm run ui-test`：把真的 `PostView` 挂到一个静态页（`test/ui/`，`./desk.js` 换成

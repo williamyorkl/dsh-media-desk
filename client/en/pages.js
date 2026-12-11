@@ -415,4 +415,15 @@ export const PAGES = {
   '还没有片源。到「素材」里加视频，再关联到这篇稿子。': 'No footage yet. Add videos in Footage, then link them here.',
   搜索要关联的片源: 'Search footage to link',
   '素材分区': 'Material pool',
+
+  // 视频稿（剪辑执行卡）
+  视频稿: 'Video script',
+  '{n} 个片段': '{n} segments',
+  还没粘卡片: 'no card yet',
+  '{n} 字': '{n} characters',
+  已保存: 'Saved',
+  未保存: 'Unsaved',
+  '保存中…': 'Saving…',
+  '先原样存着。解析成镜头表、调 ChatCut 剪辑是下一步。': 'Stored as-is for now. Turning it into a shot list and cutting in ChatCut come next.',
+  '写法：片段按稿子的自然段分，每段的「口播」直接抄正文；画面用 @片名 | 画面描述 | 触发=念到“…” | 效果。': 'Format: one 片段 per draft paragraph, with 口播 copied verbatim; picture lines are @Title | what is on screen | trigger=… | effect.',
 }
