@@ -154,6 +154,11 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
   声线特质和官方试听地址）。试听直接播官方 demo，不走我们的 API、不花额度
 - **收藏**存在 `settings.voiceAudio.favorites`（id 数组）。前端只传 `voiceAudio.toggleFavorite: id` 做切换，
   不要传整份列表，否则并发保存会互相覆盖。选音色会自动切到 `backend: 'qwen'` 并写入 `qwen.voice`/`model`
+- **整篇一次生成**（`voice/whole`）：`joinWholeText()` 把 40 段揉成一篇（段与段直接相接，标签先清掉），
+  一次请求合成一条音频，存 `post.voiceScript.whole`，配套 `voice/whole/export` 出 mp3。
+  实测你那篇 1479 字：一次请求 **275 秒**音频、2767 计费字符；分段拼接版 **314 秒**——
+  多出的 39 秒里 30.6 秒是刻意留的停顿，剩下 8.3 秒是每段自带的头尾空白（**接缝感就来自这 0.2 秒/段**）
+- **并发要限流**：5 并发会撞 429。`voice/all` 是串行的所以没事，但外部脚本并发时务必 2 路 + 退避重试
 - 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
   往 `host.js` 里加调用记得同步 import 列表
 

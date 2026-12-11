@@ -189,6 +189,26 @@ function stripMarkdown(line) {
 // 一次 POST 合成一段，返回一个 24 小时有效的 wav 链接，再把字节拉下来。
 // 输出是 24kHz 单声道 wav，跟本地 ChatTTS 完全一致，所以播放、合并、导出都不用改。
 
+/** 整篇一次生成时最多送多少字；超了就先别送，免得白等一次超时。 */
+export const VOICE_WHOLE_MAX = 4000
+
+/**
+ * 把分段稿揉成一篇连续文本（给「整篇一次生成」用）。
+ * 段与段直接接上：每段本来就以句号收尾，不再补空格或逗号。
+ * @param {object} script - 结构化脚本。
+ * @returns {string} 清洗后的整篇文本。
+ */
+export function joinWholeText(script) {
+  const parts = []
+  for (const section of script?.sections ?? []) {
+    for (const paragraph of section.paragraphs ?? []) {
+      const text = stripVoiceTags(paragraph?.text)
+      if (text) parts.push(text)
+    }
+  }
+  return parts.join('')
+}
+
 export const QWEN_TTS_MODEL = 'qwen-audio-3.1-tts-plus'
 export const QWEN_TTS_VOICE = 'longanhuan_v3.1'
 export const QWEN_TTS_PATH = '/services/audio/tts/SpeechSynthesizer'
@@ -361,7 +381,7 @@ export function normalizeVoiceScript(script, seed = VOICE_SEED, variant = '') {
     sections = splitVoiceScript(script.text).sections
   }
   const value = Number(script.seed) || Number(seed) || VOICE_SEED
-  const out = { at: script.at ?? null, model: script.model ?? '', seed: value, sections: [], lastExport: script.lastExport ?? null }
+  const out = { at: script.at ?? null, model: script.model ?? '', seed: value, sections: [], lastExport: script.lastExport ?? null, whole: script.whole ?? null }
   sections.forEach((section, si) => {
     const rows = Array.isArray(section?.paragraphs) ? section.paragraphs : []
     const paragraphs = rows
@@ -412,6 +432,7 @@ export function voiceScriptForStore(script) {
     model: value.model,
     seed: value.seed,
     lastExport: value.lastExport ?? null,
+    whole: value.whole ?? null,
     sections: value.sections.map(section => ({
       title: section.title,
       paragraphs: section.paragraphs.map(paragraph => ({

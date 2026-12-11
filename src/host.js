@@ -28,8 +28,8 @@ import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
 import { dshHome, Store } from './store.js'
 import {
-  findVoiceParagraph, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
-  stripVoiceTags, sweepVoiceFiles, VOICE_SEED, voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython,
+  findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
+  stripVoiceTags, sweepVoiceFiles, VOICE_SEED, VOICE_WHOLE_MAX, voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython,
   voiceScriptForStore, voiceStatus, VoiceWorker, QWEN_TTS_MODEL, QWEN_TTS_VOICE,
 } from './voice.js'
 import { postChatTurn } from './post-chat.js'
@@ -969,6 +969,70 @@ function voiceExportName(title, lang) {
   return lang === 'en' ? `${name} - voice` : `${name}·口播`
 }
 
+/**
+ * 整篇一次生成：把 40 段揉成一篇连续文本，一次请求合成一条音频。
+ * 跟分段模式并存——分段好在能逐段返工，整篇好在段与段之间是同一个语境。
+ */
+async function voiceWhole(store, desk, settings, postId, options = {}) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const conf = voiceConf(settings)
+  if (conf.backend !== 'qwen') throw Object.assign(new Error(tr('整篇生成目前只支持云端引擎')), { status: 400 })
+  if (!conf.qwen.apiKey) throw Object.assign(new Error(tr('云端引擎还没填 API Key')), { status: 400 })
+  const variant = voiceVariant(conf)
+  const script = normalizeVoiceScript(post.voiceScript, conf.seed, variant)
+  if (!script) throw Object.assign(new Error(tr('还没有口播稿，先生成一份')), { status: 400 })
+  const text = joinWholeText(script)
+  if (!text) throw Object.assign(new Error(tr('稿件是空的')), { status: 400 })
+  if (text.length > VOICE_WHOLE_MAX) {
+    throw Object.assign(new Error(tr('整篇有 {n} 字，超过一次请求的上限（{max} 字），请用分段模式', { n: text.length, max: VOICE_WHOLE_MAX })), { status: 400 })
+  }
+
+  const hash = voiceHash(text, conf.seed)
+  const force = options.force === true
+  const existing = script.whole
+  if (!force && existing && existing.hash === hash && existing.variant === variant && existing.file) {
+    if (existsSync(join(store.filesDir, existing.file))) return { whole: { ...existing, stale: false } }
+  }
+
+  const name = `voice_whole_${String(postId).replace(/[^\w-]/g, '').slice(-8)}_${hash}_${variant.startsWith('qwen') ? 'q' : 'l'}.wav`
+  const out = join(store.filesDir, name)
+  await mkdir(store.filesDir, { recursive: true })
+  const result = await qwenSynthesize({ ...conf.qwen, text })
+  await writeFile(out, result.bytes)
+  const dur = await probeAudioDuration(out)
+  const at = new Date().toISOString()
+  const whole = { file: name, dur, hash, variant, characters: result.characters, at }
+
+  await store.mutate(tr('整篇生成'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row || !row.voiceScript) return draft
+    row.voiceScript.whole = { file: name, dur, hash, variant, characters: result.characters, at }
+    return draft
+  }, { undoable: false })
+
+  return { whole: { ...whole, stale: false } }
+}
+
+/** 把整篇音频导出成 mp3（复用合并那套，其实就是单文件转码）。 */
+async function voiceWholeExport(store, settings, postId) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const whole = post.voiceScript?.whole
+  if (!whole?.file) throw Object.assign(new Error(tr('还没有整篇音频，先生成一次')), { status: 400 })
+  const source = join(store.filesDir, whole.file)
+  if (!existsSync(source)) throw Object.assign(new Error(tr('整篇音频文件不见了，请重新生成')), { status: 400 })
+  const dir = resolveExportDir(settings.exportDir)
+  await mkdir(dir, { recursive: true })
+  const stem = voiceExportName(post.title || post.voiceScript?.title, currentLang())
+  let outPath = join(dir, `${stem}·整篇.mp3`)
+  for (let i = 2; existsSync(outPath) && i < 100; i += 1) outPath = join(dir, `${stem}·整篇 ${i}.mp3`)
+  const result = await mergeVoice({ files: [source], gaps: [0], outPath })
+  return { ...result, whole: true }
+}
+
 async function voiceExport(store, desk, settings, postId) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === postId)
@@ -1247,6 +1311,14 @@ async function route(ctx, store, desk, req, res) {
       const job = desk.voiceJobs.get(String(body.postId || ''))
       if (job) job.cancel = true
       return json(res, 200, { job: voiceJobView(job) })
+    }
+    case 'voice/whole': {
+      const settings = await desk.settings.read()
+      return json(res, 200, await voiceWhole(store, desk, settings, String(body.postId || ''), { force: body.force === true }))
+    }
+    case 'voice/whole/export': {
+      const settings = await desk.settings.read()
+      return json(res, 200, await voiceWholeExport(store, settings, String(body.postId || '')))
     }
     case 'voice/export': {
       const settings = await desk.settings.read()

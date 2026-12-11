@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import { promisify } from 'node:util'
 import {
   clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, qwenBody, qwenSynthesize, splitVoiceScript,
-  stripVoiceTags, sweepVoiceFiles, VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython,
+  joinWholeText, stripVoiceTags, sweepVoiceFiles, VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython,
   voiceScriptForStore, voiceStatus, voiceTotalDuration,
 } from '../src/voice.js'
 import { publicSettings, Settings } from '../src/settings.js'
@@ -256,6 +256,26 @@ test('云端引擎：本地的标签不能发给 Qwen，气口换成逗号、笑
   // ElevenLabs 风格的情绪标签也一并丢掉，别让模型念出来
   assert.equal(stripVoiceTags('[excited] 真的吗？'), '真的吗？')
   assert.equal(stripVoiceTags('   '), '')
+})
+
+test('整篇拼接：段与段直接接上，标签全部清掉', () => {
+  const script = {
+    sections: [
+      { title: '一', paragraphs: [
+        { id: 'a', text: '第一句。[pause: 0.7s]', pause: 0.7 },
+        { id: 'b', text: '第二句。[uv_break]接着。', pause: 0.5 },
+      ] },
+      { title: '二', paragraphs: [
+        { id: 'c', text: '第三句。', pause: 0.9 },
+      ] },
+    ],
+  }
+  const text = joinWholeText(script)
+  assert.equal(text, '第一句。第二句。接着。第三句。')
+  // 不能残留任何方括号标签
+  assert.equal(/\[/.test(text), false)
+  assert.equal(joinWholeText({ sections: [{ paragraphs: [{ text: '' }] }] }), '')
+  assert.equal(joinWholeText(null), '')
 })
 
 test('云端引擎：请求体只带该带的参数', () => {

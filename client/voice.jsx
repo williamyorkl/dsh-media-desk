@@ -5,7 +5,8 @@
 import React from 'react'
 import {
   saveSettings, setDesk, toast, useDesk,
-  voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript, voiceScriptState, voiceStatusInfo,
+  voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript,
+  voiceScriptState, voiceStatusInfo, voiceWhole, voiceWholeExport,
 } from './desk.js'
 import { t } from './i18n.js'
 import { Dialog, Icon, Segmented } from './ui.jsx'
@@ -122,6 +123,9 @@ export function VoicePanel({ post }) {
   const [previewId, setPreviewId] = React.useState('')
   const [voicing, setVoicing] = React.useState(false)
   const [voiceTab, setVoiceTab] = React.useState('all')
+  // 整篇一次生成（对照组：不分段，模型一口气读完）
+  const [wholeBusy, setWholeBusy] = React.useState(false)
+  const [wholeExporting, setWholeExporting] = React.useState(false)
   const [scriptBusy, setScriptBusy] = React.useState(false)
 
   // 服务端每次都会回一份最新脚本：本地状态和工作台快照一起更新，
@@ -556,6 +560,40 @@ export function VoicePanel({ post }) {
     }
   }
 
+  const whole = script?.whole ?? null
+
+  const runWhole = async (force = false) => {
+    if (wholeBusy) return
+    setWholeBusy(true)
+    setError('')
+    try {
+      const result = await voiceWhole(post.id, force)
+      if (result.whole) {
+        applyScript({ ...scriptRef.current, whole: result.whole })
+        toast(t('整篇生成好了，{time}', { time: clock(result.whole.dur) }))
+        if (result.whole.file) await playFile(result.whole.file, 'whole')
+      }
+    } catch (err) {
+      setError(err.message || String(err))
+    } finally {
+      setWholeBusy(false)
+    }
+  }
+
+  const exportWhole = async () => {
+    if (wholeExporting) return
+    setWholeExporting(true)
+    setError('')
+    try {
+      const result = await voiceWholeExport(post.id)
+      toast(t('已导出：{path}', { path: result.path }))
+    } catch (err) {
+      setError(err.message || String(err))
+    } finally {
+      setWholeExporting(false)
+    }
+  }
+
   const runScript = async () => {
     setScriptBusy(true)
     setError('')
@@ -803,11 +841,40 @@ export function VoicePanel({ post }) {
               {missing ? t('生成全部（缺 {n}）', { n: missing }) : t('全部已生成')}
             </button>
           )}
+          <button
+            type="button"
+            className="md-btn is-small"
+            onClick={() => runWhole(Boolean(whole))}
+            disabled={!script || !paragraphs.length || !ready || wholeBusy}
+            title={t('不分段：把整篇一次发给模型，比较整体流畅度')}
+          >
+            {wholeBusy ? t('整篇生成中…') : whole ? t('重做整篇') : t('整篇生成')}
+          </button>
           <span style={{ flex: 1 }} />
           <button type="button" className="md-btn is-primary is-small" onClick={runExport} disabled={!progress.total || !progress.done || exporting}>
             {exporting ? t('导出中…') : t('一键导出')}
           </button>
         </div>
+        {whole ? (
+          <div className="md-voice-whole">
+            <button
+              type="button"
+              className={`md-voice-whole-play${playingId === 'whole' ? ' is-on' : ''}`}
+              onClick={() => playFile(whole.file, 'whole').catch(err => toast(err.message, { error: true }))}
+              aria-label={t('播放整篇')}
+              title={t('播放整篇')}
+            >
+              <Icon name={playingId === 'whole' ? 'stop' : 'play'} size={10} fill={playingId !== 'whole'} />
+            </button>
+            <b>{t('整篇版')}</b>
+            <small>{clock(whole.dur)}</small>
+            {whole.characters ? <small className="md-muted">· {t('{n} 字符', { n: whole.characters })}</small> : null}
+            <span style={{ flex: 1 }} />
+            <button type="button" className="md-voice-link" onClick={exportWhole} disabled={wholeExporting}>
+              {wholeExporting ? t('导出中…') : t('导出整篇 mp3')}
+            </button>
+          </div>
+        ) : null}
         <div className="md-voice-footline">
           <small className="md-muted">
             {total && progress.done < progress.total

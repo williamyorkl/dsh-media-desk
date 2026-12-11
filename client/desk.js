@@ -292,6 +292,16 @@ export function voiceCancel(postId) {
   return request('voice/cancel', { postId })
 }
 
+/** 整篇一次生成（不分段，一次请求）。 */
+export function voiceWhole(postId, force = false) {
+  return request('voice/whole', { postId, force })
+}
+
+/** 把整篇音频导出成 mp3。 */
+export function voiceWholeExport(postId) {
+  return request('voice/whole/export', { postId })
+}
+
 /** 把所有段合成一条 mp3 导出。 */
 export function voiceExportFile(postId) {
   return request('voice/export', { postId })
