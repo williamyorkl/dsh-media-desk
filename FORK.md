@@ -130,6 +130,12 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - **设置**在 `settings.voiceAudio = {seed, threads, gap, pythonPath, modelDir}`（原来那个字符串 `settings.voice` 没动，别混）
 - 实测（M1 Pro）：**热推理约 2.9 倍实时**——一段 1 行（约 5 秒音频）等 15 秒左右；
   首次点击 +模型加载约 12–15 秒；48 段的整篇首次补齐约 13 分钟。**MPS 走不通**（报 `Passed CPU tensor to MPS op`），别浪费时间
+- **播放和生成是两条独立的路**：别在 `playParagraph` 里按「有没有段在生成」拦播放——本地推理只吃 CPU，
+  播放只是从 `/media-desk/files` 读文件（实测生成期间取音频 3–8ms）。曾经加过 `if (busyId) return`，结果
+  一段在生成，全部播放键都点不动。多段可以同时排队（`busy` 按段记 + `pendingRef` 存同一段的在途 promise，
+  重复点只跑一次，worker 自己串行）
+- **顺序播放往后预生成 3 段**（`prefetchAhead`）：推理约 2.9 倍实时，一段 8 秒音频要 23 秒生成，
+  只预读 1 段必卡；每轮都读 `scriptRef.current` 的最新快照，预生成补上的音频立刻用上
 - 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
   往 `host.js` 里加调用记得同步 import 列表
 
