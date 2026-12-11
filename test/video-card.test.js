@@ -153,3 +153,19 @@ test('buildVideoPlan：素材库里没有就记警告', () => {
   assert.match(plan.warnings.join('\n'), /素材库里没有《教父》/)
   assert.equal(plan.refs[0].itemId, null)
 })
+
+test('别名：卡片里写素材名时精确命中', () => {
+  const items = [
+    { id: 'a', title: 'The funerals… and the betrayal | The Godfather', alias: '教父_葬礼搭肩与眼神' },
+    { id: 'b', title: 'Only Business. #thegodfather', alias: '教父_只是生意' },
+  ]
+  const card = `# 【剪辑卡】别名
+
+[片段 01｜测试]
+- 口播：一句话。
+- 画面：切《教父_只是生意》里泰西欧被带走那一下。
+`
+  const plan = buildVideoPlan({ raw: card, draft: '一句话。', items })
+  const ref = plan.refs.find(row => row.title === '教父_只是生意')
+  assert.equal(ref.itemId, 'b')
+})

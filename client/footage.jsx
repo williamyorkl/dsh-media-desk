@@ -37,6 +37,60 @@ function PoolChip({ on, label, onClick }) {
   )
 }
 
+/** 一张素材卡：标题、素材名（可改）、平台/分辨率/时长、两个池开关。 */
+function FootageCard({ item, onTogglePool }) {
+  const [editing, setEditing] = React.useState(false)
+  const [value, setValue] = React.useState(item.alias ?? '')
+
+  const save = async () => {
+    setEditing(false)
+    const alias = value.trim().slice(0, 40)
+    if (alias === (item.alias ?? '')) return
+    try {
+      await dispatchOps([{ op: 'update_item', id: item.id, alias }], { label: t('改素材名') })
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
+  return (
+    <article className="md-footage-card">
+      <button type="button" className="md-footage-media" onClick={() => openItem(item.id)} aria-label={t('打开 {title}', { title: item.alias || item.title })}>
+        <Media item={item} />
+        <span className="md-footage-open"><Icon name="play" size={12} fill /></span>
+      </button>
+      <div className="md-footage-body">
+        <button type="button" className="md-footage-title" onClick={() => openItem(item.id)}>{item.alias || item.title}</button>
+        {item.alias ? <small className="md-footage-origin" title={item.title}>{item.title}</small> : null}
+        <small className="md-footage-meta">{metaOf(item)}</small>
+        {editing ? (
+          <input
+            className="md-footage-alias-input"
+            autoFocus
+            value={value}
+            onChange={event => setValue(event.target.value)}
+            onBlur={save}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur()
+              if (event.key === 'Escape') { setValue(item.alias ?? ''); setEditing(false) }
+            }}
+            placeholder={t('素材名，例如 教父_葬礼搭肩与眼神')}
+          />
+        ) : (
+          <button type="button" className="md-footage-alias" onClick={() => { setValue(item.alias ?? ''); setEditing(true) }}>
+            {item.alias ? t('改素材名') : t('加素材名')}
+          </button>
+        )}
+        <div className="md-footage-pools">
+          <PoolChip on={poolsOf(item).includes('idea')} label={t('灵感')} onClick={() => onTogglePool(item, 'idea')} />
+          <PoolChip on={poolsOf(item).includes('footage')} label={t('素材')} onClick={() => onTogglePool(item, 'footage')} />
+        </div>
+      </div>
+    </article>
+  )
+}
+
 export function FootageView() {
   const items = useDesk(s => s.state?.items) ?? EMPTY_LIST
   const [query, setQuery] = React.useState('')
@@ -121,20 +175,7 @@ export function FootageView() {
         {shown.length ? (
           <div className="md-footage-grid">
             {shown.map(item => (
-              <article key={item.id} className="md-footage-card">
-                <button type="button" className="md-footage-media" onClick={() => openItem(item.id)} aria-label={t('打开 {title}', { title: item.title })}>
-                  <Media item={item} />
-                  <span className="md-footage-open"><Icon name="play" size={12} fill /></span>
-                </button>
-                <div className="md-footage-body">
-                  <button type="button" className="md-footage-title" onClick={() => openItem(item.id)}>{item.title}</button>
-                  <small className="md-footage-meta">{metaOf(item)}</small>
-                  <div className="md-footage-pools">
-                    <PoolChip on={poolsOf(item).includes('idea')} label={t('灵感')} onClick={() => togglePool(item, 'idea')} />
-                    <PoolChip on={poolsOf(item).includes('footage')} label={t('素材')} onClick={() => togglePool(item, 'footage')} />
-                  </div>
-                </div>
-              </article>
+              <FootageCard key={item.id} item={item} onTogglePool={togglePool} />
             ))}
           </div>
         ) : (

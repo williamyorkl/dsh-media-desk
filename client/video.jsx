@@ -300,7 +300,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
               >
                 <option value="">{ref.itemId ? t('取消绑定') : t('选择素材…')}</option>
                 {videos.map(item => (
-                  <option key={item.id} value={item.id}>{String(item.title || item.id).slice(0, 30)}</option>
+                  <option key={item.id} value={item.id}>{String(item.alias || item.title || item.id).slice(0, 30)}</option>
                 ))}
               </select>
             </label>

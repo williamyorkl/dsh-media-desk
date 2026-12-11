@@ -397,9 +397,10 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
     }
   }
   for (const entry of refs.values()) {
-    // 手动绑的优先（post.videoRefs），其次按标题猜
+    // 手动绑的优先（post.videoRefs）；其次按素材名别名精确对，再按标题/别名包含
     const manual = bindings[entry.title] ? (items ?? []).find(item => item.id === bindings[entry.title]) : null
-    const hit = manual || (items ?? []).find(item => String(item?.title ?? '').includes(entry.title) || String(item?.clip?.title ?? '').includes(entry.title))
+    const exact = (items ?? []).find(item => String(item?.alias ?? '') === entry.title)
+    const hit = manual || exact || (items ?? []).find(item => String(item?.title ?? '').includes(entry.title) || String(item?.clip?.title ?? '').includes(entry.title) || String(item?.alias ?? '').includes(entry.title))
     if (hit) {
       entry.itemId = hit.id
       entry.itemTitle = hit.title
