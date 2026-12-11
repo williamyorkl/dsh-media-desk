@@ -1,0 +1,119 @@
+// 测试用的假 desk：给界面一份内存里的状态，网络调用全部在本地应答。
+// 只用于 test/ui 的点击回归，不进生产包（esbuild 用 plugin 把 ./desk.js 指到这里）。
+import React from 'react'
+
+let snapshot = {
+  state: { posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {} },
+  settings: { layout: {}, language: 'zh' },
+  view: 'post', postId: null, mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false,
+  chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all',
+  related: null, projectFilter: null, projectId: null, selectMode: false, selection: [], railCollapsed: {}, lightbox: null,
+  live: {}, settingsOpen: false, layoutOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
+  model: 'stub', modelOk: true, modelError: null, canUndo: false, error: null,
+}
+
+const listeners = new Set()
+const notify = () => listeners.forEach(fn => fn())
+function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) }
+
+export function getDesk() { return snapshot }
+export function setDesk(patch) {
+  snapshot = { ...snapshot, ...(typeof patch === 'function' ? patch(snapshot) : patch) }
+  notify()
+}
+export function useDesk(selector) {
+  return React.useSyncExternalStore(subscribe, () => selector(snapshot))
+}
+export function seed(init) { snapshot = { ...snapshot, ...init }; notify() }
+
+export async function loadDesk() { return snapshot }
+export function toast() {}
+export function openItem() {}
+export function closeItem() { setDesk({ focusId: null }) }
+export function newThreadId() { return 'th_test' }
+export function openChatThread(patch) { setDesk({ chatScope: patch ?? null }) }
+export function setChatSelection() {}
+export function setSelectMode(value) { setDesk({ selectMode: value }) }
+export function toggleSelect() {}
+export function clearSelection() { setDesk({ selection: [] }) }
+export async function undo() { return {} }
+export async function saveSettings() { return {} }
+export async function projectAdd() { return { id: 'pj_new' } }
+export async function projectPin() {}
+export async function projectRemove() {}
+export async function projectUpdate() {}
+export async function postAdd() { return { id: 'po_new' } }
+export async function postRemove() {}
+export async function postAnnotate() {}
+export async function postUnannotate() {}
+export async function autolinkItem() {}
+export async function generateDraft() {}
+export async function applyRewrite() {}
+export async function dispatchOps() { return {} }
+export async function captureUrl() { return 'it_new' }
+export async function captureFiles() {}
+export async function startClip() { return {} }
+export async function fetchClip() { return {} }
+export async function assignProjects() {}
+export async function assignBulk() {}
+export function revealSaved() {}
+
+// 帖子的两份清单：只有它们会真的改状态，方便点完马上看结果。
+// useSyncExternalStore 靠引用比较，所以每次都换一份新的 state/posts，别就地改。
+function patchPost(id, patch) {
+  const posts = snapshot.state.posts.map(row => (row.id === id ? { ...row, ...patch } : row))
+  setDesk({ state: { ...snapshot.state, posts } })
+}
+
+export async function postLink(id, inspirationIds) {
+  patchPost(id, { inspirationIds: [...inspirationIds] })
+  return { state: snapshot.state }
+}
+export async function postFootage(id, footageIds) {
+  patchPost(id, { footageIds: [...footageIds] })
+  return { state: snapshot.state }
+}
+export async function postUpdate(id, patch) {
+  patchPost(id, patch)
+  return { state: snapshot.state }
+}
+
+const stub = async () => ({})
+
+export const analyzeItem = stub
+export const cancelProduce = stub
+export const clearChat = stub
+export const exportSkills = stub
+export const extractStyle = stub
+export const fetchInsights = stub
+export const fetchModels = stub
+export const importAccount = stub
+export const learnSkills = stub
+export const monidStatus = stub
+export const ocrItem = stub
+export const referenceItem = stub
+export const regenAsset = stub
+export const resetLayout = stub
+export const runProduce = stub
+export const saveAssistant = stub
+export const saveLayout = stub
+export const saveProduced = stub
+export const sendChat = stub
+export const tagAdd = stub
+export const tagRemove = stub
+export const testImage = stub
+export const transcribeItem = stub
+export const voiceAll = stub
+export const voiceCancel = stub
+export const voiceExportFile = stub
+export const voiceJob = stub
+export const voiceReroll = stub
+export const voiceRevealFile = stub
+export const voiceSave = stub
+export const voiceSay = stub
+export const voiceScript = stub
+export const voiceScriptState = stub
+export const voiceStatusInfo = stub
+export const voiceWhole = stub
+export const voiceWholeExport = stub
+export const watchProduction = stub

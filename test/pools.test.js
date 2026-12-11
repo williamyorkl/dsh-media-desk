@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyOps } from '../src/ops.js'
-import { inPool, isFootageOnly, itemsOfPool, normalizePools, poolsOf, refsByPool } from '../src/pools.js'
+import { inPool, isFootageOnly, itemsOfPool, legacyPostPatch, normalizePools, pickableFor, poolsOf, postRefs, toggleId, withoutId } from '../src/pools.js'
 
 const blank = () => ({ items: [], posts: [], people: [], angles: [], styles: [], customTags: [], accounts: [], metrics: [] })
 
@@ -32,7 +32,7 @@ test('inPool / isFootageOnly：两用的素材两边都在', () => {
   assert.equal(isFootageOnly({}), false)
 })
 
-test('itemsOfPool / refsByPool：写稿只看参考，剪辑只看片源', () => {
+test('itemsOfPool：素材库按池筛', () => {
   const items = [
     { id: 'a', pools: ['idea'] },
     { id: 'b', pools: ['footage'] },
@@ -41,12 +41,65 @@ test('itemsOfPool / refsByPool：写稿只看参考，剪辑只看片源', () =>
   ]
   assert.deepEqual(itemsOfPool(items, 'idea').map(row => row.id), ['a', 'c', 'd'])
   assert.deepEqual(itemsOfPool(items, 'footage').map(row => row.id), ['b', 'c'])
+})
 
-  const post = { inspirationIds: ['a', 'b', 'c', 'gone'] }
-  const refs = refsByPool(post, items)
-  assert.deepEqual(refs.all.map(row => row.id), ['a', 'b', 'c'])
+test('postRefs：参考和片源是两份独立清单', () => {
+  const items = [
+    { id: 'a' },
+    { id: 'b' },
+    { id: 'c' },
+  ]
+  const post = { inspirationIds: ['a', 'c'], footageIds: ['b', 'c'] }
+  const refs = postRefs(post, items)
   assert.deepEqual(refs.idea.map(row => row.id), ['a', 'c'])
   assert.deepEqual(refs.footage.map(row => row.id), ['b', 'c'])
+
+  // 没关联到的 id（素材被删了）直接跳过，不报错
+  assert.deepEqual(postRefs({ inspirationIds: ['gone'] }, items).idea, [])
+  assert.deepEqual(postRefs({}, items), { idea: [], footage: [] })
+})
+
+test('toggleId / withoutId：不改原数组', () => {
+  const ids = ['a']
+  assert.deepEqual(toggleId(ids, 'b'), ['a', 'b'])
+  assert.deepEqual(toggleId(ids, 'a'), [])
+  assert.deepEqual(ids, ['a'])
+  assert.deepEqual(withoutId(ids, 'a'), [])
+  assert.deepEqual(withoutId(undefined, 'a'), [])
+  assert.deepEqual(toggleId(undefined, 'a'), ['a'])
+})
+
+test('回归：在片源里删掉一条，参考里那条还在', () => {
+  // 这就是之前那个 bug：两个页签共用 inspirationIds，删一个两边都没了
+  const items = [{ id: 'movie' }, { id: 'article' }]
+  const post = { inspirationIds: ['article', 'movie'], footageIds: [] }
+
+  // ① 把它加进片源
+  post.footageIds = toggleId(post.footageIds, 'movie')
+  assert.deepEqual(postRefs(post, items).footage.map(row => row.id), ['movie'])
+  assert.deepEqual(postRefs(post, items).idea.map(row => row.id), ['article', 'movie'])
+
+  // ② 再从片源删掉：只动 footageIds
+  post.footageIds = withoutId(post.footageIds, 'movie')
+  assert.deepEqual(postRefs(post, items).footage, [])
+  assert.deepEqual(postRefs(post, items).idea.map(row => row.id), ['article', 'movie'])
+
+  // ③ 从参考删掉：片源那份同样不受影响
+  post.footageIds = toggleId(post.footageIds, 'movie')
+  post.inspirationIds = withoutId(post.inspirationIds, 'movie')
+  assert.deepEqual(postRefs(post, items).idea.map(row => row.id), ['article'])
+  assert.deepEqual(postRefs(post, items).footage.map(row => row.id), ['movie'])
+})
+
+test('pickableFor：参考只挑灵感池，片源只要能放视频', () => {
+  const article = { id: 'a', kind: 'web' }
+  const oldVideo = { id: 'v1', kind: 'web', clip: { video: { src: 'x' } } }
+  const footageOnly = { id: 'v2', kind: 'video', pools: ['footage'] }
+  assert.equal(pickableFor(article, 'idea'), true)
+  assert.equal(pickableFor(footageOnly, 'idea'), false)
+  assert.equal(pickableFor(oldVideo, 'footage'), true)
+  assert.equal(pickableFor(footageOnly, 'footage'), true)
+  assert.equal(pickableFor(article, 'footage'), false)
 })
 
 test('add_item：默认进参考池，显式片源就只进片源', () => {
@@ -80,4 +133,19 @@ test('update_item：能改池，乱传的值被丢掉；空数组等于没改', 
   // 两用
   applyOps(state, [{ op: 'update_item', id, pools: ['idea', 'footage'] }])
   assert.deepEqual(state.items[0].pools, ['idea', 'footage'])
+})
+
+test('legacyPostPatch：老帖子里纯片源挪到 footageIds，两用的留在参考', () => {
+  const items = [
+    { id: 'art' },
+    { id: 'movie', pools: ['footage'] },
+    { id: 'both', pools: ['idea', 'footage'] },
+  ]
+  const patch = legacyPostPatch({ inspirationIds: ['art', 'movie', 'both'] }, items)
+  assert.deepEqual(patch.footageIds, ['movie'])
+  assert.deepEqual(patch.inspirationIds, ['art', 'both'])
+
+  // 已经分过的帖子不再动
+  assert.equal(legacyPostPatch({ inspirationIds: ['art'], footageIds: [] }, items), null)
+  assert.equal(legacyPostPatch(null, items), null)
 })

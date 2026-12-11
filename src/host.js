@@ -23,7 +23,7 @@ import { LAYOUT_DEFAULTS, LAYOUT_META, normalizeClipGrid } from './layout.js'
 import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
-import { inPool, isFootageOnly } from './pools.js'
+import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
@@ -549,10 +549,9 @@ async function generateDraft(ctx, store, desk, id) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === id)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
-  const linked = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
-  // 片源是剪辑用的，不参与写稿：只拿参考池的素材喂模型
-  const refs = linked.filter(item => inPool(item, 'idea'))
-  if (!refs.length) throw Object.assign(new Error(linked.length ? tr('关联的都是片源，写稿要的是参考素材') : tr('先关联至少一条灵感，再生成初稿')), { status: 400 })
+  // 参考清单就是写作用的范围；片源在另一个列表里，不会混进来
+  const refs = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
+  if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条参考素材，再生成初稿')), { status: 400 })
   // 初稿把每条素材的逐字稿、原话/原帖、图片文字、拆解一起交给模型
   const materials = refs.map(item => digestOf(item, 60, tagNamesOf(item, state)))
   let parsed = null
@@ -1112,6 +1111,16 @@ async function route(ctx, store, desk, req, res) {
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
       if (samplesNeedLocale(state, currentLang())) state = await store.mutate('', draft => (localizeSamples(draft, currentLang()), draft), { undoable: false })
+      // 老帖子的参考/片源还挤在一个列表里：把纯片源挪到 footageIds（只做一次）
+      if ((state.posts ?? []).some(post => legacyPostPatch(post, state.items))) {
+        state = await store.mutate(tr('整理参考与片源'), (draft) => {
+          for (const post of draft.posts ?? []) {
+            const patch = legacyPostPatch(post, draft.items)
+            if (patch) Object.assign(post, patch)
+          }
+          return draft
+        }, { undoable: false })
+      }
       return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED, voiceVariant(voiceConf(await desk.settings.read()))), model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
     }
     if (path === 'production') {
@@ -1407,6 +1416,7 @@ async function route(ctx, store, desk, req, res) {
             title: String(body.title || '').trim().slice(0, 80) || tr('未命名帖子'),
             draft: '',
             inspirationIds: [],
+            footageIds: [],
             annotations: [],
             createdAt: now,
             updatedAt: now,
@@ -1433,8 +1443,10 @@ async function route(ctx, store, desk, req, res) {
           }
           if (action === 'link') {
             const valid = new Set((draft.items ?? []).map(row => row.id))
-            const ids = Array.isArray(body.inspirationIds) ? body.inspirationIds.map(String).filter(id => valid.has(id)) : post.inspirationIds
-            post.inspirationIds = [...new Set(ids)]
+            const pick = value => [...new Set(value.map(String).filter(id => valid.has(id)))]
+            // 参考和片源是两份独立清单：只改前端传上来的那一份，另一份不动
+            if (Array.isArray(body.inspirationIds)) post.inspirationIds = pick(body.inspirationIds)
+            if (Array.isArray(body.footageIds)) post.footageIds = pick(body.footageIds)
             post.updatedAt = now
           }
           if (action === 'annotate') {

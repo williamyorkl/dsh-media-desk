@@ -15,8 +15,8 @@ export const EN = {
   操作: 'Action',
 
   // 素材分区
-  '关联的都是片源，写稿要的是参考素材': 'Only footage is linked; writing needs reference material',
   素材分区: 'Material pool',
+  '先关联至少一条参考素材，再生成初稿': 'Link at least one reference first, then write the draft',
 
   // 订阅生图工具
   生图来源无效: 'Invalid image source',

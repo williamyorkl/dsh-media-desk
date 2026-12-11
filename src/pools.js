@@ -62,18 +62,68 @@ export function itemsOfPool(items, pool) {
 }
 
 /**
- * 帖子关联的素材，按池分开。
- * 写稿只吃 idea，剪辑只吃 footage；两用的两边都在。
+ * 帖子里的两份清单：参考（写作用）沿用老字段 inspirationIds，
+ * 片源（剪辑用）放 footageIds。两个列表互不影响——在片源里删一条，参考里那条还在。
  * @param {object} post - 帖子。
  * @param {object[]} items - 全部条目。
- * @returns {{all: object[], idea: object[], footage: object[]}} 分组结果。
+ * @returns {{idea: object[], footage: object[]}} 两份清单解出来的素材。
  */
-export function refsByPool(post, items) {
+export function postRefs(post, items) {
   const byId = new Map((items ?? []).map(item => [item.id, item]))
-  const all = (post?.inspirationIds ?? []).map(id => byId.get(id)).filter(Boolean)
+  const take = ids => (ids ?? []).map(id => byId.get(id)).filter(Boolean)
+  return { idea: take(post?.inspirationIds), footage: take(post?.footageIds) }
+}
+
+/**
+ * 这个角色能挑哪些素材：参考看池（是不是灵感），片源看有没有视频。
+ * @param {object} item - 条目。
+ * @param {'idea'|'footage'} role - 参考还是片源。
+ * @returns {boolean} 能不能出现在选择列表里。
+ */
+export function pickableFor(item, role) {
+  if (role === 'footage') return Boolean(item?.clip?.video?.src) || item?.kind === 'video' || inPool(item, 'footage')
+  return inPool(item, 'idea')
+}
+
+/**
+ * 加/去一个 id（不改原数组）。帖子里的两个清单都用它，点一下就是切换。
+ * @param {string[]} ids - 现有 id。
+ * @param {string} id - 要切换的 id。
+ * @returns {string[]} 新的 id 列表。
+ */
+export function toggleId(ids, id) {
+  const list = Array.isArray(ids) ? ids : []
+  return list.includes(id) ? list.filter(row => row !== id) : [...list, id]
+}
+
+/**
+ * 去掉一个 id（不改原数组）。
+ * @param {string[]} ids - 现有 id。
+ * @param {string} id - 要去掉的 id。
+ * @returns {string[]} 新的 id 列表。
+ */
+export function withoutId(ids, id) {
+  return (Array.isArray(ids) ? ids : []).filter(row => row !== id)
+}
+
+/**
+ * 老帖子的过渡补丁：之前参考和片源共用 inspirationIds，纯片源也会混在里面。
+ * 见到还没有 footageIds 的帖子，就把里面纯片源的条目挪到 footageIds。
+ * 两用（既在灵感池又在片源池）的不动——用户当时确实是当参考用的。
+ * @param {object} post - 帖子。
+ * @param {object[]} items - 全部条目。
+ * @returns {{inspirationIds: string[], footageIds: string[]}|null} 需要写的补丁，没有就 null。
+ */
+export function legacyPostPatch(post, items) {
+  if (!post || Array.isArray(post.footageIds)) return null
+  const byId = new Map((items ?? []).map(item => [item.id, item]))
+  const ids = Array.isArray(post.inspirationIds) ? post.inspirationIds : []
+  const footage = ids.filter(id => {
+    const item = byId.get(id)
+    return item && isFootageOnly(item)
+  })
   return {
-    all,
-    idea: all.filter(item => inPool(item, 'idea')),
-    footage: all.filter(item => inPool(item, 'footage')),
+    footageIds: footage,
+    inspirationIds: ids.filter(id => !footage.includes(id)),
   }
 }
