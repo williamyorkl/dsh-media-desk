@@ -70,6 +70,45 @@ test('分段：Markdown 记号、列表符号、空行都清掉，停顿合并�
   assert.equal(rows[2].text, '编号那句。')
 })
 
+test('长行按 60 字打包：一整段太粗，一句一段太碎，取中间', () => {
+  const long = [
+    '第一句话说的是这件事并且补充一点背景。',
+    '第二句话说明为什么会这样，还顺手给了个例子。',
+    '第三句话给个结论，收一下前面铺的东西。',
+    '第四句话再往前推一步，说说接下来该怎么办。',
+    '第五句话作为收尾。',
+  ].join('')
+  const rows = splitVoiceScript(long).sections[0].paragraphs
+  assert.ok(rows.length >= 2, `应该切成多段，实际 ${rows.length} 段`)
+  for (const row of rows) {
+    const spoken = row.text.replace(/\[[^\]]*\]/g, '').length
+    assert.ok(spoken <= 60, `每段不超过 60 字，实际 ${spoken}`)
+  }
+  // 切开不等于丢字：拼回去要跟原文一致（去掉行尾停顿后）
+  assert.equal(rows.map(row => row.text).join(''), long)
+})
+
+test('打包时保留段内的 [pause]：原文的呼吸节奏不能丢', () => {
+  const line = '甲句。[pause: 0.4s]乙句，接着说。[pause: 0.4s]丙句收尾。[pause: 0.9s]'
+  const rows = splitVoiceScript(line).sections[0].paragraphs
+  assert.equal(rows.length, 1)
+  // 段内两处停顿写在正文里，交给 worker 合成真静音
+  assert.ok(rows[0].text.includes('[pause: 0.4s]'))
+  // 行尾那个才算这一段的停顿
+  assert.equal(rows[0].pause, 0.9)
+  assert.ok(!rows[0].text.includes('0.9s'))
+})
+
+test('段尾停顿归最后一段，被挤开的段间停顿落在前一段尾巴上', () => {
+  const head = '这一段先说三十多个字把篇幅撑起来，好让后面的句子被挤到下一段去。'
+  const tail = '后面这句也写长一点，确保两段加起来肯定超过六十个字，这样它就会被挤到下一段去。'
+  const line = `${head}[pause: 0.3s]${tail}[pause: 1.2s]`
+  const rows = splitVoiceScript(line).sections[0].paragraphs
+  assert.equal(rows.length, 2)
+  assert.equal(rows[rows.length - 1].pause, 1.2)
+  assert.equal(rows[0].pause, 0.3)
+})
+
 test('停顿：小于下限抬到 0.05，大于上限压到 3 秒，非法值退回默认', () => {
   assert.equal(clampPause(0), 0.05)
   assert.equal(clampPause(-2), 0.05)

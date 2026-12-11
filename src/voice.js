@@ -76,6 +76,84 @@ export function clampPause(value) {
   return Math.round(Math.min(VOICE_MAX_PAUSE, Math.max(VOICE_MIN_PAUSE, n)) * 100) / 100
 }
 
+/** 一段最长多少字：超过就按句号切开。见 splitVoiceScript 的注释。 */
+export const VOICE_PARA_MAX = 60
+
+/**
+ * 把一行里「句子 + 紧跟其后的控制符」切成一段段。
+ * `他怎么能这样。[uv_break] 难道…` 里的 [uv_break] 要跟着前半句走，不能甩到下一句开头。
+ * @param {string} text - 一行的正文。
+ * @returns {string[]} 句子片段。
+ */
+function sentenceParts(text) {
+  const source = String(text ?? '')
+  const parts = []
+  let buffer = ''
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i]
+    buffer += char
+    if (!'。！？；'.includes(char)) continue
+    // 句号后面紧跟的 [tag] 归这一句
+    const rest = source.slice(i + 1)
+    const tags = /^(?:\s*\[[^\]]*\])+/.exec(rest)
+    if (tags) {
+      buffer += tags[0]
+      i += tags[0].length
+    }
+    parts.push(buffer)
+    buffer = ''
+  }
+  if (buffer) parts.push(buffer)
+  return parts.filter(part => part.trim())
+}
+
+/**
+ * 把一句话太长的段落按标点堆成不超过 max 字的几段。
+ * 单句本来就超长时不再硬切——交给 worker 的 split_segments 处理，那里知道怎么按逗号切。
+ */
+function packByLength(text, max = VOICE_PARA_MAX) {
+  const parts = sentenceParts(text)
+  if (parts.length <= 1) return [String(text ?? '').trim()].filter(Boolean)
+  const groups = []
+  let buffer = ''
+  for (const part of parts) {
+    if (buffer && buffer.length + part.length > max) {
+      groups.push(buffer.trim())
+      buffer = part
+    } else {
+      buffer += part
+    }
+  }
+  if (buffer.trim()) groups.push(buffer.trim())
+  // 只有一段、或者每段都短得离谱时，退回原样
+  return groups.length ? groups : [String(text ?? '').trim()].filter(Boolean)
+}
+
+/**
+ * 把一行拆成「块」：块尾的 [pause] 决定这一块之后停多久。
+ * @param {string} line - 一行正文（还没有摘掉段尾停顿）。
+ * @returns {{text: string, pause: number}[]} 块。
+ */
+function lineChunks(line) {
+  const chunks = []
+  let buffer = ''
+  const source = String(line ?? '')
+  let index = 0
+  while (index < source.length) {
+    const match = /\[\s*pause\s*:\s*([\d.]+)\s*s?\s*\]/i.exec(source.slice(index))
+    if (!match) {
+      buffer += source.slice(index)
+      break
+    }
+    buffer += source.slice(index, index + match.index)
+    index += match.index + match[0].length
+    chunks.push({ text: buffer, pause: clampPause(Number(match[1]) || 0) })
+    buffer = ''
+  }
+  if (buffer) chunks.push({ text: buffer, pause: 0 })
+  return chunks.length ? chunks : [{ text: source, pause: 0 }]
+}
+
 /** 段尾的 [pause: 0.7s] 摘出来当停顿；句子中间的留着给 worker。 */
 function hoistPause(line) {
   let rest = String(line ?? '').trim()
@@ -100,7 +178,13 @@ function stripMarkdown(line) {
 }
 
 /**
- * 把整篇口播稿拆成「小节 → 段落」。每个非空行是一段，`## 小节名` 开新的一节。
+ * 把整篇口播稿拆成「小节 → 段落」。`## 小节名` 开新的一节，每个非空行先算一段。
+ *
+ * 为什么要再切：一行经常是一整段话（实测中位数 63 字、最长 165 字），
+ * 整行当一段的话点一次要等一两分钟，试错成本又回来了。所以超过 VOICE_PARA_MAX(60) 字的行
+ * 按句号切开，每句一段——「某句话效果不好」正好落在这一层。行内的 [pause] 摘成那一段的停顿，
+ * 只影响播放和导出，不烘进音频，改停顿不用重新推理。
+ *
  * @param {string} text - 口播稿正文。
  * @returns {{sections: {title: string, paragraphs: {id: string, text: string, pause: number|null}[]}[]}}
  */
@@ -121,16 +205,48 @@ export function splitVoiceScript(text) {
       current = { title: '', paragraphs: [] }
       sections.push(current)
     }
-    const { text: body, pause } = hoistPause(line)
-    const clean = stripMarkdown(body)
-    if (!clean) continue
-    current.paragraphs.push({ id: '', text: clean, pause })
+    const { text: body, pause: tailPause } = hoistPause(line)
+    // 先把这一行拆成「气口单元」（每个 [pause] 一个），再按字数堆成段落。
+    // 堆的时候把单元间的停顿写回文本里，让 worker 合成真正的停顿——原文的节奏不能丢。
+    const units = []
+    const chunks = lineChunks(body)
+    chunks.forEach((chunk) => {
+      const pieces = packByLength(stripMarkdown(chunk.text))
+      pieces.forEach((piece, pi) => {
+        const cleanPiece = stripMarkdown(piece)
+        if (!cleanPiece) return
+        units.push({ text: cleanPiece, pause: pi === pieces.length - 1 ? chunk.pause || 0 : VOICE_PAUSE })
+      })
+    })
+    const packed = []
+    let buffer = ''
+    let length = 0
+    let pending = 0
+    for (const unit of units) {
+      if (buffer && length + unit.text.length > VOICE_PARA_MAX) {
+        packed.push({ text: buffer, pause: pending > 0 ? pending : VOICE_PAUSE })
+        buffer = ''
+        length = 0
+        pending = 0
+      }
+      if (buffer && pending > 0) buffer += `[pause: ${pending.toFixed(1)}s]`
+      buffer += unit.text
+      length += unit.text.length
+      pending = unit.pause
+    }
+    if (buffer) packed.push({ text: buffer, pause: tailPause ?? (pending > 0 ? pending : VOICE_PAUSE) })
+    // 行尾那个 pause 已经单独摘出来了，最后一个单元自带的停顿可能重复，交给上面统一决定
+    for (const paragraph of packed) {
+      const value = stripMarkdown(paragraph.text)
+      if (!value) continue
+      current.paragraphs.push({ id: '', text: value, pause: paragraph.pause })
+    }
   }
   const kept = sections.filter(section => section.paragraphs.length)
   kept.forEach((section, si) => {
     section.paragraphs.forEach((paragraph, pi) => {
       paragraph.id = `pv${si}_${pi}`
-      if (paragraph.pause === null) paragraph.pause = VOICE_PAUSE
+      if (paragraph.pause === null || paragraph.pause === undefined) paragraph.pause = VOICE_PAUSE
     })
   })
   return { sections: kept }
