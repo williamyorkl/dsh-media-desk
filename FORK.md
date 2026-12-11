@@ -103,6 +103,34 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 稿面宽度 < 720px 时退回上下堆叠（不启用拖拽）
 - 素材详情不再有常驻左栏（v2.13.0）：体裁/风格/一键成稿收进稿面顶栏，助手改成点顶栏图标滑出的浮层，不占布局
 
+## 口播音频分段生成（v2.30.0）
+
+本地 ChatTTS 按「段」合成口播音频，每段可单独试听、改字重生成、换一版，最后合成一条 mp3。
+**段落是最小单位**——这正是上一版「整篇一条音频、错了只能整篇重跑」的解法。
+
+- **数据**：`post.voiceScript` 从 `{text}` 升级成 `{at, model, seed, sections:[{title, paragraphs:[{id, text, pause, audio}]}], lastExport}`。
+  读的时候 `normalizeVoiceScript()` 现场认老的 `{text}`（拆段 + 补 id），**不需要迁移脚本**；`GET /state` 出去的都是结构化版本
+- **分段规则**：`## 小节` 开新节，每个非空行一段；**段尾的 `[pause: X.Xs]` 摘成 `pause` 字段**，
+  只当作停顿数字，不烘进音频——所以改停顿不用重新推理。句子中间的 `[pause]` 留在文本里交给 worker 转真静音
+- **缓存**：`voiceHash(text, seed)`；文字或音色变了才失效。同一段再点播放 2ms 返回，不碰模型
+- **常驻 worker**：`scripts/tts-worker.py`，stdin/stdout 一行一个 JSON。模型只加载一次（2–20 秒），
+  空闲 10 分钟自动退出，插件卸载时 `ctx.effect` 的 dispose 会 kill。
+  预处理（`clean` / `parse_chunks` / `split_segments`）是从 Work Buddy 的 `podcast-dm-voice` 抄过来的，
+  那套是听感调过的：**别在 JS 里重写**（全角 `？！` 会吞字、数字要转中文、念之前要去引号）
+- **换一版**：`voice/reroll` 把 `take + 1` 写进文件名，文字哈希不变但重新采样一次语气。
+  ChatTTS 推理本身是随机的，所以「重新生成」换语气是正常的，也没法复现同一版
+- **导出**：`ffmpeg -f concat`，段间按 `pause` 补静音，小节末尾多 `VOICE_SECTION_GAP`(0.35s)，最后一段不留；
+  音频落到 `resolveExportDir(settings.exportDir)`（默认 `~/Documents/自媒体工作台/`），**不进 `files/`**
+- **`/media-desk/files` 必须能返回音频**：`MIME` 表补了 `.mp3 / .wav / .m4a`，否则 `sendFile()` 直接 404「不支持的文件类型」。
+  上传用的是另一张表 `UPLOAD_MIME`，别把音频放进去（`handleUpload` 只会判 image/video）
+- **后台补齐**：`voice/all` 先把队列算清（立刻返回 `total`）再开跑，`voice/job` 轮询进度；连续失败 3 次就停，不把剩下的都撞一遍
+- **缓存清理**：删帖子时 `sweepVoiceFiles()` 顺手清掉没人引用的 `voice_*` 文件
+- **设置**在 `settings.voiceAudio = {seed, threads, gap, pythonPath, modelDir}`（原来那个字符串 `settings.voice` 没动，别混）
+- 实测（M1 Pro）：**热推理约 2.9 倍实时**——一段 1 行（约 5 秒音频）等 15 秒左右；
+  首次点击 +模型加载约 12–15 秒；48 段的整篇首次补齐约 13 分钟。**MPS 走不通**（报 `Passed CPU tensor to MPS op`），别浪费时间
+- 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
+  往 `host.js` 里加调用记得同步 import 列表
+
 ## 构建与装到本地 DSH
 
 ```bash

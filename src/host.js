@@ -1,7 +1,7 @@
 // dsh-media-desk host 半片：/media-desk/* 接口、文件服务和模型调用。
-import { createReadStream } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +27,10 @@ import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
 import { dshHome, Store } from './store.js'
+import {
+  findVoiceParagraph, mergeVoice, normalizeVoiceScript, splitVoiceScript, sweepVoiceFiles, VOICE_SEED,
+  voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython, voiceScriptForStore, voiceStatus, VoiceWorker,
+} from './voice.js'
 import { postChatTurn } from './post-chat.js'
 import { lastQuestion } from './threads.js'
 import { currentLang, platformName, tr, withLang } from './i18n.js'
@@ -36,8 +40,10 @@ import { createVersionCheck } from './version.js'
 const ASSETS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets')
 const MAX_JSON = 4_000_000
 const MAX_UPLOAD = 250_000_000
-const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime' }
-const UPLOAD_EXT = Object.fromEntries(Object.entries(MIME).filter(([ext]) => ext !== '.jpeg').map(([ext, type]) => [type, ext]))
+const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
+// 上传只收图片和视频：音频（.mp3/.wav）是口播功能自己产生的，不让用户上传，免得 kind 判错
+const UPLOAD_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'])
+const UPLOAD_EXT = Object.fromEntries(Object.entries(MIME).filter(([, type]) => UPLOAD_MIME.has(type)).map(([ext, type]) => [type, ext]))
 
 function json(res, status, body) {
   res.statusCode = status
@@ -501,7 +507,7 @@ async function autolinkItem(ctx, store, desk, postId, itemId, quote) {
  * @param {string} id - 帖子 id。
  * @returns {Promise<{post: object, script: object}>} 更新后的帖子。
  */
-async function generateVoiceScript(ctx, store, id) {
+async function generateVoiceScript(ctx, store, settings, id) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === id)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
@@ -511,13 +517,27 @@ async function generateVoiceScript(ctx, store, id) {
   const text = cleanVoiceScript(result.text)
   if (!text) throw Object.assign(new Error(tr('模型没有返回口播稿，请重试')), { status: 502 })
   const now = new Date().toISOString()
+  const seed = voiceConf(settings).seed
+  // 重写口播稿时，句子没变的段继续用原来的音频，别让人白等一遍
+  const before = normalizeVoiceScript((state.posts ?? []).find(row => row.id === id)?.voiceScript, seed)
+  const reusable = new Map()
+  for (const section of before?.sections ?? []) {
+    for (const paragraph of section.paragraphs) if (paragraph.audio) reusable.set(paragraph.hash, paragraph.audio)
+  }
+  const parsed = splitVoiceScript(text)
+  for (const section of parsed.sections) {
+    for (const paragraph of section.paragraphs) {
+      const hash = voiceHash(paragraph.text, seed)
+      if (reusable.has(hash)) paragraph.audio = reusable.get(hash)
+    }
+  }
   const next = await store.mutate(tr('生成口播稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === id)
-    if (row) row.voiceScript = { text, at: now, model: result.model }
+    if (row) row.voiceScript = voiceScriptForStore({ at: now, model: result.model, seed, sections: parsed.sections })
     return draft
   })
   const updated = (next.posts ?? []).find(row => row.id === id)
-  return { post: updated, script: updated?.voiceScript ?? null }
+  return { post: updated, script: normalizeVoiceScript(updated?.voiceScript, seed) }
 }
 
 async function generateDraft(ctx, store, desk, id) {
@@ -739,6 +759,211 @@ async function handleUpload(req, store, res) {
   return json(res, 200, { src: `media-desk/files/${name}`, kind: type.startsWith('video/') ? 'video' : 'image' })
 }
 
+// ── 口播音频 ──────────────────────────────────────────────────────────────
+// 一段一条 wav，按内容哈希缓存；改字才重跑，调停顿不用重跑。
+
+/** 口播相关设置，带默认值。 */
+function voiceConf(settings) {
+  const raw = settings?.voiceAudio ?? {}
+  return {
+    python: voicePython(settings),
+    modelDir: voiceModelDir(settings),
+    threads: Math.max(1, Math.min(8, Number(raw.threads) || 4)),
+    seed: Number(raw.seed) || VOICE_SEED,
+  }
+}
+
+/** 按当前设置拿 worker；设置变了就换一个。 */
+function voiceWorkerFor(desk, settings) {
+  const conf = voiceConf(settings)
+  const current = desk.voice
+  if (current && current.python === conf.python && current.modelDir === conf.modelDir && current.threads === conf.threads) return current
+  if (current) current.stop().catch(() => {})
+  const worker = new VoiceWorker({
+    python: conf.python,
+    modelDir: conf.modelDir,
+    threads: conf.threads,
+    onLog: (line) => {
+      const text = String(line || '').trim()
+      if (!text) return
+      // 只留最后 40 行，出问题时给人看
+      desk.voiceLog.push(text.slice(-400))
+      if (desk.voiceLog.length > 40) desk.voiceLog.splice(0, desk.voiceLog.length - 40)
+    },
+  })
+  desk.voice = worker
+  return worker
+}
+
+/** 发给浏览器的 state：post.voiceScript 一律是结构化版本（老的 {text} 现场拆段）。 */
+function withVoiceScripts(state, seed) {
+  const posts = state?.posts ?? []
+  if (!posts.some(post => post?.voiceScript)) return state
+  return {
+    ...state,
+    posts: posts.map((post) => {
+      if (!post?.voiceScript) return post
+      const script = normalizeVoiceScript(post.voiceScript, seed)
+      return script ? { ...post, voiceScript: script } : post
+    }),
+  }
+}
+
+/** 合成一段并写回帖子。已经合成过、文字没变的直接复用。 */
+async function voiceSayOne(store, desk, settings, postId, paraId, options = {}) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const conf = voiceConf(settings)
+  const script = normalizeVoiceScript(post.voiceScript, conf.seed)
+  if (!script) throw Object.assign(new Error(tr('还没有口播稿，先生成一份')), { status: 400 })
+  const hit = findVoiceParagraph(script, paraId)
+  if (!hit) throw Object.assign(new Error(tr('找不到这一段')), { status: 404 })
+  const paragraph = hit.paragraph
+  const text = String(paragraph.text ?? '').trim()
+  if (!text) throw Object.assign(new Error(tr('这一段是空的，先写点字')), { status: 400 })
+  const status = voiceStatus(settings)
+  if (!status.ok) throw Object.assign(new Error(status.reason), { status: 400 })
+
+  const seed = script.seed
+  const hash = voiceHash(text, seed)
+  const force = options.force === true
+  const take = force ? (paragraph.audio?.take ?? 0) + 1 : (paragraph.audio?.take ?? 0)
+
+  if (!force && paragraph.audio && paragraph.audio.hash === hash && paragraph.audio.file) {
+    if (existsSync(join(store.filesDir, paragraph.audio.file))) return { script, audio: paragraph.audio, cached: true }
+  }
+
+  const name = voiceFileName(postId, paragraph.id, hash, take)
+  const out = join(store.filesDir, name)
+  await mkdir(store.filesDir, { recursive: true })
+  const worker = voiceWorkerFor(desk, settings)
+  const result = await worker.say({ text, out, seed })
+  const audio = {
+    file: name,
+    dur: Number(result?.dur) || 0,
+    hash,
+    take,
+    at: new Date().toISOString(),
+    seed,
+  }
+
+  const next = await store.mutate(tr('生成口播音频'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return draft
+    const value = normalizeVoiceScript(row.voiceScript, seed)
+    const found = value && findVoiceParagraph(value, paragraph.id)
+    if (!found) return draft
+    found.paragraph.audio = { ...audio }
+    row.voiceScript = voiceScriptForStore(value)
+    return draft
+  }, { undoable: false })
+
+  const updated = (next.posts ?? []).find(row => row.id === postId)
+  return { script: normalizeVoiceScript(updated?.voiceScript, seed), audio, cached: false }
+}
+
+/** 把「还缺音频」的段排成队，后台一段段补。先算好队列再返回，界面一上手就知道有多少段。 */
+async function startVoiceJob(store, desk, settings, postId) {
+  const running = desk.voiceJobs.get(postId)
+  if (running && running.status === 'running') return running
+  const seed = voiceConf(settings).seed
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  const script = normalizeVoiceScript(post?.voiceScript, seed)
+  if (!script) throw Object.assign(new Error(tr('还没有口播稿，先生成一份')), { status: 400 })
+  const queue = []
+  for (const section of script.sections) {
+    for (const paragraph of section.paragraphs) {
+      if (!String(paragraph.text ?? '').trim()) continue
+      const ready = paragraph.audio && !paragraph.stale && existsSync(join(store.filesDir, paragraph.audio.file))
+      if (ready) continue
+      queue.push(paragraph.id)
+    }
+  }
+  const job = { postId, status: 'running', total: queue.length, done: 0, failed: 0, current: '', error: '', startedAt: Date.now(), finishedAt: null, cancel: false }
+  desk.voiceJobs.set(postId, job)
+  if (!queue.length) {
+    job.status = 'done'
+    job.finishedAt = Date.now()
+    return job
+  }
+  job.promise = (async () => {
+    try {
+      for (const paraId of queue) {
+        if (job.cancel) {
+          job.status = 'cancelled'
+          return
+        }
+        job.current = paraId
+        try {
+          await voiceSayOne(store, desk, settings, postId, paraId)
+          job.done += 1
+        } catch (err) {
+          job.failed += 1
+          job.error = err.message
+          // 连续失败三次基本是环境问题，停下来别把剩下的都撞一遍
+          if (job.failed >= 3) {
+            job.status = 'error'
+            return
+          }
+        }
+      }
+      job.status = job.failed ? 'partial' : 'done'
+    } catch (err) {
+      job.status = 'error'
+      job.error = err.message
+    } finally {
+      job.current = ''
+      job.finishedAt = Date.now()
+    }
+  })()
+  return job
+}
+
+function voiceJobView(job) {
+  if (!job) return null
+  return { status: job.status, total: job.total, done: job.done, failed: job.failed, current: job.current, error: job.error, startedAt: job.startedAt, finishedAt: job.finishedAt }
+}
+
+/** 导出文件名：去掉文件系统不认的字符。 */
+function voiceExportName(title, lang) {
+  const base = String(title ?? '').replace(/[\\/:*?"<>|\n\r\t]/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 60)
+  const name = base || tr('未命名')
+  return lang === 'en' ? `${name} - voice` : `${name}·口播`
+}
+
+async function voiceExport(store, desk, settings, postId) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const script = normalizeVoiceScript(post.voiceScript, voiceConf(settings).seed)
+  if (!script) throw Object.assign(new Error(tr('还没有口播稿')), { status: 400 })
+  // 文件和静音必须一一对应：先按存在的文件裁一遍，再分别取
+  const plan = voicePlan(script).map(row => ({ ...row, path: join(store.filesDir, row.file) })).filter(row => existsSync(row.path))
+  const files = plan.map(row => row.path)
+  const gaps = plan.map(row => row.gap)
+  if (!files.length) throw Object.assign(new Error(tr('还没有任何一段的音频，先点「全部生成」')), { status: 400 })
+  const dir = resolveExportDir(settings.exportDir)
+  await mkdir(dir, { recursive: true })
+  const stem = voiceExportName(post.title || post.voiceScript?.title, currentLang())
+  let outPath = join(dir, `${stem}.mp3`)
+  for (let i = 2; existsSync(outPath) && i < 100; i += 1) outPath = join(dir, `${stem} ${i}.mp3`)
+  const result = await mergeVoice({ files, gaps, outPath })
+  await store.mutate(tr('导出播客音频'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row || !row.voiceScript) return draft
+    row.voiceScript.lastExport = { path: result.path, duration: result.duration, at: new Date().toISOString(), paragraphs: files.length }
+    return draft
+  }, { undoable: false })
+  return { ...result, paragraphs: files.length, covered: plan.length }
+}
+
+function voiceStatusView(desk, settings) {
+  const status = voiceStatus(settings)
+  return { ...status, running: Boolean(desk.voice?.running), jobs: [...desk.voiceJobs.values()].map(voiceJobView).filter(Boolean) }
+}
+
 async function route(ctx, store, desk, req, res) {
   const url = new URL(req.url || '/', 'http://local')
   const path = url.pathname.replace(/^\/media-desk\/?/, '')
@@ -763,7 +988,7 @@ async function route(ctx, store, desk, req, res) {
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
       if (samplesNeedLocale(state, currentLang())) state = await store.mutate('', draft => (localizeSamples(draft, currentLang()), draft), { undoable: false })
-      return json(res, 200, { state, model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
+      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED), model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
     }
     if (path === 'production') {
       const id = url.searchParams.get('id') ?? ''
@@ -904,7 +1129,77 @@ async function route(ctx, store, desk, req, res) {
     case 'ocr': return json(res, 200, await ocrItem(store, String(body.id || '')))
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
-    case 'voice-script': return json(res, 200, await generateVoiceScript(ctx, store, String(body.id || '')))
+    case 'voice-script': return json(res, 200, await generateVoiceScript(ctx, store, await desk.settings.read(), String(body.id || '')))
+    case 'voice/status': return json(res, 200, voiceStatusView(desk, await desk.settings.read()))
+    case 'voice/say': {
+      const settings = await desk.settings.read()
+      return json(res, 200, await voiceSayOne(store, desk, settings, String(body.postId || ''), String(body.paraId || '')))
+    }
+    case 'voice/reroll': {
+      const settings = await desk.settings.read()
+      return json(res, 200, await voiceSayOne(store, desk, settings, String(body.postId || ''), String(body.paraId || ''), { force: true }))
+    }
+    case 'voice/save': {
+      const settings = await desk.settings.read()
+      const postId = String(body.postId || '')
+      const sections = Array.isArray(body.sections) ? body.sections : null
+      if (!sections) return json(res, 400, { error: tr('缺少段落内容') })
+      const next = await store.mutate(tr('修改口播稿'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (!row) return draft
+        const current = normalizeVoiceScript(row.voiceScript, voiceConf(settings).seed)
+        if (!current) return draft
+        // 只接受文字和停顿的改动；音频由服务端自己管，别信请求里带过来的路径
+        const previous = new Map()
+        for (const section of current.sections) for (const paragraph of section.paragraphs) previous.set(paragraph.id, paragraph.audio)
+        row.voiceScript = voiceScriptForStore({
+          at: current.at,
+          model: current.model,
+          seed: current.seed,
+          sections: sections.map((section, si) => ({
+            title: typeof section?.title === 'string' ? section.title.slice(0, 60) : '',
+            paragraphs: (Array.isArray(section?.paragraphs) ? section.paragraphs : []).map((paragraph, pi) => ({
+              id: /^[\w-]{1,40}$/.test(String(paragraph?.id ?? '')) ? String(paragraph.id) : `pv${si}_${pi}`,
+              text: String(paragraph?.text ?? '').slice(0, 600),
+              pause: paragraph?.pause,
+              audio: previous.get(paragraph?.id) ?? null,
+            })),
+          })),
+        })
+        row.updatedAt = new Date().toISOString()
+        return draft
+      }, { undoable: false })
+      const row = (next.posts ?? []).find(entry => entry.id === postId)
+      return json(res, 200, { script: normalizeVoiceScript(row?.voiceScript, voiceConf(settings).seed) })
+    }
+    case 'voice/all': {
+      const settings = await desk.settings.read()
+      const job = await startVoiceJob(store, desk, settings, String(body.postId || ''))
+      return json(res, 200, { job: voiceJobView(job) })
+    }
+    case 'voice/job': {
+      const job = desk.voiceJobs.get(String(body.postId || ''))
+      if (!job) return json(res, 404, { error: tr('没有正在跑的任务') })
+      return json(res, 200, { job: voiceJobView(job), script: normalizeVoiceScript((await store.read()).posts?.find(row => row.id === body.postId)?.voiceScript, voiceConf(await desk.settings.read()).seed) })
+    }
+    case 'voice/cancel': {
+      const job = desk.voiceJobs.get(String(body.postId || ''))
+      if (job) job.cancel = true
+      return json(res, 200, { job: voiceJobView(job) })
+    }
+    case 'voice/export': {
+      const settings = await desk.settings.read()
+      return json(res, 200, await voiceExport(store, desk, settings, String(body.postId || '')))
+    }
+    case 'voice/reveal': {
+      // 路径只取自服务端刚写下的记录，不接受请求里传来的路径
+      const state = await store.read()
+      const path = state.posts?.find(row => row.id === body.postId)?.voiceScript?.lastExport?.path
+      if (!path) return json(res, 400, { error: tr('还没有导出过') })
+      const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
+      execFile(command, [path], () => {})
+      return json(res, 200, { path })
+    }
     case 'autolink': return json(res, 200, await autolinkItem(ctx, store, desk, String(body.postId || ''), String(body.itemId || ''), String(body.quote || '')))
     case 'apply-rewrite': return json(res, 200, await applyRewriteTurn(ctx, store, desk, body))
     case 'project': {
@@ -1033,6 +1328,8 @@ async function route(ctx, store, desk, req, res) {
         return draft
       }, { undoable: action !== 'update' })
       const posts = state.posts ?? []
+      // 删帖子时顺手清掉它留下的段落音频，别让 files 目录越攒越大
+      if (action === 'remove') sweepVoiceFiles(store.filesDir, state).catch(() => {})
       return json(res, 200, { state, posts, id: createdId })
     }
     case 'tags': {
@@ -1105,7 +1402,11 @@ export default {
       generate: (image, prompt, options) => image.source === 'tool' ? generateToolImage(ctx, image, prompt, options) : generateImage(image, prompt, options),
     })
     const monid = createMonidRunner()
-    const desk = { settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map() }
+    const desk = {
+      settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map(),
+      // 口播音频：常驻 worker（懒建）、后台补齐任务、最近的 worker 日志
+      voice: null, voiceJobs: new Map(), voiceLog: [],
+    }
     // 启动时恢复用户在工作台里选过的助手模型
     settings.read().then(saved => setAssistantModel(saved.assistant)).catch(() => {})
     ctx.effect(() => ctx.webServer.register({
@@ -1128,5 +1429,9 @@ export default {
         }
       },
     }), 'dsh-media-desk: /media-desk routes')
+    // 插件卸载时把 ChatTTS 子进程收掉，别留孤儿占着内存
+    ctx.effect(() => () => {
+      desk.voice?.stop().catch(() => {})
+    })
   },
 }

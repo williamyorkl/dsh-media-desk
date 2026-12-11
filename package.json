@@ -50,6 +50,7 @@
     "esbuild": "^0.25.10"
   },
   "files": [
+    "scripts",
     "src",
     "dist",
     "assets",

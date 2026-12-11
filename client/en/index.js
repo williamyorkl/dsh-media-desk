@@ -2,5 +2,6 @@
 import { CORE } from './core.js'
 import { PAGES } from './pages.js'
 import { STUDIO } from './studio.js'
+import { VOICE } from './voice.js'
 
-export const EN = { ...CORE, ...PAGES, ...STUDIO }
+export const EN = { ...CORE, ...PAGES, ...STUDIO, ...VOICE }
