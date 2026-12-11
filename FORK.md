@@ -136,6 +136,12 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
   重复点只跑一次，worker 自己串行）
 - **顺序播放往后预生成 3 段**（`prefetchAhead`）：推理约 2.9 倍实时，一段 8 秒音频要 23 秒生成，
   只预读 1 段必卡；每轮都读 `scriptRef.current` 的最新快照，预生成补上的音频立刻用上
+- **编辑器的标签菜单只放真会生效的标签**：`[pause: X.Xs]`（三档预设 + 强调前小停）、`[uv_break]`、`[lbreak]`、`[laugh]`。
+  ChatTTS 不认 ElevenLabs 那套 `[excited] [emphasis] [skeptical]`，`parse_chunks` 会直接丢掉——放菜单里等于骗人。
+  「强调」在 ChatTTS 里没有对应标签，实际做法是句子前垫一个极短停顿再断句
+- 菜单按钮必须 `onMouseDown={preventDefault}`：一 blur，`commitText` 就会提交并关掉编辑器，标签插不进去
+- 段尾的 `[pause]` 服务端不认（段尾停顿归 `pause` 字段），所以 `commitText` 会把它摘出来落到字段上，
+  用户写在句尾也照样生效
 - 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
   往 `host.js` 里加调用记得同步 import 列表
 

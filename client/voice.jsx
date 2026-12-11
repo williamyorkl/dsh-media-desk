@@ -16,8 +16,51 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/**
+ * 能插的标签只有这几种——ChatTTS 认 pause / uv_break / lbreak / laugh，
+ * 其余（ElevenLabs 的 [excited] [emphasis] 之类）会被静默丢掉，放进来点完没反应更糟。
+ * 「强调」在 ChatTTS 里没有对应标签，实际做法是前面垫一个极短的停顿再断句。
+ */
+const VOICE_TAGS = [
+  {
+    group: '停顿',
+    items: [
+      { label: '微停 0.3s', tag: '[pause: 0.3s]' },
+      { label: '句间 0.7s', tag: '[pause: 0.7s]' },
+      { label: '段落 1.2s', tag: '[pause: 1.2s]' },
+      { label: '换气', tag: '[uv_break]' },
+      { label: '大停顿', tag: '[lbreak]' },
+    ],
+  },
+  {
+    group: '语气',
+    items: [
+      { label: '轻笑', tag: '[laugh]' },
+      { label: '强调前小停', tag: '[pause: 0.2s]' },
+    ],
+  },
+]
+
 function codeOf(line) {
   return line.split(/(\[[^\]]+\])/g).map((part, index) => (/^\[/.test(part) ? <em key={index} className="md-voice-tag">{part}</em> : part))
+}
+
+/**
+ * 段尾的 [pause: X.Xs] 在服务端会被忽略（段尾停顿由 pause 字段管），
+ * 所以保存时把它摘出来落到字段上，用户写在末尾也照样生效。
+ */
+function liftTrailingPause(text) {
+  let rest = String(text ?? '')
+  let total = 0
+  let found = false
+  for (;;) {
+    const match = /\s*\[\s*pause\s*:\s*([\d.]+)\s*s?\s*\]\s*$/i.exec(rest)
+    if (!match) break
+    total += Number(match[1]) || 0
+    rest = rest.slice(0, match.index)
+    found = true
+  }
+  return { text: rest, pause: found ? total : null }
 }
 
 function clock(seconds) {
@@ -63,6 +106,8 @@ export function VoicePanel({ post }) {
   const [busy, setBusy] = React.useState({})
   const [playingId, setPlayingId] = React.useState('')
   const [editing, setEditing] = React.useState(null)
+  // 当前展开标签菜单的那一段（同一时间只有一个编辑器，所以只存一个 id）
+  const [tagFor, setTagFor] = React.useState('')
   const [draftText, setDraftText] = React.useState('')
   const [job, setJob] = React.useState(null)
   const [sequence, setSequence] = React.useState('idle')
@@ -89,6 +134,7 @@ export function VoicePanel({ post }) {
   }, [post.id])
 
   const pendingRef = React.useRef({})
+  const editRef = React.useRef(null)
   const audioRef = React.useRef(null)
   const scriptRef = React.useRef(script)
   const stopRef = React.useRef(null)
@@ -362,15 +408,39 @@ export function VoicePanel({ post }) {
     }
   }
 
+  /** 在光标处插入标签；插完把光标放到标签后面，方便接着写。 */
+  const insertTag = (tag) => {
+    const area = editRef.current
+    const value = String(draftText ?? '')
+    const start = typeof area?.selectionStart === 'number' ? area.selectionStart : value.length
+    const end = typeof area?.selectionEnd === 'number' ? area.selectionEnd : value.length
+    setDraftText(`${value.slice(0, start)}${tag}${value.slice(end)}`)
+    setTagFor('')
+    requestAnimationFrame(() => {
+      const node = editRef.current
+      if (!node) return
+      node.focus()
+      const pos = start + tag.length
+      try { node.setSelectionRange(pos, pos) } catch { /* 已经不在文档里 */ }
+    })
+  }
+
   const commitText = async (si, pi) => {
     const paragraph = script?.sections?.[si]?.paragraphs?.[pi]
     if (!paragraph) return
     const value = String(draftText ?? '').trim()
     setEditing(null)
-    if (!value || value === paragraph.text) return
+    setTagFor('')
+    if (!value) return
+    const lifted = liftTrailingPause(value)
+    const nextText = lifted.text.trim() || value
+    const nextPause = lifted.pause === null
+      ? paragraph.pause
+      : Math.min(3, Math.max(0.05, Math.round(lifted.pause * 100) / 100))
+    if (nextText === paragraph.text && nextPause === paragraph.pause) return
     const sections = script.sections.map((section, sIdx) => ({
       ...section,
-      paragraphs: section.paragraphs.map((row, pIdx) => (sIdx === si && pIdx === pi ? { ...row, text: value } : row)),
+      paragraphs: section.paragraphs.map((row, pIdx) => (sIdx === si && pIdx === pi ? { ...row, text: nextText, pause: nextPause } : row)),
     }))
     await persist(sections)
   }
@@ -483,18 +553,56 @@ export function VoicePanel({ post }) {
                     )}
                     <div className="md-voice-text">
                       {isEditing ? (
-                        <textarea
-                          className="md-voice-edit"
-                          value={draftText}
-                          autoFocus
-                          rows={Math.max(2, Math.ceil((draftText.length || 10) / 18))}
-                          onChange={event => setDraftText(event.target.value)}
-                          onBlur={() => commitText(si, pi)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Escape') { setEditing(null) }
-                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); commitText(si, pi) }
-                          }}
-                        />
+                        <div className="md-voice-editor">
+                          <textarea
+                            ref={editRef}
+                            className="md-voice-edit"
+                            value={draftText}
+                            autoFocus
+                            rows={Math.max(2, Math.ceil((draftText.length || 10) / 18))}
+                            onChange={event => setDraftText(event.target.value)}
+                            onBlur={() => commitText(si, pi)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Escape') { setEditing(null); setTagFor('') }
+                              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); commitText(si, pi) }
+                            }}
+                          />
+                          <div className="md-voice-tagrow">
+                            {/* onMouseDown 拦掉：点菜单别让 textarea 先 blur（一 blur 就提交并关掉编辑器） */}
+                            <button
+                              type="button"
+                              className="md-voice-tagbtn"
+                              onMouseDown={event => event.preventDefault()}
+                              onClick={() => setTagFor(prev => (prev === paragraph.id ? '' : paragraph.id))}
+                              title={t('插入停顿、笑声这类能控制朗读的标签')}
+                            >
+                              ＋ {t('标签')}
+                            </button>
+                            <small className="md-muted">{t('插在光标处')}</small>
+                          </div>
+                          {tagFor === paragraph.id ? (
+                            <div className="md-voice-tagmenu" onMouseDown={event => event.preventDefault()}>
+                              {VOICE_TAGS.map(group => (
+                                <React.Fragment key={group.group}>
+                                  <b>{t(group.group)}</b>
+                                  {group.items.map(item => (
+                                    <button
+                                      key={item.tag}
+                                      type="button"
+                                      onClick={() => insertTag(item.tag)}
+                                      title={item.tag}
+                                    >
+                                      {t(item.label)}
+                                    </button>
+                                  ))}
+                                </React.Fragment>
+                              ))}
+                              <small className="md-muted md-voice-tagtip">
+                                {t('ChatTTS 没有专门的「强调」标签，想让某句重一点：句子前垫一个 0.2s 小停再断句。')}
+                              </small>
+                            </div>
+                          ) : null}
+                        </div>
                       ) : (
                         <p
                           role="button"
