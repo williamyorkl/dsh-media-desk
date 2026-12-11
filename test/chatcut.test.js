@@ -51,29 +51,29 @@ test('captionCards：空文本不出卡', () => {
 })
 
 test('shotSpan：挑了场景就从那个秒数开始', () => {
-  const span = shotSpan({ segmentNo: 1, shotIndex: 0, atMs: 10_000, nextAtMs: 14_000, segmentEndMs: 20_000, picks: { '1-0': 12.5 }, durationMs: 60_000 })
+  const span = shotSpan({ segmentNo: 1, shotIndex: 0, atMs: 10_000, nextAtMs: 14_000, segmentEndMs: 20_000, picks: { '1-0': 12.5 }, remainMs: 60_000 })
   assert.equal(span.startFrame, 300)
   assert.equal(span.sourceInUs, 12_500_000)
   assert.equal(span.durationFrames, 120)
 })
 
 test('shotSpan：素材不够长就只用剩下的', () => {
-  const span = shotSpan({ segmentNo: 2, shotIndex: 1, atMs: 0, nextAtMs: 10_000, segmentEndMs: 10_000, picks: { '2-1': 28 }, durationMs: 30_000 })
+  const span = shotSpan({ segmentNo: 2, shotIndex: 1, atMs: 0, nextAtMs: 10_000, segmentEndMs: 10_000, picks: { '2-1': 28 }, remainMs: 2_000 })
   // 只剩约 2 秒，再留 120ms 余量 → 56 帧
   assert.equal(span.durationFrames, 56)
 })
 
 test('shotSpan：起点已经超过素材长度就不放', () => {
-  assert.equal(shotSpan({ segmentNo: 3, shotIndex: 0, atMs: 0, nextAtMs: 5000, segmentEndMs: 5000, picks: { '3-0': 40 }, durationMs: 30_000 }), null)
+  assert.equal(shotSpan({ segmentNo: 3, shotIndex: 0, atMs: 0, nextAtMs: 5000, segmentEndMs: 5000, picks: { '3-0': 40 }, remainMs: -1 }), null)
 })
 
 test('shotSpan：被前一个镜头挡住就往后挪', () => {
-  const span = shotSpan({ segmentNo: 4, shotIndex: 0, atMs: 1000, nextAtMs: 18_000, segmentEndMs: 20_000, durationMs: 60_000, cursorFrame: 450 })
+  const span = shotSpan({ segmentNo: 4, shotIndex: 0, atMs: 1000, nextAtMs: 18_000, segmentEndMs: 20_000, remainMs: 60_000, cursorFrame: 450 })
   assert.equal(span.startFrame, 450)
   assert.equal(span.durationFrames, 90)
   assert.equal(span.wantFrames, 90)
 })
 
 test('shotSpan：超出片段结尾就不放', () => {
-  assert.equal(shotSpan({ segmentNo: 5, shotIndex: 0, atMs: 9000, nextAtMs: 9500, segmentEndMs: 9000, durationMs: 60_000 }), null)
+  assert.equal(shotSpan({ segmentNo: 5, shotIndex: 0, atMs: 9000, nextAtMs: 9500, segmentEndMs: 9000, remainMs: 60_000 }), null)
 })

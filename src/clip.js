@@ -109,6 +109,25 @@ async function ytInfo(url, cookiesFile) {
   }
 }
 
+/**
+ * 下原片（给剪辑用）：不限 720，能拿到多高拿多高。
+ * 导入时那份是网页能播的压缩版，做成片会糊，所以剪辑前按需重下一份。
+ * @param {string} url - 原视频链接。
+ * @param {string} dir - 临时目录。
+ * @param {{cookiesFile?: string, maxHeight?: number}} [options] - cookies 和画质上限。
+ * @returns {Promise<string|null>} 本地文件路径。
+ */
+export async function downloadOriginal(url, dir, { cookiesFile = '', maxHeight = 2160 } = {}) {
+  const template = join(dir, 'orig.%(ext)s')
+  await exec('yt-dlp', [
+    '-f', `bv*[height<=${maxHeight}]+ba/b[height<=${maxHeight}]/b`,
+    '--merge-output-format', 'mp4', '--no-playlist', '--no-warnings',
+    ...cookieArgs(cookiesFile), '-o', template, url,
+  ], { timeout: 1_800_000 })
+  const found = await exec('bash', ['-lc', `ls -1 "${dir}"/orig.* 2>/dev/null | head -1`])
+  return found.stdout.trim() || null
+}
+
 /** 图片宽高：有了它界面才能先占位，图加载完不会把正文顶得跳一下。 */
 async function imageSize(file) {
   try {

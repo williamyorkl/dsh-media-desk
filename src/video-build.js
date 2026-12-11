@@ -5,6 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { downloadOriginal } from './clip.js'
 
 const run = promisify(execFile)
 
@@ -57,7 +58,7 @@ export function captionCards(mark, max = CAPTION_MAX) {
  * @param {object} input - segmentNo/shotIndex/atMs/nextAtMs/segmentEndMs/picks/durationMs/cursorFrame。
  * @returns {{startFrame: number, durationFrames: number, sourceInUs: number}|null} 放不下时返回 null。
  */
-export function shotSpan({ segmentNo, shotIndex, atMs, nextAtMs, segmentEndMs, picks = {}, durationMs = 0, cursorFrame = 0 }) {
+export function shotSpan({ segmentNo, shotIndex, atMs, nextAtMs, segmentEndMs, picks = {}, remainMs = 0, cursorFrame = 0 }) {
   const segEnd = toFrame(segmentEndMs)
   let startFrame = toFrame(atMs)
   if (startFrame < cursorFrame) startFrame = cursorFrame
@@ -65,10 +66,11 @@ export function shotSpan({ segmentNo, shotIndex, atMs, nextAtMs, segmentEndMs, p
   const endFrame = Math.min(segEnd, Math.max(startFrame + 15, toFrame(nextAtMs ?? segmentEndMs)))
   const want = Math.max(1, endFrame - startFrame)
   const pickSec = Math.max(0, Number(picks[`${segmentNo}-${shotIndex}`]) || 0)
-  // 留 120ms 余量：ffprobe 报的时长和 ChatCut 解码出来的会差一两帧，卡太紧会被拒
-  const remainMs = durationMs ? durationMs - pickSec * 1000 - 120 : 0
-  const usable = durationMs ? Math.floor((remainMs * BUILD_FPS) / 1000) : want
-  if (durationMs && usable <= 0) return null
+  // remainMs 是「这条素材从挑的起点还剩多少毫秒」：0 表示不知道，负数表示已经不够了
+  if (remainMs < 0) return null
+  const spareMs = remainMs > 0 ? remainMs - 120 : 0
+  const usable = remainMs > 0 ? Math.floor((spareMs * BUILD_FPS) / 1000) : want
+  if (remainMs > 0 && usable <= 0) return null
   return {
     startFrame,
     wantFrames: want,
@@ -117,7 +119,7 @@ export async function exportProject(client, projectId, { resolution = '1080p' } 
  * @param {object} options - 构建参数。
  * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
  */
-export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], picks = {}, onProgress = () => {} }) {
+export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], picks = {}, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
   if (!voicePath) throw new Error('还没有配音音频，先生成口播')
   const stage = (name, detail = '') => onProgress({ stage: name, detail, at: new Date().toISOString() })
 
@@ -154,9 +156,21 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
   // 画面：先把用到的素材下到本地再推进 ChatCut
   const byId = new Map((items ?? []).map(item => [item.id, item]))
   const used = new Map()
+  // 每条素材要用到的「素材内区间」：挑的场景起点 + 这一镜要撑多久
+  const ranges = new Map()
   for (const segment of plan.segments ?? []) {
-    for (const shot of segment.shots ?? []) {
-      if (shot.materialItemId && !used.has(shot.materialItemId)) used.set(shot.materialItemId, shot)
+    const shots = segment.shots ?? []
+    for (let i = 0; i < shots.length; i += 1) {
+      const shot = shots[i]
+      if (!shot.materialItemId) continue
+      used.set(shot.materialItemId, shot)
+      const pick = Math.max(0, Number(picks[`${segment.no}-${shot.index}`]) || 0)
+      const nextAt = shots[i + 1]?.atMs ?? segment.endMs
+      const need = Math.max(2, (nextAt - shot.atMs) / 1000) + 3
+      const range = ranges.get(shot.materialItemId) ?? { start: Infinity, end: 0 }
+      range.start = Math.min(range.start, Math.max(0, pick - 1))
+      range.end = Math.max(range.end, pick + need)
+      ranges.set(shot.materialItemId, range)
     }
   }
   stage('assets', `导入素材 ${used.size} 条`)
@@ -164,25 +178,55 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
   const dir = join(tmpdir(), `desk-cut-${Date.now()}`)
   await mkdir(dir, { recursive: true })
   try {
+    let index = 0
     for (const [itemId, shot] of used) {
+      index += 1
       try {
         const item = byId.get(itemId)
+        stage('assets', `素材 ${index}/${used.size}：${String(item?.alias || item?.title || itemId).slice(0, 20)}`)
         const src = item?.clip?.video?.src ?? item?.media?.src ?? ''
+        const range = ranges.get(itemId) ?? { start: 0, end: 0 }
         let local = ''
-        if (/^https?:/i.test(src)) {
-          const res = await fetch(src)
-          if (!res.ok) throw new Error(`下载素材失败（${res.status}）`)
-          local = join(dir, `${itemId}${extname(new URL(src).pathname) || '.mp4'}`)
-          await writeFile(local, Buffer.from(await res.arrayBuffer()))
-        } else if (src.startsWith('media-desk/files/') && filesDir) {
-          local = join(filesDir, src.slice('media-desk/files/'.length))
+        // 先用原片（导入时那份是压缩过的，做成片会糊）
+        if (highQuality && item?.clip?.sourceUrl) {
+          const sub = join(dir, itemId)
+          await mkdir(sub, { recursive: true })
+          try {
+            local = await downloadOriginal(item.clip.sourceUrl, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920 })
+          } catch (err) {
+            local = ''
+            stage('assets', `原片没下下来，用七牛那份：${err.message.split('\n')[0].slice(0, 60)}`)
+          }
+        }
+        if (!local) {
+          if (/^https?:/i.test(src)) {
+            const res = await fetch(src)
+            if (!res.ok) throw new Error(`下载素材失败（${res.status}）`)
+            local = join(dir, `${itemId}${extname(new URL(src).pathname) || '.mp4'}`)
+            await writeFile(local, Buffer.from(await res.arrayBuffer()))
+          } else if (src.startsWith('media-desk/files/') && filesDir) {
+            local = join(filesDir, src.slice('media-desk/files/'.length))
+          }
         }
         if (!local) continue
         const durationMs = await probeMs(local)
-        const pushed = await client.call('push_asset', { projectId, filePath: local, skipTranscription: true, name: String(item?.title ?? '素材').slice(0, 40) })
+        const startMs = Math.max(0, Math.min(range.start * 1000, Math.max(0, durationMs - 2000)))
+        const endMs = Math.max(startMs + 2000, Math.min(range.end * 1000, durationMs))
+        let pushFile = local
+        let windowStart = 0
+        // 只把用到的那一段裁出来推进工程：原片整条塞进去又慢又占地方
+        if (durationMs && endMs - startMs < durationMs - 1500) {
+          const cut = join(dir, `cut-${itemId}.mp4`)
+          // 输入侧 seek + -t 时长：输出侧 -ss/-to 混用会写不出东西
+          // 只要画面：工程里这些素材不带音轨，配音量轨单独放
+          await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(startMs / 1000), '-i', local, '-t', String(Math.max(1, (endMs - startMs) / 1000)), '-map', '0:v:0', '-an', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', cut])
+          pushFile = cut
+          windowStart = startMs
+        }
+        const pushed = await client.call('push_asset', { projectId, filePath: pushFile, skipTranscription: true, name: String(item?.alias || item?.title || '素材').slice(0, 40) })
         const assetId = pushed.results?.[0]?.assetId
         if (!assetId) continue
-        assets.set(itemId, { assetId, durationMs })
+        assets.set(itemId, { assetId, durationMs: await probeMs(pushFile), windowStartMs: windowStart })
       } catch (err) {
         stage('assets', `素材跳过：${err.message}`)
       }
@@ -200,6 +244,8 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         if (!shot.materialItemId) continue
         const asset = assets.get(shot.materialItemId)
         if (!asset) continue
+        const pickMs = Math.max(0, Number(picks[`${segment.no}-${shot.index}`]) || 0) * 1000
+        const remainMs = asset.durationMs ? asset.durationMs - (pickMs - (asset.windowStartMs ?? 0)) : 0
         const span = shotSpan({
           segmentNo: segment.no,
           shotIndex: shot.index,
@@ -207,7 +253,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
           nextAtMs: shots[i + 1]?.atMs,
           segmentEndMs: segment.endMs,
           picks,
-          durationMs: asset.durationMs ?? 0,
+          remainMs,
           cursorFrame,
         })
         if (!span) continue
@@ -222,7 +268,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
             trackId: videoTrackId,
             startFrame: at,
             durationFrames: frames,
-            sourceIn: span.sourceInUs,
+            sourceIn: Math.max(0, Math.round((Math.max(0, Number(picks[`${segment.no}-${shot.index}`]) || 0) * 1000 - (asset.windowStartMs ?? 0)) * 1000)),
             // 铺满画布：素材尺寸五花八门，contain 会留一圈黑边
             fit: 'cover',
             // 只要画面：素材原声不要，否则会跟配音抢音轨（只加画面就不带音轨，muted 会报错）

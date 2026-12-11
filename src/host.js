@@ -735,6 +735,7 @@ async function startVideoBuild(store, desk, postId) {
         filesDir: store.filesDir,
         items: state.items ?? [],
         picks: post.videoPicks ?? {},
+        clipSettings: settings.clip ?? {},
         onProgress,
       })
       // 成片复制进 files 目录，网页里能直接播
