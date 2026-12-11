@@ -4,6 +4,7 @@ import { loadDesk, openItem, projectAdd, projectPin, projectRemove, projectUpdat
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 import { isIdea } from './util.js'
+import { inPool } from '../src/pools.js'
 
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
@@ -30,7 +31,7 @@ export function Rail({ scope = 'home' }) {
     saveSettings({ layout: { [settingKey]: next } }, { silent: true })
   }
 
-  const roots = items.filter(isIdea)
+  const roots = items.filter(i => isIdea(i) && inPool(i, 'idea'))
   // 置顶的排前面，其余按创建时间
   const ordered = [...projects].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
   const membersOf = id => posts

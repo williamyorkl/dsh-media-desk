@@ -1375,3 +1375,31 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-version { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 14px 0 4px; color: var(--ink3); font-size: 12px; line-height: 18px; }
 .md-version a { color: var(--accent, #6b5cff); text-decoration: none; }
 .md-version a:hover { text-decoration: underline; }
+
+/* 素材库：剪辑用的片源单独一页，不跟写稿的灵感混在一起 */
+.md-footage .md-home-main { display: flex; flex-direction: column; overflow: auto; }
+.md-footage-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 18px 24px 12px; }
+.md-footage-head h1 { font-size: 18px; line-height: 26px; font-weight: 600; }
+.md-footage-head p { margin-top: 2px; color: var(--ink3); font-size: 12px; line-height: 18px; }
+.md-footage-search { width: 190px; height: 30px; padding: 0 10px; border: .5px solid var(--line); border-radius: var(--r-md); background: var(--hover); color: var(--ink); font-size: 12.5px; }
+.md-footage-search:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent); }
+.md-footage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 14px; padding: 4px 24px 32px; align-content: start; }
+.md-footage-card { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--r-xl); background: var(--card); box-shadow: var(--dsw-elevation-soft); }
+.md-footage-media { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; padding: 0; border: 0; overflow: hidden; background: var(--hover); cursor: pointer; }
+.md-footage-media .md-media, .md-footage-media video { width: 100%; height: 100%; object-fit: cover; }
+.md-footage-open { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; corner-shape: round; background: rgb(0 0 0 / .45); backdrop-filter: blur(8px); color: #fff; opacity: 0; transition: opacity .2s; }
+.md-footage-card:hover .md-footage-open { opacity: 1; }
+.md-footage-body { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px 12px; }
+.md-footage-title { text-align: left; font-size: 13px; line-height: 19px; font-weight: 500; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.md-footage-title:hover { color: var(--primary); }
+.md-footage-meta { color: var(--ink3); font-size: 11.5px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-footage-pools { display: flex; gap: 4px; margin-top: 3px; }
+.md-footage-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 72px 24px; color: var(--ink3); text-align: center; }
+.md-footage-empty b { color: var(--ink); font-size: 14px; }
+.md-footage-empty p { max-width: 380px; font-size: 12.5px; line-height: 19px; }
+
+/* 参考 / 片源 的小开关：素材卡、详情的标题栏、帖子侧栏都用同一套 */
+.md-pools { display: inline-flex; gap: 4px; margin-left: 2px; }
+.md-pool-chip { height: 21px; padding: 0 9px; border: 0; border-radius: 999px; corner-shape: round; background: var(--hover); color: var(--ink3); font-size: 11px; cursor: pointer; transition: background .15s, color .15s; }
+.md-pool-chip:hover { color: var(--ink); }
+.md-pool-chip.is-on { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }

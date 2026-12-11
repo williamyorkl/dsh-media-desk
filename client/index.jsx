@@ -1,6 +1,7 @@
 // dsh-media-desk 浏览器半片：侧栏入口 + main 全局面板。
 import React from 'react'
 import { HomeView } from './canvas.jsx'
+import { FootageView } from './footage.jsx'
 import { ChatDock } from './chat.jsx'
 import { ContentView } from './content.jsx'
 import { PostView } from './post.jsx'
@@ -22,19 +23,21 @@ const PANEL_ID = 'media-desk'
 // navKey：同一个中文在别处意思不同（单数的“灵感”“风格”），英文导航另查一条
 const NAV = [
   { id: 'home', label: '灵感', navKey: '灵感（导航）' },
+  { id: 'footage', label: '素材', navKey: '素材（导航）' },
   { id: 'content', label: '内容' },
   { id: 'schedule', label: '排期' },
   { id: 'insights', label: '复盘' },
   { id: 'style', label: '风格', navKey: '风格（导航）' },
 ]
 
-const VIEWS = { home: HomeView, project: ProjectView, post: PostView, content: ContentView, schedule: ScheduleView, insights: InsightsView, style: StyleView }
+const VIEWS = { home: HomeView, footage: FootageView, project: ProjectView, post: PostView, content: ContentView, schedule: ScheduleView, insights: InsightsView, style: StyleView }
 
 function CaptureDialog() {
   const capture = useDesk(s => s.capture)
   const [tab, setTab] = React.useState('text')
   const [text, setText] = React.useState('')
   const [url, setUrl] = React.useState('')
+  const [purpose, setPurpose] = React.useState('idea')
   const [busy, setBusy] = React.useState(false)
   const fileInput = React.useRef(null)
   React.useEffect(() => {
@@ -42,6 +45,7 @@ function CaptureDialog() {
     setTab(capture.tab ?? 'text')
     setText('')
     setUrl('')
+    setPurpose('idea')
   }, [capture])
   if (!capture) return null
   const close = () => setDesk({ capture: null })
@@ -49,7 +53,9 @@ function CaptureDialog() {
     event.preventDefault()
     setBusy(true)
     if (tab === 'link' && url.trim()) {
-      const id = await captureUrl(url.trim())
+      const id = await captureUrl(url.trim(), {
+        pools: purpose === 'both' ? ['idea', 'footage'] : [purpose],
+      })
       if (id) close()
     } else if (tab === 'quote' || tab === 'text') {
       const value = text.trim()
@@ -68,11 +74,22 @@ function CaptureDialog() {
       </div>
       <form className="md-form" onSubmit={save}>
         {tab === 'link' ? (
-          <label className="md-field">
-            <span>{t('链接')}</span>
-            <input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" />
-            <small>{t('会自动读取页面的标题、简介和封面。')}</small>
-          </label>
+          <>
+            <label className="md-field">
+              <span>{t('链接')}</span>
+              <input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" />
+              <small>{t('会自动读取页面的标题、简介和封面。')}</small>
+            </label>
+            <div className="md-field">
+              <span>{t('放进哪个池')}</span>
+              <div className="md-chips">
+                <button type="button" className={purpose === 'idea' ? 'is-on' : ''} onClick={() => setPurpose('idea')}>{t('参考')}</button>
+                <button type="button" className={purpose === 'footage' ? 'is-on' : ''} onClick={() => setPurpose('footage')}>{t('片源')}</button>
+                <button type="button" className={purpose === 'both' ? 'is-on' : ''} onClick={() => setPurpose('both')}>{t('两用')}</button>
+              </div>
+              <small>{purpose === 'footage' ? t('片源只存视频，不转录、不拆解，留给剪辑用。') : purpose === 'both' ? t('既拆解也留着剪辑。') : t('参考会转录、拆解，用来写稿。')}</small>
+            </div>
+          </>
         ) : tab === 'file' ? (
           <button type="button" className="md-dropzone" onClick={() => fileInput.current?.click()}>
             <Icon name="upload" size={22} />

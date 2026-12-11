@@ -14,6 +14,10 @@ export const EN = {
   拒绝跨站请求: 'Cross-site request refused',
   操作: 'Action',
 
+  // 素材分区
+  '关联的都是片源，写稿要的是参考素材': 'Only footage is linked; writing needs reference material',
+  素材分区: 'Material pool',
+
   // 订阅生图工具
   生图来源无效: 'Invalid image source',
   生图协议无效: 'Invalid image protocol',

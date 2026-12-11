@@ -4,6 +4,7 @@ import React from 'react'
 import { Rail } from './rail.jsx'
 import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
 import { candidateMaterials, locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
+import { inPool, poolsOf } from '../src/pools.js'
 import { threadForMark } from '../src/threads.js'
 import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
@@ -233,6 +234,9 @@ export function PostView() {
   }
 
   const refs = (post.inspirationIds ?? []).map(id => items.find(row => row.id === id)).filter(Boolean)
+  // 参考写作用，片源剪辑用：两边分开列，写稿只吃参考
+  const ideaRefs = refs.filter(item => inPool(item, 'idea'))
+  const footageRefs = refs.filter(item => inPool(item, 'footage'))
   // 上次生成初稿用到的材料凭据（主机记在帖子上）
   const draftSources = post.draftSources ?? null
   const sourcesTip = draftSources
@@ -516,7 +520,7 @@ export function PostView() {
               onBlur={flush}
               placeholder={t('帖子标题')}
             />
-            <span className="md-post-stats">{t('{n} 条灵感', { n: refs.length })} · {t('{n} 处标注', { n: annotations.length })}{aiMarks.length ? ` · ${t('{n} 段 AI 改写', { n: aiMarks.length })}` : ''}</span>
+            <span className="md-post-stats">{t('{a} 条参考 · {b} 条片源', { a: ideaRefs.length, b: footageRefs.length })} · {t('{n} 处标注', { n: annotations.length })}{aiMarks.length ? ` · ${t('{n} 段 AI 改写', { n: aiMarks.length })}` : ''}</span>
             <span className={`md-post-save ${dirty ? 'is-dirty' : ''}`}>
               {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存 {time}', { time: new Date(savedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : ''}
             </span>
@@ -618,14 +622,14 @@ export function PostView() {
             {menu ? (
               <div className="md-sel-menu" style={{ left: menu.left, top: menu.top }} onMouseDown={event => event.preventDefault()}>
                 <div className="md-sel-menu-head">
-                  <b>{menuSource ? (refs.find(ref => ref.id === menuSource)?.title || t('灵感')) : t('引用选中的文字')}</b>
+                  <b>{menuSource ? (ideaRefs.find(ref => ref.id === menuSource)?.title || t('灵感')) : t('引用选中的文字')}</b>
                   <button type="button" aria-label={t('关闭')} onClick={() => setMenu(null)}><Icon name="close" size={12} /></button>
                 </div>
                 {menuSource ? (
                   <div className="md-sel-menu-list">
-                    {segmentList(refs.find(ref => ref.id === menuSource)).map((segment, index) => (
+                    {segmentList(ideaRefs.find(ref => ref.id === menuSource)).map((segment, index) => (
                       <button type="button" key={index} className="md-sel-menu-seg" onClick={async () => {
-                        const item = refs.find(ref => ref.id === menuSource)
+                        const item = ideaRefs.find(ref => ref.id === menuSource)
                         if (!item) return
                         setMenu(null)
                         await annotate(item, segment)
@@ -650,7 +654,7 @@ export function PostView() {
                     }}>
                       <Icon name="spark" size={12} />{t('问助手：能引什么、能拓展什么')}
                     </button>
-                    {refs.length ? refs.map(item => (
+                    {ideaRefs.length ? ideaRefs.map(item => (
                       <div key={item.id} className="md-sel-menu-item">
                         <button type="button" className="md-sel-menu-pick" onClick={() => setMenuSource(item.id)}>
                           <span>{item.title}</span>
@@ -668,7 +672,8 @@ export function PostView() {
             <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''}`}>
               {voiceOpen ? <VoicePanel key={post.id} post={post} /> : null}
               <div className="md-post-tabs" style={voiceOpen ? { display: 'none' } : undefined}>
-                <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('关联的灵感')} <b>{refs.length}</b></button>
+                <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('参考')} <b>{ideaRefs.length}</b></button>
+                <button type="button" className={tab === 'footage' ? 'is-on' : ''} onClick={() => setTab('footage')}>{t('片源')} <b>{footageRefs.length}</b></button>
                 <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length + aiMarks.length}</b></button>
               </div>
 
@@ -676,7 +681,7 @@ export function PostView() {
                 <div className="md-post-refs">
                   <div className="md-post-suggest">
                     <b>{t('梳理并生成初稿')}</b>
-                    <p>{t('读这 {n} 条灵感，提炼线索，生成一篇可编辑的初稿。', { n: refs.length })}</p>
+                    <p>{t('读这 {n} 条参考，提炼线索，生成一篇可编辑的初稿。', { n: ideaRefs.length })}</p>
                     {post.draftStats ? <small className="md-post-suggest-stat">{t('上次：{used} 处引用（模型标了 {seen} 处）', { used: post.draftStats.quotesUsed ?? 0, seen: post.draftStats.quotesSeen ?? 0 })}</small> : null}
                     {draftSources ? (
                       <small className="md-post-suggest-stat" title={sourcesTip}>
@@ -688,7 +693,7 @@ export function PostView() {
                         })}
                       </small>
                     ) : null}
-                    <button type="button" className="md-btn is-primary is-small" disabled={!refs.length || genBusy} onClick={() => {
+                    <button type="button" className="md-btn is-primary is-small" disabled={!ideaRefs.length || genBusy} onClick={() => {
                       // 已经有草稿时，先确认再覆盖
                       if (draft.trim() && !confirmGen) {
                         setConfirmGen(true)
@@ -702,7 +707,7 @@ export function PostView() {
                     </button>
                     {confirmGen ? <small className="md-post-suggest-stat">{t('覆盖会清空这篇稿子的 AI 标记、标注和讨论记录。')}</small> : null}
                   </div>
-                  {refs.map(item => {
+                  {ideaRefs.map(item => {
                     const segments = segmentList(item)
                     const expanded = openRef === item.id
                     return (
@@ -736,6 +741,7 @@ export function PostView() {
                     <input value={picker} onChange={event => setPicker(event.target.value)} placeholder={t('搜索要关联的灵感')} />
                     <div className="md-post-add-list">
                       {candidates
+                        .filter(row => inPool(row, 'idea'))
                         .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''} ${row.body ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
                         .slice(0, 20)
                         .map((row, index, list) => {
@@ -755,6 +761,44 @@ export function PostView() {
                             </React.Fragment>
                           )
                         })}
+                    </div>
+                  </div>
+                </div>
+              ) : tab === 'footage' ? (
+                <div className="md-post-refs">
+                  <div className="md-post-suggest">
+                    <b>{t('片源只给剪辑用')}</b>
+                    <p>{t('这里的素材不进初稿、不进口播、不进帖子讨论，只在剪视频时用。')}</p>
+                  </div>
+                  {footageRefs.length ? footageRefs.map(item => (
+                    <section key={item.id} className="md-post-ref">
+                      <div className="md-post-ref-row">
+                        <button type="button" className="md-post-ref-head" onClick={() => openItem(item.id)}>
+                          <Icon name="film" size={11} />
+                          <span>{item.title}</span>
+                          <small>{item.clip?.video?.w && item.clip?.video?.h ? `${item.clip.video.w}×${item.clip.video.h}` : poolsOf(item).includes('idea') ? t('两用') : t('片源')}</small>
+                        </button>
+                        <button type="button" className="md-post-ref-del" aria-label={t('移出「{title}」', { title: item.title })} title={t('移出「{title}」', { title: item.title })} disabled={busy} onClick={() => removeRef(item)}>
+                          <Icon name="close" size={11} />
+                        </button>
+                      </div>
+                    </section>
+                  )) : <p className="md-post-ref-empty">{t('还没有片源。到「素材」里加视频，再关联到这篇稿子。')}</p>}
+
+                  <div className="md-post-add">
+                    <input value={picker} onChange={event => setPicker(event.target.value)} placeholder={t('搜索要关联的片源')} />
+                    <div className="md-post-add-list">
+                      {candidates
+                        .filter(row => inPool(row, 'footage'))
+                        .filter(row => !picker.trim() || `${row.title} ${row.clip?.text ?? ''} ${row.body ?? ''}`.toLowerCase().includes(picker.trim().toLowerCase()))
+                        .slice(0, 20)
+                        .map(row => (
+                          <button type="button" key={row.id} onClick={() => toggleRef(row.id)}>
+                            <Icon name="plus" size={11} />
+                            <span>{row.title}</span>
+                            <small>{row.clip?.platform ?? row.kind}</small>
+                          </button>
+                        ))}
                     </div>
                   </div>
                 </div>

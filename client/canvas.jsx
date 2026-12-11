@@ -9,6 +9,7 @@ import { MiniStamps } from './stamps.jsx'
 import { cardSize, scatterLayout } from './layout.js'
 import { relatedIdeas, relatedLayout } from './related.js'
 import { SPRING_SOFT, computeStreak, displayItem, hash, posterOf, reducedMotion, isIdea } from './util.js'
+import { inPool } from '../src/pools.js'
 
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
@@ -75,7 +76,7 @@ function Inline({ src }) {
 /** 首屏那句话：有图、有字、有数字，下面是一句话记灵感和最近的邮票。 */
 function Hero() {
   const items = useDesk(s => s.state.items)
-  const roots = items.filter(isIdea)
+  const roots = items.filter(i => isIdea(i) && inPool(i, 'idea'))
   const pending = roots.filter(i => i.status === 'idea' && !i.production)
   const week = new Date()
   week.setDate(week.getDate() + 7)
@@ -164,7 +165,7 @@ function Scatter() {
   const project = useDesk(s => s.projectFilter ?? null)
   const selectMode = useDesk(s => s.selectMode)
   const selection = useDesk(s => s.selection)
-  const roots = React.useMemo(() => items.filter(isIdea).filter(i => !project || (i.projectIds ?? []).includes(project)), [items, project])
+  const roots = React.useMemo(() => items.filter(i => isIdea(i) && inPool(i, 'idea')).filter(i => !project || (i.projectIds ?? []).includes(project)), [items, project])
   const shown = React.useMemo(() => roots.filter(i => kind === 'all' || displayItem(i).kind === kind), [roots, kind])
   const rootKey = roots.map(i => `${i.id}:${i.pos ? `${i.pos.x},${i.pos.y}` : ''}:${i.production?.cover?.src ?? ''}`).join('|')
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -426,7 +427,7 @@ function Feed() {
   const selection = useDesk(s => s.selection)
   const rank = id => (related ? related.ids.indexOf(id) : -1)
   const sorted = React.useMemo(() => items
-    .filter(i => isIdea(i) && (kind === 'all' || displayItem(i).kind === kind))
+    .filter(i => isIdea(i) && inPool(i, 'idea') && (kind === 'all' || displayItem(i).kind === kind))
     .filter(i => !project || (i.projectIds ?? []).includes(project))
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     // 有相关的灵感时排在最前面，按相关程度
