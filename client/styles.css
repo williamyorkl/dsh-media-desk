@@ -1452,3 +1452,21 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-video-warn b { font-size: 12px; color: #d39a2c; }
 .md-video-warn ul { margin: 4px 0 0; padding-left: 16px; color: var(--ink2); font-size: 11.5px; line-height: 18px; }
 .md-video-hint { color: var(--ink3); font-size: 11.5px; line-height: 18px; }
+
+/* 视频稿：出片进度与成片 */
+.md-video-build { border-radius: 8px; background: color-mix(in srgb, var(--primary) 9%, transparent); padding: 7px 10px; }
+.md-video-build b { font-size: 12px; color: var(--primary); }
+.md-video-build.is-error { background: color-mix(in srgb, #d9534f 12%, transparent); }
+.md-video-build.is-error b { color: #d9534f; }
+.md-video-result { display: flex; flex-direction: column; gap: 5px; }
+.md-video-result video { width: 100%; border-radius: 10px; background: #000; }
+.md-video-result small { color: var(--ink3); font-size: 11.5px; }
+
+/* 视频稿：素材绑定行 */
+.md-video-refs { display: flex; flex-direction: column; gap: 4px; }
+.md-ref-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 7px; background: var(--hover); }
+.md-ref-row.is-missing { box-shadow: inset 2px 0 0 #d39a2c; }
+.md-ref-row.is-ok { box-shadow: inset 2px 0 0 var(--primary); }
+.md-ref-name { flex: none; font-size: 11.5px; color: var(--ink2); }
+.md-ref-row.is-ok .md-ref-name { color: var(--primary); }
+.md-ref-pick { flex: 1; min-width: 0; height: 24px; border: 0; border-radius: 5px; background: var(--card); color: var(--ink2); font-size: 11.5px; padding: 0 6px; }

@@ -266,12 +266,69 @@ export function findInVoice(voice, needle) {
   return -1
 }
 
+/** 去掉标点空白后的字符表，以及「原文第 i 个字 → 压缩后的下标」。 */
+function normalizeDraft(draft) {
+  const text = String(draft ?? '')
+  const chars = []
+  const idx = new Array(text.length + 1).fill(0)
+  for (let i = 0; i < text.length; i += 1) {
+    idx[i] = chars.length
+    if (!/^[\s\u3000“”"'‘’`，,。.、；;：:！!？?（）()【】\[\]…—–\-·《》<>]$/u.test(text[i])) chars.push(text[i].toLowerCase())
+  }
+  idx[text.length] = chars.length
+  return { text: chars.join(''), idx }
+}
+
+/**
+ * 用真实配音时长替换估算：把稿子上的字符位置换算成音轨上的毫秒。
+ * 配音文稿和稿子逐字一致（TTS 只是重新分段），所以按字符数走就对得上。
+ * @param {object[]} segments - buildVideoPlan 里已对齐的片段（带 start/end 字符位置）。
+ * @param {string} draft - 帖子正文。
+ * @param {object[]} marks - voiceMarks 算出来的段落时间表。
+ * @returns {object[]} 换过时间的片段（镜头也重算触发点）。
+ */
+export function retimeSegments(segments, draft, marks) {
+  if (!marks?.length) return segments
+  const norm = normalizeDraft(draft)
+  const spans = []
+  let acc = 0
+  for (const mark of marks) {
+    const len = normalizeDraft(mark.text ?? '').text.length
+    spans.push({ from: acc, to: acc + len, startMs: mark.startMs, endMs: mark.endMs })
+    acc += len
+  }
+  const msAt = (offset) => {
+    if (offset <= 0) return spans[0]?.startMs ?? 0
+    for (const span of spans) {
+      if (offset <= span.to) {
+        const ratio = span.to === span.from ? 0 : (offset - span.from) / (span.to - span.from)
+        return Math.round(span.startMs + ratio * (span.endMs - span.startMs))
+      }
+    }
+    return spans.at(-1)?.endMs ?? 0
+  }
+  return segments.map((segment) => {
+    if (segment.start === null || segment.end === null) return segment
+    const startMs = msAt(norm.idx[segment.start])
+    const endMs = Math.max(startMs + 400, msAt(norm.idx[segment.end]))
+    const timed = { ...segment, startMs, endMs, durationMs: endMs - startMs }
+    let cursor = startMs
+    timed.shots = (segment.shots ?? []).map((shot) => {
+      let atMs = shot.trigger ? triggerMs(timed, shot.trigger) : null
+      if (atMs === null || atMs === undefined || atMs < cursor || atMs > endMs) atMs = cursor
+      cursor = atMs
+      return { ...shot, atMs }
+    })
+    return timed
+  })
+}
+
 /**
  * 卡片 + 稿子 + 素材 → 一份可以直接看的镜头表。
  * @param {{raw: string, draft: string, items: object[]}} input - 卡片原文、正文、素材。
  * @returns {object} plan（含 warnings）。
  */
-export function buildVideoPlan({ raw, draft, items = [] }) {
+export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {} }) {
   const card = parseCard(raw)
   const warnings = [...card.warnings]
   const aligned = alignSegments(draft, card.segments)
@@ -280,7 +337,8 @@ export function buildVideoPlan({ raw, draft, items = [] }) {
   const covered = segments.filter(segment => segment.start !== null).length
   if (covered < segments.length) warnings.push(`有 ${segments.length - covered} 个片段在稿子里找不到对应文字`)
 
-  const bound = segments.map((segment) => {
+  const retimed = retimeSegments(segments, draft, marks)
+  const bound = retimed.map((segment) => {
     const shots = parseShots(segment.picture).map((shot) => ({
       ...shot,
       atMs: shot.trigger ? triggerMs(segment, shot.trigger) ?? segment.startMs : segment.startMs,
@@ -305,7 +363,9 @@ export function buildVideoPlan({ raw, draft, items = [] }) {
     }
   }
   for (const entry of refs.values()) {
-    const hit = (items ?? []).find(item => String(item?.title ?? '').includes(entry.title) || String(item?.clip?.title ?? '').includes(entry.title))
+    // 手动绑的优先（post.videoRefs），其次按标题猜
+    const manual = bindings[entry.title] ? (items ?? []).find(item => item.id === bindings[entry.title]) : null
+    const hit = manual || (items ?? []).find(item => String(item?.title ?? '').includes(entry.title) || String(item?.clip?.title ?? '').includes(entry.title))
     if (hit) {
       entry.itemId = hit.id
       entry.itemTitle = hit.title
@@ -314,13 +374,22 @@ export function buildVideoPlan({ raw, draft, items = [] }) {
     }
   }
 
+  const total = marks?.length ? Math.max(...marks.map(mark => mark.endMs)) : totalMs
+  // 把素材 id 落到每个镜头上，构建时按 id 找视频
+  for (const segment of bound) {
+    for (const shot of segment.shots) {
+      const hit = refs.get(shot.material)
+      if (hit?.itemId) shot.materialItemId = hit.itemId
+    }
+  }
+
   return {
     version: 1,
     at: new Date().toISOString(),
-    timing: 'estimated',
+    timing: marks?.length ? 'voice' : 'estimated',
     title: card.title || '',
     global: card.global,
-    totalMs,
+    totalMs: total,
     segments: bound,
     refs: [...refs.values()],
     warnings,

@@ -469,6 +469,36 @@ export function voicePlan(script) {
   return rows
 }
 
+/**
+ * 每段在成片音轨上的位置：开始/结束毫秒（含段间停顿），给时间轴和字幕用。
+ * 用的就是 mergeVoice 的顺序和 clampPause 规则，所以和导出的 wav 对得上。
+ * @param {object} script - 结构化脚本。
+ * @returns {{file: string, text: string, startMs: number, endMs: number, gapMs: number}[]} 段落时间表。
+ */
+export function voiceMarks(script) {
+  const rows = []
+  let t = 0
+  for (const section of script?.sections ?? []) {
+    for (const paragraph of section.paragraphs ?? []) {
+      if (!paragraph?.audio?.file) continue
+      const dur = Number(paragraph.audio.dur) || 0
+      rows.push({ file: paragraph.audio.file, text: paragraph.text, startMs: Math.round(t * 1000), endMs: Math.round((t + dur) * 1000), gapMs: 0 })
+      t += dur + clampPause(paragraph.pause ?? 0)
+    }
+  }
+  // 停顿用 voicePlan 的实际值（小节尾巴多 0.35s），重新按顺序补一遍
+  const plan = voicePlan(script)
+  let acc = 0
+  rows.forEach((row, i) => {
+    const gap = clampPause(plan[i]?.gap ?? 0)
+    row.startMs = Math.round(acc * 1000)
+    row.endMs = Math.round((acc + (plan[i]?.dur ?? 0)) * 1000)
+    row.gapMs = Math.round(gap * 1000)
+    acc += (plan[i]?.dur ?? 0) + gap
+  })
+  return rows
+}
+
 /** 整篇念下来的时长（含段间停顿）。 */
 export function voiceTotalDuration(script) {
   return Math.round(voicePlan(script).reduce((sum, row) => sum + row.dur + row.gap, 0) * 1000) / 1000
@@ -502,7 +532,7 @@ function quotePath(path) {
  * @param {{files: string[], gaps: number[], outPath: string}} options - 合并参数。
  * @returns {Promise<{path: string, duration: number, size: number}>} 输出文件信息。
  */
-export async function mergeVoice({ files, gaps = [], outPath }) {
+export async function mergeVoice({ files, gaps = [], outPath, format = 'mp3' }) {
   if (!Array.isArray(files) || !files.length) throw Object.assign(new Error(tr('还没有可导出的音频')), { status: 400 })
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-voice-'))
   try {
@@ -523,7 +553,11 @@ export async function mergeVoice({ files, gaps = [], outPath }) {
     }
     const listPath = join(dir, 'list.txt')
     await writeFile(listPath, `${lines.join('\n')}\n`, 'utf8')
-    await exec('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c:a', 'libmp3lame', '-b:a', '192k', '-ar', '44100', '-ac', '1', outPath])
+    // 成片主轨用 wav：mp3 每帧 26ms，几十段拼起来会累积漂移，字幕就错位了
+    const codec = format === 'wav'
+      ? ['-c:a', 'pcm_s16le']
+      : ['-c:a', 'libmp3lame', '-b:a', '192k']
+    await exec('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listPath, ...codec, '-ar', '44100', '-ac', '1', outPath])
     const info = await stat(outPath)
     let duration = 0
     try {
