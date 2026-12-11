@@ -350,6 +350,50 @@ export function spreadShots(shots, startMs, endMs) {
   return list
 }
 
+/** 一条素材的关键词：用它自己的 tags（用户可以在素材详情里改）。 */
+function keywordsOf(item) {
+  return (Array.isArray(item?.tags) ? item.tags : []).map(tag => String(tag).trim()).filter(Boolean)
+}
+
+/**
+ * 同一片名底下有两条以上素材时（教父_葬礼搭肩 / 教父_只是生意），
+ * 用「这条素材独有的关键词」去对镜头描述：描述里出现"葬礼、搭肩"就用葬礼那条，
+ * 出现"教堂、洗礼"就用只是生意那条。都没中就沿用同段上一个镜头。
+ * @param {object[]} family - 同一片名的素材。
+ * @param {object} item - 候选。
+ * @param {string} text - 镜头描述。
+ * @returns {number} 独有关键词命中数。
+ */
+export function distinctScore(family, item, text) {
+  const others = new Set(family.filter(row => row.id !== item.id).flatMap(keywordsOf))
+  const own = keywordsOf(item).filter(word => !others.has(word) && word.length >= 2)
+  return own.filter(word => String(text ?? '').includes(word)).length
+}
+
+/**
+ * 给镜头挑素材：精确别名 > 独有关键词 > 同段上一镜 > 手动绑定 > 片名第一条。
+ * @param {object[]} items - 全部素材。
+ * @param {object} bindings - post.videoRefs。
+ * @returns {(shot: object, previous: object|null) => object|null} 解析函数。
+ */
+export function materialResolver(items, bindings = {}) {
+  const list = items ?? []
+  return (shot, previous = null) => {
+    const title = String(shot?.material ?? '')
+    if (!title) return previous
+    const exact = list.find(item => String(item?.alias ?? '') === title)
+    if (exact) return exact
+    const family = list.filter(item => item?.alias && (item.alias === title || item.alias.startsWith(`${title}_`)))
+    if (family.length) {
+      const ranked = family.map(item => ({ item, score: distinctScore(family, item, shot.text) })).sort((a, b) => b.score - a.score)
+      if (ranked[0].score > 0) return ranked[0].item
+      if (previous && family.some(item => item.id === previous.id)) return previous
+    }
+    const manual = bindings[title] ? list.find(item => item.id === bindings[title]) : null
+    return manual ?? family[0] ?? list.find(item => String(item?.title ?? '').includes(title) || String(item?.clip?.title ?? '').includes(title)) ?? null
+  }
+}
+
 /**
  * 卡片 + 稿子 + 素材 → 一份可以直接看的镜头表。
  * @param {{raw: string, draft: string, items: object[]}} input - 卡片原文、正文、素材。
@@ -411,10 +455,15 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
 
   const total = marks?.length ? Math.max(...marks.map(mark => mark.endMs)) : totalMs
   // 把素材 id 落到每个镜头上，构建时按 id 找视频
+  const resolve = materialResolver(items, bindings)
   for (const segment of bound) {
+    let previous = null
     for (const shot of segment.shots) {
-      const hit = refs.get(shot.material)
-      if (hit?.itemId) shot.materialItemId = hit.itemId
+      const hit = resolve(shot, previous)
+      if (hit) {
+        shot.materialItemId = hit.id
+        previous = hit
+      }
     }
   }
 

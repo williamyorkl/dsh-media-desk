@@ -65,11 +65,13 @@ export function shotSpan({ segmentNo, shotIndex, atMs, nextAtMs, segmentEndMs, p
   const endFrame = Math.min(segEnd, Math.max(startFrame + 15, toFrame(nextAtMs ?? segmentEndMs)))
   const want = Math.max(1, endFrame - startFrame)
   const pickSec = Math.max(0, Number(picks[`${segmentNo}-${shotIndex}`]) || 0)
-  const remainMs = durationMs ? durationMs - pickSec * 1000 : 0
+  // 留 120ms 余量：ffprobe 报的时长和 ChatCut 解码出来的会差一两帧，卡太紧会被拒
+  const remainMs = durationMs ? durationMs - pickSec * 1000 - 120 : 0
   const usable = durationMs ? Math.floor((remainMs * BUILD_FPS) / 1000) : want
   if (durationMs && usable <= 0) return null
   return {
     startFrame,
+    wantFrames: want,
     durationFrames: Math.max(1, Math.min(want, usable)),
     sourceInUs: Math.round(pickSec * 1_000_000),
   }
@@ -209,19 +211,27 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
           cursorFrame,
         })
         if (!span) continue
-        adds.push({
-          type: 'video',
-          assetId: asset.assetId,
-          trackId: videoTrackId,
-          startFrame: span.startFrame,
-          durationFrames: span.durationFrames,
-          sourceIn: span.sourceInUs,
-          // 铺满画布：素材尺寸五花八门，contain 会留一圈黑边
-          fit: 'cover',
-          // 只要画面：素材原声不要，否则会跟配音抢音轨（只加画面就不带音轨，muted 会报错）
-          media: 'video',
-        })
-        cursorFrame = span.startFrame + span.durationFrames
+        // 素材比这段短时，把它接着放几遍，别让画面空着（最多 3 遍）
+        let at = span.startFrame
+        let left = span.wantFrames
+        for (let loop = 0; loop < 3 && left > 0; loop += 1) {
+          const frames = Math.min(span.durationFrames, left)
+          adds.push({
+            type: 'video',
+            assetId: asset.assetId,
+            trackId: videoTrackId,
+            startFrame: at,
+            durationFrames: frames,
+            sourceIn: span.sourceInUs,
+            // 铺满画布：素材尺寸五花八门，contain 会留一圈黑边
+            fit: 'cover',
+            // 只要画面：素材原声不要，否则会跟配音抢音轨（只加画面就不带音轨，muted 会报错）
+            media: 'video',
+          })
+          at += frames
+          left -= frames
+        }
+        cursorFrame = at
       }
     }
     for (let i = 0; i < adds.length; i += 20) {

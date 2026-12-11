@@ -59,8 +59,8 @@ test('shotSpan：挑了场景就从那个秒数开始', () => {
 
 test('shotSpan：素材不够长就只用剩下的', () => {
   const span = shotSpan({ segmentNo: 2, shotIndex: 1, atMs: 0, nextAtMs: 10_000, segmentEndMs: 10_000, picks: { '2-1': 28 }, durationMs: 30_000 })
-  // 只剩 2 秒 → 60 帧
-  assert.equal(span.durationFrames, 60)
+  // 只剩约 2 秒，再留 120ms 余量 → 56 帧
+  assert.equal(span.durationFrames, 56)
 })
 
 test('shotSpan：起点已经超过素材长度就不放', () => {
@@ -71,6 +71,7 @@ test('shotSpan：被前一个镜头挡住就往后挪', () => {
   const span = shotSpan({ segmentNo: 4, shotIndex: 0, atMs: 1000, nextAtMs: 18_000, segmentEndMs: 20_000, durationMs: 60_000, cursorFrame: 450 })
   assert.equal(span.startFrame, 450)
   assert.equal(span.durationFrames, 90)
+  assert.equal(span.wantFrames, 90)
 })
 
 test('shotSpan：超出片段结尾就不放', () => {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SPEAK_RATE, spokenLength } from '../src/duration.js'
-import { alignSegments, buildVideoPlan, estimateTimeline, findInVoice, parseCard, parseShots, triggerMs } from '../src/video-card.js'
+import { alignSegments, buildVideoPlan, distinctScore, estimateTimeline, findInVoice, materialResolver, parseCard, parseShots, spreadShots, triggerMs } from '../src/video-card.js'
 
 const CARD = `# 【剪辑卡】测试片
 
@@ -168,4 +168,36 @@ test('别名：卡片里写素材名时精确命中', () => {
   const plan = buildVideoPlan({ raw: card, draft: '一句话。', items })
   const ref = plan.refs.find(row => row.title === '教父_只是生意')
   assert.equal(ref.itemId, 'b')
+})
+
+test('materialResolver：卡片写《教父》，靠关键词挑到对的那条', () => {
+  const items = [
+    { id: 'funeral', alias: '教父_葬礼搭肩与眼神', tags: ['葬礼', '搭肩', '眼神', '泰西欧'] },
+    { id: 'business', alias: '教父_只是生意', tags: ['只是生意', '教堂', '洗礼', '泰西欧'] },
+  ]
+  const resolve = materialResolver(items, {})
+  assert.equal(resolve({ material: '教父', text: '葬礼上泰西欧笑着走近迈克尔、热情搭肩' }).id, 'funeral')
+  assert.equal(resolve({ material: '教父', text: '泰西欧被保镖截住、平静说出“告诉迈克，这只是生意”' }).id, 'business')
+  assert.equal(resolve({ material: '教父', text: '片尾教堂洗礼，迈克尔眼神冷峻' }).id, 'business')
+  // 都没中：沿用同段上一镜
+  assert.equal(resolve({ material: '教父', text: '迈克尔独自坐在昏暗书房沉思' }, items[0]).id, 'funeral')
+  // 没有上一镜：退回手动绑定
+  const manual = materialResolver(items, { 教父: 'business' })
+  assert.equal(manual({ material: '教父', text: '一段没有关键词的描述' }).id, 'business')
+  // 精确别名优先
+  assert.equal(resolve({ material: '教父_只是生意', text: '随便什么' }).id, 'business')
+})
+
+test('distinctScore：共有的关键词不算数', () => {
+  const family = [
+    { id: 'a', tags: ['葬礼', '搭肩', '泰西欧'] },
+    { id: 'b', tags: ['教堂', '洗礼', '泰西欧'] },
+  ]
+  assert.equal(distinctScore(family, family[0], '葬礼上搭肩'), 2)
+  assert.equal(distinctScore(family, family[0], '泰西欧教堂'), 0)
+})
+
+test('spreadShots：挤在同一时刻的镜头依次摊开', () => {
+  const shots = spreadShots([{ atMs: 0 }, { atMs: 0 }, { atMs: 0 }], 0, 9000)
+  assert.deepEqual(shots.map(s => s.atMs), [0, 3000, 6000])
 })
