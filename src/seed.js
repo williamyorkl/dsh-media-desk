@@ -2,7 +2,7 @@
 import { currentLang, normalizeLang } from './i18n.js'
 import { PRESET_VERSION, migratePresets, presetText, seedPresets } from './style-presets.js'
 import { ensureThreads } from './threads.js'
-import { normalizeLayouts } from './layout.js'
+import { layoutProfileOf, normalizeLayouts } from './layout.js'
 
 const A = name => `media-desk/assets/${name}`
 
@@ -115,6 +115,13 @@ export function migrateState(state) {
   if (state.activeStyleId === undefined) state.activeStyleId = null
   // 素材详情的排版：按媒体分档，跟着内容存在同一个库里
   state.layouts = normalizeLayouts(state.layouts)
+  // 老剪藏补上排版档案：小红书视频/图文、公众号这三类能确定，其余留给前端按画幅判断
+  for (const item of state.items ?? []) {
+    const clip = item.clip
+    if (!clip || clip.profile) continue
+    const profile = layoutProfileOf({ platform: clip.platform, video: clip.video, images: clip.images, article: clip.article })
+    if (profile === 'wechat' || profile === 'xhsVideo' || profile === 'xhsImage') clip.profile = profile
+  }
   // 加入英文之前的数据都是中文示例
   if (state.sampleLang === undefined) state.sampleLang = 'zh'
   if (state.sampleLang === 'en') stashChineseLeftovers(state)
