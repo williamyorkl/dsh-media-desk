@@ -8,7 +8,8 @@ import {
   voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript, voiceScriptState, voiceStatusInfo,
 } from './desk.js'
 import { t } from './i18n.js'
-import { Icon, Segmented } from './ui.jsx'
+import { Dialog, Icon, Segmented } from './ui.jsx'
+import { QWEN_VOICES, QWEN_VOICE_GROUPS } from './qwen-voices.js'
 
 const FILE_BASE = 'media-desk/files/'
 
@@ -114,6 +115,12 @@ export function VoicePanel({ post }) {
   const [error, setError] = React.useState('')
   const [exporting, setExporting] = React.useState(false)
   const [switching, setSwitching] = React.useState(false)
+  // 音色选择器（整篇维度）：打开状态、搜索词、性别筛选、正在试听的音色
+  const [voicePicker, setVoicePicker] = React.useState(false)
+  const [voiceQuery, setVoiceQuery] = React.useState('')
+  const [voiceGender, setVoiceGender] = React.useState('')
+  const [previewId, setPreviewId] = React.useState('')
+  const [voicing, setVoicing] = React.useState(false)
   const [scriptBusy, setScriptBusy] = React.useState(false)
 
   // 服务端每次都会回一份最新脚本：本地状态和工作台快照一起更新，
@@ -136,6 +143,7 @@ export function VoicePanel({ post }) {
 
   const pendingRef = React.useRef({})
   const editRef = React.useRef(null)
+  const previewAudioRef = React.useRef(null)
   const audioRef = React.useRef(null)
   const scriptRef = React.useRef(script)
   const stopRef = React.useRef(null)
@@ -159,6 +167,7 @@ export function VoicePanel({ post }) {
       audio.pause()
       audio.src = ''
     }
+    if (previewAudioRef.current) previewAudioRef.current.pause()
   }, [])
 
   // 后台补齐任务：跑着就轮询进度
@@ -476,6 +485,66 @@ export function VoicePanel({ post }) {
     }
   }
 
+  const currentVoice = React.useMemo(
+    () => QWEN_VOICES.find(row => row.id === (status?.voice ?? '')) ?? null,
+    [status?.voice],
+  )
+
+  const voiceOptions = React.useMemo(() => {
+    const q = voiceQuery.trim().toLowerCase()
+    return QWEN_VOICES.filter((row) => {
+      if (voiceGender && row.gender !== voiceGender) return false
+      if (!q) return true
+      return `${row.name}${row.traits}${row.id}`.toLowerCase().includes(q)
+    })
+  }, [voiceQuery, voiceGender])
+
+  // 试听用官方 demo，直接播远端音频：不花额度、不用起 worker
+  const playPreview = (row) => {
+    if (!row?.preview) {
+      toast(t('这个音色还没有试听音频'), { error: true })
+      return
+    }
+    if (!previewAudioRef.current) {
+      const audio = new Audio()
+      audio.addEventListener('ended', () => setPreviewId(''))
+      audio.addEventListener('error', () => setPreviewId(''))
+      previewAudioRef.current = audio
+    }
+    const audio = previewAudioRef.current
+    if (previewId === row.id && !audio.paused) {
+      audio.pause()
+      setPreviewId('')
+      return
+    }
+    audio.src = row.preview
+    audio.play().then(() => setPreviewId(row.id)).catch(() => {
+      setPreviewId('')
+      toast(t('这个音色的试听暂时放不出来'), { error: true })
+    })
+  }
+
+  // 选定音色：整篇生效（写进设置），并顺手切到云端
+  const pickVoice = async (row) => {
+    if (!row || voicing) return
+    setVoicing(true)
+    setError('')
+    try {
+      await saveSettings({ voiceAudio: { backend: 'qwen', qwen: { voice: row.id, model: row.model } } }, { silent: true })
+      const [info, fresh] = await Promise.all([voiceStatusInfo(), voiceScriptState(post.id).catch(() => null)])
+      setStatus(info)
+      if (fresh?.script) applyScript(fresh.script)
+      if (previewAudioRef.current) previewAudioRef.current.pause()
+      setPreviewId('')
+      setVoicePicker(false)
+      toast(t('音色已换成 {name}', { name: row.name }))
+    } catch (err) {
+      setError(err.message || String(err))
+    } finally {
+      setVoicing(false)
+    }
+  }
+
   const runScript = async () => {
     setScriptBusy(true)
     setError('')
@@ -702,6 +771,9 @@ export function VoicePanel({ post }) {
             options={[{ value: 'local', label: t('本地') }, { value: 'qwen', label: t('云端') }]}
             onChange={(next) => { if (!switching) switchEngine(next) }}
           />
+          <button type="button" className="md-btn is-small" onClick={() => setVoicePicker(true)}>
+            {t('音色')}：{currentVoice?.name ?? t('未选')}
+          </button>
         </div>
         <div className="md-voice-bar">
           <button
@@ -746,6 +818,66 @@ export function VoicePanel({ post }) {
           {scriptBusy ? t('正在生成…') : script ? t('重新生成口播稿') : t('生成口播稿')}
         </button>
       </footer>
+      {voicePicker ? (
+        <Dialog title={t('选择音色（整篇生效）')} onClose={() => setVoicePicker(false)} width={560}>
+          <div className="md-voice-picker">
+            <div className="md-voice-picker-bar">
+              <input
+                className="md-voice-search"
+                value={voiceQuery}
+                onChange={event => setVoiceQuery(event.target.value)}
+                placeholder={t('搜名字、声线特质')}
+                aria-label={t('搜音色')}
+              />
+              <Segmented
+                label={t('性别')}
+                value={voiceGender}
+                options={[{ value: '', label: t('全部') }, { value: '女', label: t('女') }, { value: '男', label: t('男') }]}
+                onChange={setVoiceGender}
+              />
+            </div>
+            <div className="md-voice-picker-list">
+              {QWEN_VOICE_GROUPS.map((group) => {
+                const rows = voiceOptions.filter(row => row.tier === group.tier)
+                if (!rows.length) return null
+                return (
+                  <React.Fragment key={group.tier}>
+                    <div className="md-voice-picker-group">
+                      {t(group.label)} · {t('{n} 个', { n: rows.length })}
+                    </div>
+                    {rows.map(row => {
+                      const active = (status?.voice ?? '') === row.id
+                      const playing = previewId === row.id
+                      return (
+                        <div key={row.id} className={`md-voice-option${active ? ' is-on' : ''}`}>
+                          <button
+                            type="button"
+                            className={`md-voice-option-play${playing ? ' is-on' : ''}`}
+                            onClick={() => playPreview(row)}
+                            title={t('试听')}
+                            aria-label={t('试听')}
+                          >
+                            <Icon name={playing ? 'stop' : 'play'} size={10} fill={!playing} />
+                          </button>
+                          <button type="button" className="md-voice-option-main" onClick={() => pickVoice(row)} disabled={voicing}>
+                            <b>{row.name}</b>
+                            <small>{row.gender}{row.traits ? ` · ${t(row.traits)}` : ''}</small>
+                          </button>
+                          {active ? <span className="md-voice-option-mark">{t('当前')}</span> : null}
+                        </div>
+                      )
+                    })}
+                  </React.Fragment>
+                )
+              })}
+              {voiceOptions.length ? null : <p className="md-voice-empty">{t('没有匹配的音色')}</p>}
+            </div>
+            <p className="md-voice-picker-tip">
+              {t('换音色后，已经生成的段会标成「该重做」，但还能照常播放；点「生成全部」会按新音色重做。')}
+            </p>
+          </div>
+        </Dialog>
+      ) : null}
     </div>
   )
 }

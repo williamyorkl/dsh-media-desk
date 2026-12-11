@@ -1013,7 +1013,8 @@ function voiceStatusView(desk, settings) {
       seed: conf.seed,
     }
   }
-  return { ...voiceStatus(settings), backend: 'local', running: Boolean(desk.voice?.running), jobs }
+  // 本地引擎也把选好的云端音色带出去，界面上的「音色：X」才不会显示成未选
+  return { ...voiceStatus(settings), backend: 'local', voice: conf.qwen.voice, model: conf.qwen.model, running: Boolean(desk.voice?.running), jobs }
 }
 
 async function route(ctx, store, desk, req, res) {
