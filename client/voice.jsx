@@ -121,6 +121,7 @@ export function VoicePanel({ post }) {
   const [voiceGender, setVoiceGender] = React.useState('')
   const [previewId, setPreviewId] = React.useState('')
   const [voicing, setVoicing] = React.useState(false)
+  const [voiceTab, setVoiceTab] = React.useState('all')
   const [scriptBusy, setScriptBusy] = React.useState(false)
 
   // 服务端每次都会回一份最新脚本：本地状态和工作台快照一起更新，
@@ -148,6 +149,7 @@ export function VoicePanel({ post }) {
   const scriptRef = React.useRef(script)
   const stopRef = React.useRef(null)
   const voiceSize = useDesk(s => s.settings?.layout?.voiceSize) ?? 15
+  const favorites = useDesk(s => s.settings?.voiceAudio?.favorites) ?? []
 
   scriptRef.current = script
 
@@ -490,14 +492,23 @@ export function VoicePanel({ post }) {
     [status?.voice],
   )
 
+  const favoriteSet = React.useMemo(() => new Set(favorites), [favorites])
+
   const voiceOptions = React.useMemo(() => {
     const q = voiceQuery.trim().toLowerCase()
     return QWEN_VOICES.filter((row) => {
+      if (voiceTab === 'fav' && !favoriteSet.has(row.id)) return false
       if (voiceGender && row.gender !== voiceGender) return false
       if (!q) return true
       return `${row.name}${row.traits}${row.id}`.toLowerCase().includes(q)
     })
-  }, [voiceQuery, voiceGender])
+  }, [voiceQuery, voiceGender, voiceTab, favoriteSet])
+
+  // 收藏：只传一个 id 给服务端切换，别把整份列表送上去覆盖
+  const toggleFavorite = async (row) => {
+    if (!row?.id) return
+    await saveSettings({ voiceAudio: { toggleFavorite: row.id } }, { silent: true })
+  }
 
   // 试听用官方 demo，直接播远端音频：不花额度、不用起 worker
   const playPreview = (row) => {
@@ -821,6 +832,26 @@ export function VoicePanel({ post }) {
       {voicePicker ? (
         <Dialog title={t('选择音色（整篇生效）')} onClose={() => setVoicePicker(false)} width={560}>
           <div className="md-voice-picker">
+            <div className="md-voice-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={voiceTab === 'all'}
+                className={voiceTab === 'all' ? 'is-on' : ''}
+                onClick={() => setVoiceTab('all')}
+              >
+                {t('全部音色')} <b>{QWEN_VOICES.length}</b>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={voiceTab === 'fav'}
+                className={voiceTab === 'fav' ? 'is-on' : ''}
+                onClick={() => setVoiceTab('fav')}
+              >
+                <Icon name="star" size={11} fill={voiceTab === 'fav'} /> {t('我的收藏')} <b>{favorites.length}</b>
+              </button>
+            </div>
             <div className="md-voice-picker-bar">
               <input
                 className="md-voice-search"
@@ -832,7 +863,7 @@ export function VoicePanel({ post }) {
               <Segmented
                 label={t('性别')}
                 value={voiceGender}
-                options={[{ value: '', label: t('全部') }, { value: '女', label: t('女') }, { value: '男', label: t('男') }]}
+                options={[{ value: '', label: t('不限') }, { value: '女', label: t('女') }, { value: '男', label: t('男') }]}
                 onChange={setVoiceGender}
               />
             </div>
@@ -864,13 +895,29 @@ export function VoicePanel({ post }) {
                             <small>{row.gender}{row.traits ? ` · ${t(row.traits)}` : ''}</small>
                           </button>
                           {active ? <span className="md-voice-option-mark">{t('当前')}</span> : null}
+                          <button
+                            type="button"
+                            className={`md-voice-option-star${favoriteSet.has(row.id) ? ' is-on' : ''}`}
+                            onClick={() => toggleFavorite(row)}
+                            title={favoriteSet.has(row.id) ? t('取消收藏') : t('收藏')}
+                            aria-label={favoriteSet.has(row.id) ? t('取消收藏') : t('收藏')}
+                            aria-pressed={favoriteSet.has(row.id)}
+                          >
+                            <Icon name="star" size={13} fill={favoriteSet.has(row.id)} />
+                          </button>
                         </div>
                       )
                     })}
                   </React.Fragment>
                 )
               })}
-              {voiceOptions.length ? null : <p className="md-voice-empty">{t('没有匹配的音色')}</p>}
+              {voiceOptions.length ? null : (
+                <p className="md-voice-empty">
+                  {voiceTab === 'fav' && !favorites.length
+                    ? t('还没有收藏的音色。在「全部音色」里点右边的星星收几个常用的。')
+                    : t('没有匹配的音色')}
+                </p>
+              )}
             </div>
             <p className="md-voice-picker-tip">
               {t('换音色后，已经生成的段会标成「该重做」，但还能照常播放；点「生成全部」会按新音色重做。')}

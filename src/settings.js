@@ -15,6 +15,8 @@ const DEFAULTS = {
     // 引擎：local = 本机 ChatTTS；qwen = 阿里云百炼
     backend: 'local',
     qwen: { apiKey: '', baseUrl: '', model: 'qwen-audio-3.1-tts-plus', voice: 'longanhuan_v3.1', instruction: '' },
+    // 收藏的音色 id（音色选择器里的「收藏」页）
+    favorites: [],
   },
   exportDir: '',
   clip: { storage: 'local', bucket: '', domain: '', prefix: 'media-desk/clips', asr: { enabled: true, model: '', lang: 'zh' } },
@@ -174,6 +176,20 @@ export class Settings {
       }
       for (const key of ['pythonPath', 'modelDir']) {
         if (typeof audio[key] === 'string') next.voiceAudio[key] = audio[key].trim().slice(0, 500)
+      }
+      if (Array.isArray(audio.favorites)) {
+        const list = audio.favorites
+          .filter(id => typeof id === 'string' && id.trim())
+          .map(id => id.trim().slice(0, 60))
+        next.voiceAudio.favorites = [...new Set(list)].slice(0, 200)
+      }
+      if (typeof audio.toggleFavorite === 'string' && audio.toggleFavorite.trim()) {
+        // 收藏/取消收藏：前端只传一个 id，避免并发覆盖别人的列表
+        const id = audio.toggleFavorite.trim().slice(0, 60)
+        const current = new Set(next.voiceAudio.favorites ?? [])
+        if (current.has(id)) current.delete(id)
+        else current.add(id)
+        next.voiceAudio.favorites = [...current].slice(0, 200)
       }
       if (audio.backend !== undefined) {
         if (!['local', 'qwen'].includes(audio.backend)) throw Object.assign(new Error(tr('语音引擎无效')), { status: 400 })

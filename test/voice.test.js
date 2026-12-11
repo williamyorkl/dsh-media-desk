@@ -320,6 +320,25 @@ test('老数据没有 backend 字段时当成本地，不会误标换引擎', ()
   assert.equal(legacy.sections[0].paragraphs[0].swapped, false)
 })
 
+test('收藏音色：只传一个 id 做切换，重复和脏数据都被收拾干净', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-fav-'))
+  try {
+    const settings = new Settings(dir)
+    let saved = await settings.update({ voiceAudio: { toggleFavorite: 'baianran_v3.1' } })
+    assert.deepEqual(saved.voiceAudio.favorites, ['baianran_v3.1'])
+    // 再传一次 = 取消收藏
+    saved = await settings.update({ voiceAudio: { toggleFavorite: 'baianran_v3.1' } })
+    assert.deepEqual(saved.voiceAudio.favorites, [])
+    // 整份覆盖时去重、丢掉空值
+    saved = await settings.update({ voiceAudio: { favorites: ['a', 'a', 'b', '  ', 'a'] } })
+    assert.deepEqual(saved.voiceAudio.favorites, ['a', 'b'])
+    // 重开一次还在
+    assert.deepEqual((await new Settings(dir).read()).voiceAudio.favorites, ['a', 'b'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('设置里的云端 Key 不会发给浏览器，只留「有没有 + 末四位」', () => {
   const view = publicSettings({
     image: { apiKey: 'img-key-1234' },

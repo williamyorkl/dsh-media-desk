@@ -150,6 +150,10 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 引擎/模型/音色写进 `audio.variant`，切引擎后老音频标 `swapped`（能播，但「生成全部」会重做）；
   文件名带 `_l`/`_q` 后缀，本地和云端各留一份不互相覆盖。哈希只认文字 + seed，所以改字才算 `stale`
 - **`publicSettings` 必须剥掉 `voiceAudio.qwen.apiKey`**：它跟 `image.apiKey` 一样是明文密钥，只回 `hasKey` + 末四位
+- **音色选择器（整篇维度）**：`client/qwen-voices.js` 是 88 个音色的静态清单（plus 4 + flash 84，带性别、
+  声线特质和官方试听地址）。试听直接播官方 demo，不走我们的 API、不花额度
+- **收藏**存在 `settings.voiceAudio.favorites`（id 数组）。前端只传 `voiceAudio.toggleFavorite: id` 做切换，
+  不要传整份列表，否则并发保存会互相覆盖。选音色会自动切到 `backend: 'qwen'` 并写入 `qwen.voice`/`model`
 - 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
   往 `host.js` 里加调用记得同步 import 列表
 
