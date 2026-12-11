@@ -643,6 +643,17 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-voice-empty { color: var(--ink3); font-size: 12.5px; line-height: 20px; }
 .md-voice-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: .5px solid var(--line); }
 
+/* 骨架屏：内容没回来先按原样占位，回来再换成真内容 */
+.md-skel { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 2px 0; }
+.md-skel.is-block { height: 100%; gap: 0; }
+.md-skel-line, .md-skel-block { display: block; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 6%, transparent) 30%, color-mix(in srgb, var(--ink) 13%, transparent) 50%, color-mix(in srgb, var(--ink) 6%, transparent) 70%); background-size: 220% 100%; animation: md-skel 1.4s linear infinite; }
+.md-skel-line { height: 12px; }
+.md-skel-block { height: 100%; min-height: 120px; border-radius: 10px; }
+.md-skel-line:nth-child(2n) { height: 10px; }
+@keyframes md-skel { to { background-position: -220% 0; } }
+/* 内容就绪时的淡入 */
+.md-clip-card-body { animation: md-fade .22s var(--ease) both; }
+
 /* 设置里的素材排版表 */
 .md-layout-profile { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: .5px solid var(--line); }
 .md-layout-profile header { display: flex; align-items: baseline; gap: 8px; }
