@@ -23,6 +23,7 @@ import { LAYOUT_DEFAULTS, LAYOUT_META, normalizeClipGrid } from './layout.js'
 import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
+import { inPool, isFootageOnly } from './pools.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
@@ -290,6 +291,8 @@ async function addFromUrl(ctx, store, desk, body) {
   const op = {
     op: 'add_item', kind: 'web', title: body.title || info.title || url, body: body.note || info.description || '', url: info.url, source: info.siteName, tags: Array.isArray(body.tags) ? body.tags : [],
     media: info.image ? { src: info.image } : null,
+    // 收藏时就说清楚放哪个池：片源不跑转录和拆解
+    ...(Array.isArray(body.pools) ? { pools: body.pools } : {}),
   }
   const result = await store.mutate(tr('收藏《{title}》', { title: op.title.slice(0, 12) }), (draft) => {
     const { receipts, errors } = applyOps(draft, [op])
@@ -546,8 +549,10 @@ async function generateDraft(ctx, store, desk, id) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === id)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
-  const refs = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
-  if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条灵感，再生成初稿')), { status: 400 })
+  const linked = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
+  // 片源是剪辑用的，不参与写稿：只拿参考池的素材喂模型
+  const refs = linked.filter(item => inPool(item, 'idea'))
+  if (!refs.length) throw Object.assign(new Error(linked.length ? tr('关联的都是片源，写稿要的是参考素材') : tr('先关联至少一条灵感，再生成初稿')), { status: 400 })
   // 初稿把每条素材的逐字稿、原话/原帖、图片文字、拆解一起交给模型
   const materials = refs.map(item => digestOf(item, 60, tagNamesOf(item, state)))
   let parsed = null
@@ -594,7 +599,7 @@ async function referenceItem(ctx, store, desk, id, { force = false } = {}) {
   if (!force && item.reference && recent < 180_000) return { reference: item.reference, state }
 
   const materials = state.items
-    .filter(row => row.id !== item.id && (row.projectIds ?? []).some(pid => projectIds.includes(pid)))
+    .filter(row => row.id !== item.id && inPool(row, 'idea') && (row.projectIds ?? []).some(pid => projectIds.includes(pid)))
     .slice(0, 10)
   const candidates = pickCandidates(draft, materials)
   if (!candidates.length) {
@@ -690,6 +695,8 @@ async function startClip(ctx, store, desk, id) {
   const link = String(item.url || '').trim() || (/(https?:\/\/[^\s"'）)]+)/.exec(String(item.body || ''))?.[1] ?? '')
   if (!/^https?:\/\//.test(link)) throw Object.assign(new Error(tr('这条灵感没有可剪藏的链接')), { status: 400 })
   const platform = platformOf(link)
+  // 纯片源：不转录、不拆解，存下来就完事
+  const purpose = isFootageOnly(item) ? 'footage' : 'idea'
   const startedAt = new Date().toISOString()
   desk.clips.set(id, { status: 'running', platform, startedAt })
   await store.mutate(tr('剪藏《{title}》', { title: item.title.slice(0, 12) }), (draft) => {
@@ -717,13 +724,13 @@ async function startClip(ctx, store, desk, id) {
     try {
       const settings = await desk.settings.read()
       const clip = await buildClip({
-        url: link, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: item.title,
+        url: link, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: item.title, purpose,
         // 原视频先落库，用户能立刻看；转写在后面继续
         onStage: partial => finish(partial, tr('剪藏：原视频就绪')),
       })
       await finish(clip, tr('剪藏完成'))
-      // 逐字稿就绪后自动拆解（打开时不用再等）
-      await analyzeItem(ctx, store, desk, id, 5).catch(() => {})
+      // 逐字稿就绪后自动拆解（打开时不用再等）；片源没有逐字稿，也没什么可拆的
+      if (purpose !== 'footage') await analyzeItem(ctx, store, desk, id, 5).catch(() => {})
     } catch (err) {
       await finish({ status: 'error', platform, sourceUrl: link, error: err.message, fetchedAt: new Date().toISOString() }, tr('剪藏失败')).catch(() => {})
     } finally {

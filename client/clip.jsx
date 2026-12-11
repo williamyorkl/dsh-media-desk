@@ -1,10 +1,11 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
 import GridLayout from 'react-grid-layout'
-import { analyzeItem, assignProjects, fetchClip, loadDesk, ocrItem, saveLayout, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, dispatchOps, fetchClip, loadDesk, ocrItem, saveLayout, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { LAYOUT_DEFAULTS, PORTRAIT_RATIO, layoutProfileOf, normalizeClipGrid } from '../src/layout.js'
 import { joinOcrLines } from '../src/ocr-text.js'
+import { isFootageOnly, poolsOf } from '../src/pools.js'
 import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton, Skeleton } from './ui.jsx'
@@ -210,11 +211,14 @@ export function ClipTile({ item, open, onToggle }) {
   }, [item.id, limit])
 
   const hasLink = Boolean(item.url || /https?:\/\/\S+/.test(item.body || ''))
+  const footageOnly = isFootageOnly(item)
   React.useEffect(() => {
     if (insight || analyzing) return
+    // 纯片源没有逐字稿，自动拆解只会拿标题瞎猜，跳过；要拆可以手动点
+    if (footageOnly) return
     if (hasLink && clip?.status !== 'done') return
     runAnalyze(5)
-  }, [clip?.status, insight, analyzing, hasLink, runAnalyze])
+  }, [clip?.status, insight, analyzing, hasLink, runAnalyze, footageOnly])
 
   const pickCount = (count) => {
     setLimit(count)
@@ -377,6 +381,22 @@ export function ClipTile({ item, open, onToggle }) {
     { id: 'insight', label: t('灵感拆解'), body: insightBody, pending: insightPending },
   ]
 
+  // 参考 / 片源：两个都能亮（两用），最后一个不能熄灭
+  const pools = poolsOf(item)
+  const togglePool = async (pool) => {
+    const next = pools.includes(pool) ? pools.filter(row => row !== pool) : [...pools, pool]
+    if (!next.length) {
+      toast(t('至少要留在一个池里'), { error: true })
+      return
+    }
+    try {
+      await dispatchOps([{ op: 'update_item', id: item.id, pools: next }], { label: t('调整素材分区') })
+      await loadDesk()
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
   const card = (module) => (
     <div key={module.id} className={`md-clip-card is-${module.id}`}>
       <header className="md-clip-card-head">
@@ -393,6 +413,10 @@ export function ClipTile({ item, open, onToggle }) {
       <header className="md-tile-head">
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
+        <span className="md-pools" role="group" aria-label={t('素材分区')}>
+          <button type="button" className={`md-pool-chip ${pools.includes('idea') ? 'is-on' : ''}`} onClick={() => togglePool('idea')}>{t('参考')}</button>
+          <button type="button" className={`md-pool-chip ${pools.includes('footage') ? 'is-on' : ''}`} onClick={() => togglePool('footage')}>{t('片源')}</button>
+        </span>
         {clip?.stage === 'transcribing' ? <span className="md-tile-meta md-shimmer">{t('转写中…')}</span> : null}
         <button type="button" className={`md-btn is-small ${picked.length ? 'is-on' : ''}`} onClick={() => setPickOpen(open => !open)}>
           <Icon name="branch" size={13} />{picked.length ? t('项目 {n}', { n: picked.length }) : t('归入项目')}

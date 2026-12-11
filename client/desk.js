@@ -501,7 +501,8 @@ export async function captureUrl(url, extra = {}) {
   try {
     const data = await request('capture-url', { url, ...extra })
     setDesk({ state: data.state, canUndo: true })
-    toast(t('已收藏到灵感墙'), { undo: true })
+    const footage = Array.isArray(extra.pools) && extra.pools.includes('footage') && !extra.pools.includes('idea')
+    toast(footage ? t('已放进素材库') : t('已收藏到灵感墙'), { undo: true })
     return data.id
   } catch (err) {
     report(err)
@@ -521,8 +522,10 @@ export async function captureFiles(files) {
     try {
       const { src, kind } = await uploadFile(file)
       const title = file.name.replace(/\.[^.]+$/, '')
-      await dispatchOps([{ op: 'add_item', kind, title, media: { src } }], { label: t('收藏 {title}', { title }), silent: true })
-      toast(t('已放到灵感墙'), { undo: true })
+      // 上传的视频默认当片源（剪辑用），图片默认当参考；都能在详情里改
+      const pools = kind === 'video' ? ['footage'] : ['idea']
+      await dispatchOps([{ op: 'add_item', kind, title, media: { src }, pools }], { label: t('收藏 {title}', { title }), silent: true })
+      toast(pools.includes('footage') ? t('已放进素材库') : t('已放到灵感墙'), { undo: true })
     } catch (err) {
       report(err)
     }

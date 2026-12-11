@@ -1,6 +1,7 @@
 // 工作台的唯一写入口：对话、界面操作都走这里，统一校验字段并产出回执。
 // 模型输出也是不可信输入，所以这里只放行白名单字段。
 import { currentLang, platformName, tr } from './i18n.js'
+import { normalizePools } from './pools.js'
 import { draftFormat } from './style.js'
 
 export const STATUSES = ['idea', 'outline', 'draft', 'ready', 'published']
@@ -15,7 +16,7 @@ export function statusLabel(status) {
 
 const ITEM_FIELDS = {
   title: 'text', body: 'text', kind: 'kind', url: 'url', source: 'text', tags: 'list', status: 'status', angleId: 'id',
-  personaIds: 'list', parentId: 'id', rel: 'text', scheduledAt: 'date', platform: 'platform', pinned: 'bool', media: 'media', pos: 'pos', score: 'num',
+  personaIds: 'list', parentId: 'id', rel: 'text', scheduledAt: 'date', platform: 'platform', pinned: 'bool', media: 'media', pos: 'pos', score: 'num', pools: 'pools',
 }
 const PERSON_FIELDS = { name: 'text', role: 'text', note: 'text', traits: 'list', tone: 'num' }
 const ANGLE_FIELDS = { name: 'text', hook: 'text', prompt: 'text' }
@@ -47,6 +48,8 @@ function coerce(type, value) {
     case 'status': return STATUSES.includes(value) ? value : undefined
     case 'platform': return value === null || PLATFORMS.includes(value) ? value : undefined
     case 'list': return Array.isArray(value) ? value.filter(v => typeof v === 'string').slice(0, 24) : undefined
+    // 素材分区：只认 idea / footage；空数组等于没传，交给 add_item 兜底
+    case 'pools': return normalizePools(value) ?? undefined
     case 'bool': return typeof value === 'boolean' ? value : undefined
     case 'num': return Number.isFinite(value) ? value : undefined
     case 'url': return value === null || value === '' ? null : isHttpUrl(value) ? value : undefined
@@ -121,7 +124,7 @@ const handlers = {
   add_item(state, op, now) {
     const fields = pick(ITEM_FIELDS, op)
     const item = {
-      id: newId('it'), kind: 'note', title: '', body: '', tags: [], status: 'idea', personaIds: [], createdAt: now, drafts: {}, ...fields,
+      id: newId('it'), kind: 'note', title: '', body: '', tags: [], status: 'idea', personaIds: [], pools: ['idea'], createdAt: now, drafts: {}, ...fields,
     }
     if (!item.title && !item.body && !item.media) throw new Error(tr('灵感内容为空'))
     // 只贴了图或视频也要有个名字，卡片和回执才有东西可显示

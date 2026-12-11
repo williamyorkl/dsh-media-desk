@@ -272,7 +272,9 @@ async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, ma
  * @param {{url: string, itemId: string, filesDir: string, settings: object}} input
  * @returns {Promise<object>} 可直接存进 item.clip 的记录
  */
-export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '', onStage }) {
+export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '', onStage, purpose = 'idea' }) {
+  // 片源只要视频本身和封面：转录和 OCR 都是给写稿用的，跳过能省一次 ASR 和一次视觉识别
+  const textNeeded = purpose !== 'footage'
   const platform = platformOf(url)
   const dir = join(tmpdir(), `desk-clip-${itemId}-${Date.now()}`)
   await mkdir(dir, { recursive: true })
@@ -326,9 +328,12 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
         ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, article ? 12 : 6)
         : await storeLocal({ video, cover, imageFiles: article ? imageFiles.slice(0, 12) : imageFiles }, itemId, filesDir)
 
+    // 时长：片源卡片和剪辑都要它；yt-dlp 的 info 里已经有，不用再 ffprobe 一遍
+    if (stored.video && Number(info.duration) > 0) stored.video.dur = Math.round(Number(info.duration) * 1000)
+
     // 图片素材：先认出图里的文字，分析才有内容可用
     let ocr = null
-    if (!media.video && imageFiles.length && clipSettings.ocr !== false && ocrStatus().ok) {
+    if (textNeeded && !media.video && imageFiles.length && clipSettings.ocr !== false && ocrStatus().ok) {
       try {
         const result = await ocrFiles(imageFiles.slice(0, 6))
         if (result.text) ocr = { text: result.text, engine: 'vision', images: result.items.length, at: new Date().toISOString() }
@@ -349,7 +354,7 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
     }
     const base = {
       status: 'running',
-      stage: video && clipSettings.asr.enabled ? 'transcribing' : 'done',
+      stage: video && textNeeded && clipSettings.asr.enabled ? 'transcribing' : 'done',
       platform: info.platform ?? platform,
       // 排版档案在服务端定一次，前端不再靠猜：素材一落定就写进去
       profile: layoutProfileOf({
@@ -372,8 +377,8 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       } catch {}
     }
 
-    // 第二步：本地转写
-    if (video && clipSettings.asr.enabled) {
+    // 第二步：本地转写（片源不需要）
+    if (video && textNeeded && clipSettings.asr.enabled) {
       try {
         transcript = await transcribe(video, { dir, model: clipSettings.asr.model, lang: clipSettings.asr.lang })
       } catch (err) {
