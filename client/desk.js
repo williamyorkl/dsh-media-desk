@@ -247,6 +247,16 @@ export function videoBuild(postId) {
   return request('video/build', { postId })
 }
 
+/** 重新导出：工程已经在（可能人在 ChatCut 里改过），只重跑导出。 */
+export function videoExport(postId) {
+  return request('video/export', { postId })
+}
+
+/** 在 ChatCut 里打开这个工程，方便手改。 */
+export function videoOpen(postId) {
+  return request('video/open', { postId })
+}
+
 /** 出片进度。 */
 export function videoJob(postId) {
   return request('video/job', { postId })

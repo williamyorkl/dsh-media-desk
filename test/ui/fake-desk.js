@@ -135,3 +135,5 @@ export async function videoJob() {
   return { job: { stage: 'done', detail: '成片好了', result: { file: '', shotCount: 2, captionCount: 3 } } }
 }
 export async function videoBind() { return { plan: null } }
+export async function videoExport() { return { started: true } }
+export async function videoOpen() { return { projectId: 'p1' } }

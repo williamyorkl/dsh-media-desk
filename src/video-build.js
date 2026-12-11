@@ -60,6 +60,31 @@ async function probeMs(file) {
 }
 
 /**
+ * 导出工程并等到出片：建 ChatCut 工程之后、或人在 ChatCut 里改完之后，都走这里。
+ * @param {object} client - ChatCut 客户端。
+ * @param {string} projectId - 工程 id。
+ * @param {{resolution?: string}} [options] - 分辨率。
+ * @returns {Promise<{outputPath: string, taskId: string}>} 成片路径和任务 id。
+ */
+export async function exportProject(client, projectId, { resolution = '1080p' } = {}) {
+  const task = await client.call('export', { projectId, format: 'video', resolution, fps: BUILD_FPS })
+  const taskId = task.taskId
+  if (!taskId) throw new Error('导出没返回任务 id')
+  let outputPath = task.outputPath ?? ''
+  for (let i = 0; i < 40; i += 1) {
+    const progress = await client.call('track_progress', { projectId, action: 'wait', target: 'export', exportTaskIds: [taskId] }, { timeout: 70_000 })
+    const entry = (progress.entries ?? []).find(row => row.id === taskId)
+    if (entry?.outputPath) outputPath = entry.outputPath
+    if (progress.terminal || entry?.terminal) {
+      if (entry?.error) throw new Error(`导出失败：${entry.error}`)
+      break
+    }
+  }
+  if (!outputPath) throw new Error('导出完成但没拿到文件路径')
+  return { outputPath, taskId }
+}
+
+/**
  * 跑一遍构建。每个阶段都会回调 onProgress，前端据此显示进度。
  * @param {object} options - 构建参数。
  * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
@@ -224,21 +249,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
     }
 
     stage('export', '导出成片')
-    const task = await client.call('export', { projectId, format: 'video', resolution: '1080p', fps: BUILD_FPS })
-    const taskId = task.taskId
-    if (!taskId) throw new Error('导出没返回任务 id')
-    let outputPath = task.outputPath ?? ''
-    for (let i = 0; i < 40; i += 1) {
-      const progress = await client.call('track_progress', { projectId, action: 'wait', target: 'export', exportTaskIds: [taskId] }, { timeout: 70_000 })
-      const entry = (progress.entries ?? []).find(row => row.id === taskId)
-      if (entry?.outputPath) outputPath = entry.outputPath
-      if (progress.terminal || entry?.terminal) {
-        if (entry?.error) throw new Error(`导出失败：${entry.error}`)
-        break
-      }
-    }
-    if (!outputPath) throw new Error('导出完成但没拿到文件路径')
-
+    const { outputPath } = await exportProject(client, projectId)
     return { projectId, timelineId, outputPath, voiceFrames, shotCount: adds.length, captionCount: cards.length }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})

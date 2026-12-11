@@ -2,7 +2,7 @@
 // 「解析」是纯本地拆卡：片段对到稿子的字符区间、按字数估时间、拆镜头、绑定素材。
 // 排时间轴、调 ChatCut 还在后面的步骤。
 import React from 'react'
-import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoJob } from './desk.js'
+import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -79,13 +79,13 @@ export function VideoPanel({ post }) {
     }
   }
 
-  /** 点「在 ChatCut 里剪」：起后台任务，然后轮询进度。 */
-  const startBuild = async () => {
+  /** 跑一个后台任务并轮询进度：建工程和重新导出都走这里。 */
+  const runJob = async (start) => {
     if (build && !['done', 'failed'].includes(build.stage)) return
     if (dirty && !(await save())) return
     setBuild({ stage: 'starting', detail: '排队中' })
     try {
-      await videoBuild(post.id)
+      await start()
     } catch (err) {
       toast(err.message, { error: true })
       setBuild({ stage: 'failed', error: err.message })
@@ -105,6 +105,17 @@ export function VideoPanel({ post }) {
         await loadDesk().catch(() => {})
         break
       }
+    }
+  }
+
+  const startBuild = () => runJob(() => videoBuild(post.id))
+  const reExport = () => runJob(() => videoExport(post.id))
+  const openProject = async () => {
+    try {
+      await videoOpen(post.id)
+      toast(t('已在 ChatCut 里打开工程'))
+    } catch (err) {
+      toast(err.message, { error: true })
     }
   }
 
@@ -167,6 +178,8 @@ export function VideoPanel({ post }) {
           build={build}
           render={render}
           onBuild={startBuild}
+          onExport={reExport}
+          onOpen={openProject}
           videos={videoItems}
           onBind={bind}
         />
@@ -196,7 +209,7 @@ const STAGE_LABEL = {
 }
 
 /** 解析结果：总览 + 素材清单 + 逐段镜头。 */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, videos = [], onBind }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, videos = [], onBind }) {
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
   return (
@@ -225,8 +238,13 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, video
 
       {render?.file ? (
         <div className="md-video-result">
-          <video src={render.file} controls preload="metadata" />
-          <small>{t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}</small>
+          <video src={`${render.file}?v=${encodeURIComponent(render.at ?? '')}`} controls preload="metadata" />
+          <div className="md-video-result-bar">
+            <small>{t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}</small>
+            <span className="md-grow" />
+            <button type="button" className="md-btn is-small" onClick={onOpen}><Icon name="upRight" size={11} />{t('在 ChatCut 里改')}</button>
+            <button type="button" className="md-btn is-small" disabled={Boolean(build && !['done', 'failed'].includes(build.stage))} onClick={onExport}><Icon name="refresh" size={11} />{t('重新导出')}</button>
+          </div>
         </div>
       ) : null}
 

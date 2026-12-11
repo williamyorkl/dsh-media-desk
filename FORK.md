@@ -200,7 +200,9 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
   - 字幕按句号/逗号切，每张 ≤18 字，时间按字数分
   - BGM 用 `retarget_audio {matchVideoDuration:true}` 拉长/裁短；避让是 A1 anchor + A2 follower
   - 导出用 `export` 拿 taskId，再 `track_progress action=wait` 轮询到 terminal
-- 路由：`video/bind`（把《片名》手动绑到素材）、`video/build`（后台任务）、`video/job`（轮询进度）。
+- 路由：`video/bind`（把《片名》手动绑到素材）、`video/build`（后台任务）、`video/job`（轮询进度）、
+  `video/export`（工程已建好/人在 ChatCut 改过之后重新导出）、`video/open`（把工程窗口带到前台）。
+  实测：5:27 的工程重新导出约 51 秒。
   成片会复制进 `files/` 并写 `post.videoRender`，网页里能直接播。
 - 主轨用 **wav**（`mergeVoice format:'wav'`）：mp3 按帧对齐会累积漂移，字幕会错位。
   `voiceMarks()` 给出每段在音轨上的毫秒，`buildVideoPlan({marks})` 用它把估算时间换成真实时间。

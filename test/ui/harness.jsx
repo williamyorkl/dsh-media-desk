@@ -16,6 +16,7 @@ seed({
     posts: [{
       id: 'po_test', projectId: 'pj_test', title: '测试帖子', draft: '第一段。\n\n第二段。',
       inspirationIds: ['it_art', 'it_mov'], footageIds: [],
+      videoRender: { file: 'media-desk/files/x.mp4', at: '2026-12-11T00:00:00.000Z', shotCount: 2, captionCount: 3, projectId: 'p1' },
       annotations: [], citations: [], chat: [], aiMarks: [], threads: [], fontSize: 19,
       createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
     }],

@@ -26,7 +26,7 @@ import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { buildVideoPlan } from './video-card.js'
 import { ChatCutClient } from './chatcut.js'
-import { buildVideoChatCut } from './video-build.js'
+import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
@@ -583,6 +583,62 @@ async function generateDraft(ctx, store, desk, id) {
     return draft
   })
   return { post: (next.posts ?? []).find(row => row.id === id), state: next }
+}
+
+/**
+ * 重新导出：工程已经建好（可能人在 ChatCut 里改过），只重跑一遍导出。
+ * @param {object} store - 文档层。
+ * @param {object} desk - 插件实例状态。
+ * @param {string} postId - 帖子 id。
+ * @returns {Promise<{started?: boolean, running?: boolean}>} 是否开始。
+ */
+async function startVideoExport(store, desk, postId) {
+  if (desk.videoJobs.has(postId)) return { running: true }
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  const render = post?.videoRender
+  if (!render?.projectId) throw Object.assign(new Error(tr('还没有 ChatCut 工程，先点「在 ChatCut 里剪」')), { status: 400 })
+  const job = { stage: 'exporting', detail: '重新导出', startedAt: new Date().toISOString(), log: [] }
+  desk.videoJobs.set(postId, job)
+  ;(async () => {
+    let client = null
+    try {
+      client = new ChatCutClient()
+      const { outputPath } = await exportProject(client, render.projectId)
+      const name = `cut_${String(postId).replace(/[^\w-]/g, '').slice(-8)}.mp4`
+      await copyFile(outputPath, join(store.filesDir, name))
+      const next = { ...render, outputPath, file: `media-desk/files/${name}`, at: new Date().toISOString() }
+      await store.mutate(tr('重新导出'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (row) row.videoRender = next
+        return draft
+      }, { undoable: false })
+      job.stage = 'done'
+      job.detail = '成片好了'
+      job.result = next
+    } catch (err) {
+      job.stage = 'failed'
+      job.error = err.message
+    } finally {
+      try { client?.close() } catch {}
+      setTimeout(() => desk.videoJobs.delete(postId), 120_000).unref?.()
+    }
+  })()
+  return { started: true }
+}
+
+/** 在 ChatCut 里打开这个工程（窗口带到前台），方便手改。 */
+async function openVideoProject(store, postId) {
+  const state = await store.read()
+  const render = (state.posts ?? []).find(row => row.id === postId)?.videoRender
+  if (!render?.projectId) throw Object.assign(new Error(tr('还没有 ChatCut 工程')), { status: 400 })
+  const client = new ChatCutClient()
+  try {
+    await client.call('target_project', { projectId: render.projectId, openWindow: true })
+  } finally {
+    client.close()
+  }
+  return { projectId: render.projectId }
 }
 
 /**
@@ -1383,6 +1439,8 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
     }
     case 'video/build': return json(res, 200, await startVideoBuild(store, desk, String(body.postId || '')))
+    case 'video/export': return json(res, 200, await startVideoExport(store, desk, String(body.postId || '')))
+    case 'video/open': return json(res, 200, await openVideoProject(store, String(body.postId || '')))
     case 'video/job': {
       const job = desk.videoJobs.get(String(body.postId || ''))
       return json(res, 200, { job: job ? { stage: job.stage, detail: job.detail, error: job.error ?? null, log: job.log ?? [], result: job.result ?? null } : null })

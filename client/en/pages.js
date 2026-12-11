@@ -443,4 +443,9 @@ export const PAGES = {
   '先原样存着。解析成镜头表是本地做的；排时间轴、调 ChatCut 剪辑是下一步。': 'Stored as-is. The shot list is built locally; timing the timeline and cutting in ChatCut come next.',
   '先贴一张剪辑卡，再解析': 'Paste a card first, then parse',
   解析视频稿: 'Parse video script',
+
+  '在 ChatCut 里改': 'Edit in ChatCut',
+  重新导出: 'Re-export',
+  '已在 ChatCut 里打开工程': 'Opened the project in ChatCut',
+  '还没有 ChatCut 工程，先点「在 ChatCut 里剪」': 'No ChatCut project yet — run “Cut in ChatCut” first',
 }
