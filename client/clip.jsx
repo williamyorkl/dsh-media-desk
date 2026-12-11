@@ -253,7 +253,7 @@ export function ClipTile({ item, open, onToggle }) {
         </div>
       ) : null}
       {clip?.ocr?.text ? (
-        <details className="md-clip-ocr">
+        <details className="md-clip-ocr" open>
           <summary>{t('图片文字')} · {clip.ocr.text.length} {t('字')}{clip.ocr.images ? ` · ${t('{n} 张图', { n: clip.ocr.images })}` : ''}</summary>
           <p>{joinOcrLines(clip.ocr.text)}</p>
         </details>
