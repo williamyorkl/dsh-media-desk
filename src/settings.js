@@ -10,7 +10,12 @@ const DEFAULTS = {
   assistant: { provider: '', model: '' },
   voice: '',
   // 口播音频（本机 ChatTTS）：音色、线程、默认停顿、以及换机器时要改的路径
-  voiceAudio: { seed: 13, threads: 4, gap: 0.45, pythonPath: '', modelDir: '' },
+  voiceAudio: {
+    seed: 13, threads: 4, gap: 0.45, pythonPath: '', modelDir: '',
+    // 引擎：local = 本机 ChatTTS；qwen = 阿里云百炼
+    backend: 'local',
+    qwen: { apiKey: '', baseUrl: '', model: 'qwen-audio-3.1-tts-plus', voice: 'longanhuan_v3.1', instruction: '' },
+  },
   exportDir: '',
   clip: { storage: 'local', bucket: '', domain: '', prefix: 'media-desk/clips', asr: { enabled: true, model: '', lang: 'zh' } },
   generateImages: true,
@@ -50,7 +55,11 @@ export class Settings {
         ...saved,
         image: { ...DEFAULTS.image, ...saved.image },
         assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) },
-        voiceAudio: { ...DEFAULTS.voiceAudio, ...(saved.voiceAudio ?? {}) },
+        voiceAudio: {
+          ...DEFAULTS.voiceAudio,
+          ...(saved.voiceAudio ?? {}),
+          qwen: { ...DEFAULTS.voiceAudio.qwen, ...(saved.voiceAudio?.qwen ?? {}) },
+        },
         clip: { ...DEFAULTS.clip, ...(saved.clip ?? {}) },
         layout: {
           ...DEFAULTS.layout,
@@ -166,6 +175,18 @@ export class Settings {
       for (const key of ['pythonPath', 'modelDir']) {
         if (typeof audio[key] === 'string') next.voiceAudio[key] = audio[key].trim().slice(0, 500)
       }
+      if (audio.backend !== undefined) {
+        if (!['local', 'qwen'].includes(audio.backend)) throw Object.assign(new Error(tr('语音引擎无效')), { status: 400 })
+        next.voiceAudio.backend = audio.backend
+      }
+      if (audio.qwen && typeof audio.qwen === 'object') {
+        const qwen = audio.qwen
+        for (const key of ['baseUrl', 'model', 'voice', 'instruction']) {
+          if (typeof qwen[key] === 'string') next.voiceAudio.qwen[key] = qwen[key].trim().slice(0, key === 'instruction' ? 400 : 300)
+        }
+        if (typeof qwen.apiKey === 'string' && qwen.apiKey.trim()) next.voiceAudio.qwen.apiKey = qwen.apiKey.trim()
+        if (qwen.clearKey === true) next.voiceAudio.qwen.apiKey = ''
+      }
     }
     if (typeof patch.exportDir === 'string') next.exportDir = patch.exportDir.trim().slice(0, 500)
     if (typeof patch.generateImages === 'boolean') next.generateImages = patch.generateImages
@@ -210,5 +231,13 @@ export function imageReady(settings, toolAvailable = false) {
 /** 发给浏览器的版本：只告诉它有没有密钥和末四位。 */
 export function publicSettings(settings, toolAvailable = false) {
   const { apiKey, ...image } = settings.image
-  return { ...settings, image: { ...image, hasKey: Boolean(apiKey), keyHint: apiKey ? apiKey.slice(-4) : '' }, imageToolAvailable: toolAvailable, imageReady: imageReady(settings, toolAvailable) }
+  // 两个 key 都只回「有没有 + 末四位」，绝不把明文发给浏览器
+  const { apiKey: qwenKey, ...qwen } = settings.voiceAudio?.qwen ?? {}
+  return {
+    ...settings,
+    image: { ...image, hasKey: Boolean(apiKey), keyHint: apiKey ? apiKey.slice(-4) : '' },
+    voiceAudio: { ...settings.voiceAudio, qwen: { ...qwen, hasKey: Boolean(qwenKey), keyHint: qwenKey ? qwenKey.slice(-4) : '' } },
+    imageToolAvailable: toolAvailable,
+    imageReady: imageReady(settings, toolAvailable),
+  }
 }

@@ -28,8 +28,9 @@ import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
 import { dshHome, Store } from './store.js'
 import {
-  findVoiceParagraph, mergeVoice, normalizeVoiceScript, splitVoiceScript, sweepVoiceFiles, VOICE_SEED,
-  voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython, voiceScriptForStore, voiceStatus, VoiceWorker,
+  findVoiceParagraph, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
+  stripVoiceTags, sweepVoiceFiles, VOICE_SEED, voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython,
+  voiceScriptForStore, voiceStatus, VoiceWorker, QWEN_TTS_MODEL, QWEN_TTS_VOICE,
 } from './voice.js'
 import { postChatTurn } from './post-chat.js'
 import { lastQuestion } from './threads.js'
@@ -519,7 +520,8 @@ async function generateVoiceScript(ctx, store, settings, id) {
   const now = new Date().toISOString()
   const seed = voiceConf(settings).seed
   // 重写口播稿时，句子没变的段继续用原来的音频，别让人白等一遍
-  const before = normalizeVoiceScript((state.posts ?? []).find(row => row.id === id)?.voiceScript, seed)
+  const backend = voiceConf(settings).backend
+  const before = normalizeVoiceScript((state.posts ?? []).find(row => row.id === id)?.voiceScript, seed, voiceVariant(voiceConf(settings)))
   const reusable = new Map()
   for (const section of before?.sections ?? []) {
     for (const paragraph of section.paragraphs) if (paragraph.audio) reusable.set(paragraph.hash, paragraph.audio)
@@ -537,7 +539,7 @@ async function generateVoiceScript(ctx, store, settings, id) {
     return draft
   })
   const updated = (next.posts ?? []).find(row => row.id === id)
-  return { post: updated, script: normalizeVoiceScript(updated?.voiceScript, seed) }
+  return { post: updated, script: normalizeVoiceScript(updated?.voiceScript, seed, voiceVariant(voiceConf(settings))) }
 }
 
 async function generateDraft(ctx, store, desk, id) {
@@ -765,12 +767,27 @@ async function handleUpload(req, store, res) {
 /** 口播相关设置，带默认值。 */
 function voiceConf(settings) {
   const raw = settings?.voiceAudio ?? {}
+  const qwen = raw.qwen ?? {}
   return {
+    backend: raw.backend === 'qwen' ? 'qwen' : 'local',
     python: voicePython(settings),
     modelDir: voiceModelDir(settings),
     threads: Math.max(1, Math.min(8, Number(raw.threads) || 4)),
     seed: Number(raw.seed) || VOICE_SEED,
+    qwen: {
+      apiKey: String(qwen.apiKey ?? ''),
+      baseUrl: String(qwen.baseUrl ?? '').trim(),
+      model: String(qwen.model ?? '').trim() || QWEN_TTS_MODEL,
+      voice: String(qwen.voice ?? '').trim() || QWEN_TTS_VOICE,
+      instruction: String(qwen.instruction ?? '').trim(),
+    },
   }
+}
+
+/** 同一段文字，换引擎/模型/音色也算「要重做」。 */
+function voiceVariant(conf) {
+  if (conf.backend !== 'qwen') return 'local'
+  return `qwen|${conf.qwen.model}|${conf.qwen.voice}|${conf.qwen.instruction}`
 }
 
 /** 按当前设置拿 worker；设置变了就换一个。 */
@@ -796,14 +813,14 @@ function voiceWorkerFor(desk, settings) {
 }
 
 /** 发给浏览器的 state：post.voiceScript 一律是结构化版本（老的 {text} 现场拆段）。 */
-function withVoiceScripts(state, seed) {
+function withVoiceScripts(state, seed, variant) {
   const posts = state?.posts ?? []
   if (!posts.some(post => post?.voiceScript)) return state
   return {
     ...state,
     posts: posts.map((post) => {
       if (!post?.voiceScript) return post
-      const script = normalizeVoiceScript(post.voiceScript, seed)
+      const script = normalizeVoiceScript(post.voiceScript, seed, variant)
       return script ? { ...post, voiceScript: script } : post
     }),
   }
@@ -815,7 +832,8 @@ async function voiceSayOne(store, desk, settings, postId, paraId, options = {}) 
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
   const conf = voiceConf(settings)
-  const script = normalizeVoiceScript(post.voiceScript, conf.seed)
+  const variant = voiceVariant(conf)
+  const script = normalizeVoiceScript(post.voiceScript, conf.seed, variant)
   if (!script) throw Object.assign(new Error(tr('还没有口播稿，先生成一份')), { status: 400 })
   const hit = findVoiceParagraph(script, paraId)
   if (!hit) throw Object.assign(new Error(tr('找不到这一段')), { status: 404 })
@@ -831,27 +849,44 @@ async function voiceSayOne(store, desk, settings, postId, paraId, options = {}) 
   const take = force ? (paragraph.audio?.take ?? 0) + 1 : (paragraph.audio?.take ?? 0)
 
   if (!force && paragraph.audio && paragraph.audio.hash === hash && paragraph.audio.file) {
-    if (existsSync(join(store.filesDir, paragraph.audio.file))) return { script, audio: paragraph.audio, cached: true }
+    if (existsSync(join(store.filesDir, paragraph.audio.file))) {
+      // 引擎/模型/音色没变才复用；换了就是另一回事
+      if ((paragraph.audio.variant || 'local') === variant) return { script, audio: paragraph.audio, cached: true }
+    }
   }
 
-  const name = voiceFileName(postId, paragraph.id, hash, take)
+  const name = voiceFileName(postId, paragraph.id, hash, take, variant)
   const out = join(store.filesDir, name)
   await mkdir(store.filesDir, { recursive: true })
-  const worker = voiceWorkerFor(desk, settings)
-  const result = await worker.say({ text, out, seed })
+  let duration = 0
+  let characters = 0
+  if (conf.backend === 'qwen') {
+    if (!conf.qwen.apiKey) throw Object.assign(new Error(tr('云端引擎还没填 API Key')), { status: 400 })
+    const result = await qwenSynthesize({ ...conf.qwen, text })
+    await writeFile(out, result.bytes)
+    characters = result.characters
+    duration = await probeAudioDuration(out)
+  } else {
+    const worker = voiceWorkerFor(desk, settings)
+    const result = await worker.say({ text, out, seed })
+    duration = Number(result?.dur) || 0
+  }
   const audio = {
     file: name,
-    dur: Number(result?.dur) || 0,
+    dur: duration,
     hash,
     take,
     at: new Date().toISOString(),
     seed,
+    backend: conf.backend,
+    variant,
+    characters,
   }
 
   const next = await store.mutate(tr('生成口播音频'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (!row) return draft
-    const value = normalizeVoiceScript(row.voiceScript, seed)
+    const value = normalizeVoiceScript(row.voiceScript, seed, voiceVariant(conf))
     const found = value && findVoiceParagraph(value, paragraph.id)
     if (!found) return draft
     found.paragraph.audio = { ...audio }
@@ -860,23 +895,24 @@ async function voiceSayOne(store, desk, settings, postId, paraId, options = {}) 
   }, { undoable: false })
 
   const updated = (next.posts ?? []).find(row => row.id === postId)
-  return { script: normalizeVoiceScript(updated?.voiceScript, seed), audio, cached: false }
+  return { script: normalizeVoiceScript(updated?.voiceScript, seed, voiceVariant(conf)), audio, cached: false }
 }
 
 /** 把「还缺音频」的段排成队，后台一段段补。先算好队列再返回，界面一上手就知道有多少段。 */
 async function startVoiceJob(store, desk, settings, postId) {
   const running = desk.voiceJobs.get(postId)
   if (running && running.status === 'running') return running
-  const seed = voiceConf(settings).seed
+  const conf = voiceConf(settings)
+  const seed = conf.seed
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === postId)
-  const script = normalizeVoiceScript(post?.voiceScript, seed)
+  const script = normalizeVoiceScript(post?.voiceScript, seed, voiceVariant(conf))
   if (!script) throw Object.assign(new Error(tr('还没有口播稿，先生成一份')), { status: 400 })
   const queue = []
   for (const section of script.sections) {
     for (const paragraph of section.paragraphs) {
       if (!String(paragraph.text ?? '').trim()) continue
-      const ready = paragraph.audio && !paragraph.stale && existsSync(join(store.filesDir, paragraph.audio.file))
+      const ready = paragraph.audio && !paragraph.stale && !paragraph.swapped && existsSync(join(store.filesDir, paragraph.audio.file))
       if (ready) continue
       queue.push(paragraph.id)
     }
@@ -937,7 +973,9 @@ async function voiceExport(store, desk, settings, postId) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
-  const script = normalizeVoiceScript(post.voiceScript, voiceConf(settings).seed)
+  const conf = voiceConf(settings)
+  const variant = voiceVariant(conf)
+  const script = normalizeVoiceScript(post.voiceScript, conf.seed, variant)
   if (!script) throw Object.assign(new Error(tr('还没有口播稿')), { status: 400 })
   // 文件和静音必须一一对应：先按存在的文件裁一遍，再分别取
   const plan = voicePlan(script).map(row => ({ ...row, path: join(store.filesDir, row.file) })).filter(row => existsSync(row.path))
@@ -960,8 +998,22 @@ async function voiceExport(store, desk, settings, postId) {
 }
 
 function voiceStatusView(desk, settings) {
-  const status = voiceStatus(settings)
-  return { ...status, running: Boolean(desk.voice?.running), jobs: [...desk.voiceJobs.values()].map(voiceJobView).filter(Boolean) }
+  const conf = voiceConf(settings)
+  const jobs = [...desk.voiceJobs.values()].map(voiceJobView).filter(Boolean)
+  if (conf.backend === 'qwen') {
+    const ready = Boolean(conf.qwen.apiKey && conf.qwen.baseUrl)
+    return {
+      ok: ready,
+      backend: 'qwen',
+      model: conf.qwen.model,
+      voice: conf.qwen.voice,
+      reason: ready ? '' : tr('云端引擎还没填 API Key 或接口地址'),
+      running: false,
+      jobs,
+      seed: conf.seed,
+    }
+  }
+  return { ...voiceStatus(settings), backend: 'local', running: Boolean(desk.voice?.running), jobs }
 }
 
 async function route(ctx, store, desk, req, res) {
@@ -988,7 +1040,7 @@ async function route(ctx, store, desk, req, res) {
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
       if (samplesNeedLocale(state, currentLang())) state = await store.mutate('', draft => (localizeSamples(draft, currentLang()), draft), { undoable: false })
-      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED), model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
+      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED, voiceVariant(voiceConf(await desk.settings.read()))), model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
     }
     if (path === 'production') {
       const id = url.searchParams.get('id') ?? ''
@@ -1131,6 +1183,12 @@ async function route(ctx, store, desk, req, res) {
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
     case 'voice-script': return json(res, 200, await generateVoiceScript(ctx, store, await desk.settings.read(), String(body.id || '')))
     case 'voice/status': return json(res, 200, voiceStatusView(desk, await desk.settings.read()))
+    case 'voice/script': {
+      const conf = voiceConf(await desk.settings.read())
+      const state = await store.read()
+      const post = (state.posts ?? []).find(row => row.id === body.postId)
+      return json(res, 200, { script: normalizeVoiceScript(post?.voiceScript, conf.seed, voiceVariant(conf)) })
+    }
     case 'voice/say': {
       const settings = await desk.settings.read()
       return json(res, 200, await voiceSayOne(store, desk, settings, String(body.postId || ''), String(body.paraId || '')))
@@ -1147,7 +1205,7 @@ async function route(ctx, store, desk, req, res) {
       const next = await store.mutate(tr('修改口播稿'), (draft) => {
         const row = (draft.posts ?? []).find(entry => entry.id === postId)
         if (!row) return draft
-        const current = normalizeVoiceScript(row.voiceScript, voiceConf(settings).seed)
+        const current = normalizeVoiceScript(row.voiceScript, voiceConf(settings).seed, voiceConf(settings).backend)
         if (!current) return draft
         // 只接受文字和停顿的改动；音频由服务端自己管，别信请求里带过来的路径
         const previous = new Map()
@@ -1170,7 +1228,8 @@ async function route(ctx, store, desk, req, res) {
         return draft
       }, { undoable: false })
       const row = (next.posts ?? []).find(entry => entry.id === postId)
-      return json(res, 200, { script: normalizeVoiceScript(row?.voiceScript, voiceConf(settings).seed) })
+      const conf = voiceConf(settings)
+      return json(res, 200, { script: normalizeVoiceScript(row?.voiceScript, conf.seed, voiceVariant(conf)) })
     }
     case 'voice/all': {
       const settings = await desk.settings.read()
@@ -1180,7 +1239,8 @@ async function route(ctx, store, desk, req, res) {
     case 'voice/job': {
       const job = desk.voiceJobs.get(String(body.postId || ''))
       if (!job) return json(res, 404, { error: tr('没有正在跑的任务') })
-      return json(res, 200, { job: voiceJobView(job), script: normalizeVoiceScript((await store.read()).posts?.find(row => row.id === body.postId)?.voiceScript, voiceConf(await desk.settings.read()).seed) })
+      const conf = voiceConf(await desk.settings.read())
+      return json(res, 200, { job: voiceJobView(job), script: normalizeVoiceScript((await store.read()).posts?.find(row => row.id === body.postId)?.voiceScript, conf.seed, voiceVariant(conf)) })
     }
     case 'voice/cancel': {
       const job = desk.voiceJobs.get(String(body.postId || ''))

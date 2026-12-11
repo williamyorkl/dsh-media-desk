@@ -142,6 +142,14 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 菜单按钮必须 `onMouseDown={preventDefault}`：一 blur，`commitText` 就会提交并关掉编辑器，标签插不进去
 - 段尾的 `[pause]` 服务端不认（段尾停顿归 `pause` 字段），所以 `commitText` 会把它摘出来落到字段上，
   用户写在句尾也照样生效
+- **双引擎**：`settings.voiceAudio.backend = 'local' | 'qwen'`。云端走阿里云百炼
+  `POST {baseUrl}/services/audio/tts/SpeechSynthesizer`（一次一段，返回 24h 有效的 wav 链接再下载），
+  输出 24kHz 单声道 wav，跟本地 ChatTTS 完全一致，所以播放/合并/导出零改动。实测一段 2.5 秒的音频 **1.5 秒**出结果
+- 云端不认 ChatTTS 的标签：`stripVoiceTags()` 把 `[pause]`/`[uv_break]`/`[lbreak]` 换成逗号、`[laugh]` 和情绪标签直接丢。
+  段间停顿仍是元数据，不受影响；只有**段内**气口会退化成标点的自然停顿
+- 引擎/模型/音色写进 `audio.variant`，切引擎后老音频标 `swapped`（能播，但「生成全部」会重做）；
+  文件名带 `_l`/`_q` 后缀，本地和云端各留一份不互相覆盖。哈希只认文字 + seed，所以改字才算 `stale`
+- **`publicSettings` 必须剥掉 `voiceAudio.qwen.apiKey`**：它跟 `image.apiKey` 一样是明文密钥，只回 `hasKey` + 末四位
 - 单测在 `test/voice.test.js`；`test/server-imports.test.js` 会检查 `host.js` 用了 `voice.js` 的函数有没有 import，
   往 `host.js` 里加调用记得同步 import 列表
 

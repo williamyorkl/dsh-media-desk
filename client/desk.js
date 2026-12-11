@@ -257,6 +257,11 @@ export function voiceStatusInfo() {
   return request('voice/status', {})
 }
 
+/** 只取当前的段落脚本（切引擎后刷新 stale / swapped 用）。 */
+export function voiceScriptState(postId) {
+  return request('voice/script', { postId })
+}
+
 /** 合成一段口播音频（已有且没改字就直接复用）。 */
 export function voiceSay(postId, paraId) {
   return request('voice/say', { postId, paraId })

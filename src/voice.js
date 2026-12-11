@@ -65,7 +65,15 @@ export function voiceStatus(settings = {}) {
 
 /** 段落音频的内容哈希：改字或换音色才失效。 */
 export function voiceHash(text, seed = VOICE_SEED) {
-  return createHash('sha1').update(`${Number(seed) || VOICE_SEED}|${String(text ?? '').trim()}`).digest('hex').slice(0, 12)
+  return createHash('sha1')
+    .update(`${Number(seed) || VOICE_SEED}|${String(text ?? '').trim()}`)
+    .digest('hex')
+    .slice(0, 12)
+}
+
+/** 文件名里的引擎标记：同一段文字在本地和云端各留一份，互不覆盖。 */
+function variantTag(variant) {
+  return String(variant ?? '').startsWith('qwen') ? 'q' : 'l'
 }
 
 export function clampPause(value) {
@@ -177,6 +185,93 @@ function stripMarkdown(line) {
     .trim()
 }
 
+// ── 云端引擎：阿里云百炼 Qwen-Audio-TTS ────────────────────────────────────
+// 一次 POST 合成一段，返回一个 24 小时有效的 wav 链接，再把字节拉下来。
+// 输出是 24kHz 单声道 wav，跟本地 ChatTTS 完全一致，所以播放、合并、导出都不用改。
+
+export const QWEN_TTS_MODEL = 'qwen-audio-3.1-tts-plus'
+export const QWEN_TTS_VOICE = 'longanhuan_v3.1'
+export const QWEN_TTS_PATH = '/services/audio/tts/SpeechSynthesizer'
+
+/** 云端不认 ChatTTS 的标签，发之前换成标点：气口保留成逗号，笑声直接去掉。 */
+export function stripVoiceTags(text) {
+  return String(text ?? '')
+    .replace(/\[\s*pause\s*:[^\]]*\]/gi, '，')
+    .replace(/\[\s*(?:uv_break|lbreak|laugh)\s*\]/gi, '，')
+    // 其余方括号标签（ElevenLabs 风格的情绪标签等）一律丢掉，别让模型念出来
+    .replace(/\[\s*\/?\s*[a-zA-Z][a-zA-Z0-9_-]*(?:\s*:[^\]]*)?\]/g, '')
+    .replace(/[，,]{2,}/g, '，')
+    .replace(/。\s*，/g, '。')
+    .replace(/[，,]\s*。/g, '。')
+    .replace(/^[，,。、\s]+/, '')
+    .trim()
+}
+
+/** 组一次合成请求的 body。 */
+export function qwenBody({ text, model = QWEN_TTS_MODEL, voice = QWEN_TTS_VOICE, instruction = '', sampleRate = 24000 }) {
+  const input = { text: String(text ?? ''), voice, format: 'wav', sample_rate: sampleRate }
+  if (instruction) input.instruction = instruction
+  return { model, input }
+}
+
+/**
+ * 合成一段：拿到音频字节和计费字符数。
+ * @param {{apiKey: string, baseUrl: string, text: string, model?: string, voice?: string, instruction?: string, fetchImpl?: Function, timeoutMs?: number}} options - 参数。
+ * @returns {Promise<{bytes: Buffer, characters: number, requestId: string}>} 结果。
+ */
+export async function qwenSynthesize(options = {}) {
+  const apiKey = String(options.apiKey ?? '').trim()
+  const baseUrl = String(options.baseUrl ?? '').trim()
+  if (!apiKey) throw Object.assign(new Error(tr('云端引擎还没填 API Key')), { status: 400 })
+  if (!baseUrl) throw Object.assign(new Error(tr('云端引擎还没填接口地址')), { status: 400 })
+  const text = stripVoiceTags(options.text)
+  if (!text) throw Object.assign(new Error(tr('这一段没有可朗读的文字')), { status: 400 })
+  const doFetch = options.fetchImpl ?? globalThis.fetch
+  const url = `${baseUrl.replace(/\/+$/, '')}${QWEN_TTS_PATH}`
+  const body = qwenBody({ text, model: options.model, voice: options.voice, instruction: options.instruction })
+
+  let response
+  try {
+    response = await doFetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(Math.max(20_000, Number(options.timeoutMs) || 120_000)),
+    })
+  } catch (err) {
+    throw Object.assign(new Error(tr('连不上语音服务：{reason}', { reason: err.message })), { status: 502 })
+  }
+
+  const raw = await response.text()
+  let data = null
+  try {
+    data = raw ? JSON.parse(raw) : null
+  } catch {
+    data = null
+  }
+  if (!response.ok) {
+    const message = data?.message || data?.code || String(raw).slice(0, 160) || `HTTP ${response.status}`
+    const hint = response.status === 401 ? tr('（API Key 不对或没开通这个模型）') : ''
+    throw Object.assign(new Error(tr('语音服务报错：{message}{hint}', { message, hint })), { status: 502 })
+  }
+  const audioUrl = data?.output?.audio?.url
+  if (!audioUrl) throw Object.assign(new Error(tr('语音服务没返回音频地址')), { status: 502 })
+
+  const bytes = Buffer.from(await (await doFetch(audioUrl)).arrayBuffer())
+  if (!bytes.length) throw Object.assign(new Error(tr('下载到的音频是空的')), { status: 502 })
+  return { bytes, characters: Number(data?.usage?.characters) || 0, requestId: data?.request_id ?? '' }
+}
+
+/** 用 ffprobe 量一段音频的时长（云端不返回时长，只能自己量）。 */
+export async function probeAudioDuration(file) {
+  try {
+    const probe = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])
+    return Math.round((Number(String(probe.stdout).trim()) || 0) * 1000) / 1000
+  } catch {
+    return 0
+  }
+}
+
 /**
  * 把整篇口播稿拆成「小节 → 段落」。`## 小节名` 开新的一节，每个非空行先算一段。
  *
@@ -258,7 +353,7 @@ export function splitVoiceScript(text) {
  * @param {number} [seed] - 这篇用的音色。
  * @returns {object|null} 结构化脚本；没有脚本时 null。
  */
-export function normalizeVoiceScript(script, seed = VOICE_SEED) {
+export function normalizeVoiceScript(script, seed = VOICE_SEED, variant = '') {
   if (!script || typeof script !== 'object') return null
   let sections = Array.isArray(script.sections) ? script.sections : null
   if (!sections) {
@@ -284,9 +379,23 @@ export function normalizeVoiceScript(script, seed = VOICE_SEED) {
             take: Math.max(0, Math.floor(Number(raw.take) || 0)),
             at: raw.at ?? null,
             seed: Number(raw.seed) || value,
+            // 老数据没有这两个字段，一律当「本地、老引擎」生成的
+            backend: typeof raw.backend === 'string' && raw.backend ? raw.backend : 'local',
+            variant: typeof raw.variant === 'string' && raw.variant ? raw.variant : 'local',
+            characters: Number(raw.characters) || 0,
           }
           : null
-        return { id, text, pause, hash, audio, stale: Boolean(audio && audio.hash !== hash) }
+        return {
+          id,
+          text,
+          pause,
+          hash,
+          audio,
+          // 文字改过：旧音频跟字对不上，不能播
+          stale: Boolean(audio && audio.hash !== hash),
+          // 换了引擎：音频本身还是好的，能播，但「生成全部」会把它重做
+          swapped: Boolean(audio && variant && audio.variant !== variant),
+        }
       })
       .filter(row => row.text || row.audio)
     out.sections.push({ title: typeof section?.title === 'string' ? section.title : '', paragraphs })
@@ -345,11 +454,11 @@ export function voiceTotalDuration(script) {
 }
 
 /** 段落音频的文件名。只允许 [\w.-]，因为 /media-desk/files 的路由只认这个。 */
-export function voiceFileName(postId, paraId, hash, take = 0) {
+export function voiceFileName(postId, paraId, hash, take = 0, variant = 'local') {
   const post = String(postId ?? '').replace(/[^\w-]/g, '').slice(-8) || 'post'
   const id = String(paraId ?? '').replace(/[^\w-]/g, '') || 'p'
   const digest = String(hash ?? '').replace(/[^\w]/g, '').slice(0, 12) || 'x'
-  return `voice_${post}_${id}_${digest}_t${Math.max(0, Math.floor(Number(take) || 0))}.wav`
+  return `voice_${post}_${id}_${digest}_t${Math.max(0, Math.floor(Number(take) || 0))}_${variantTag(variant)}.wav`
 }
 
 /** 在结构里找一段，返回所在小节和段落。 */

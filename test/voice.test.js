@@ -8,9 +8,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import {
-  clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, splitVoiceScript, sweepVoiceFiles,
-  VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython, voiceScriptForStore, voiceStatus, voiceTotalDuration,
+  clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, qwenBody, qwenSynthesize, splitVoiceScript,
+  stripVoiceTags, sweepVoiceFiles, VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython,
+  voiceScriptForStore, voiceStatus, voiceTotalDuration,
 } from '../src/voice.js'
+import { publicSettings, Settings } from '../src/settings.js'
 
 const run = promisify(execFile)
 
@@ -200,10 +202,12 @@ test('导出计划：没有音频的段跳过，不会插进空白', () => {
 })
 
 test('文件名只含路由允许的字符，换一版靠 take 区分', () => {
-  const name = voiceFileName('post_mabc12345', 'pv0_1', voiceHash('甲。', 13), 2)
+  const name = voiceFileName('post_mabc12345', 'pv0_1', voiceHash('甲。', 13), 2, 'local')
   assert.match(name, /^[\w.-]+$/)
   assert.ok(name.includes('_t2'))
-  assert.notEqual(name, voiceFileName('post_mabc12345', 'pv0_1', voiceHash('甲。', 13), 3))
+  assert.notEqual(name, voiceFileName('post_mabc12345', 'pv0_1', voiceHash('甲。', 13), 3, 'local'))
+  // 同一段在本地和云端各留一份，不能互相覆盖
+  assert.notEqual(name, voiceFileName('post_mabc12345', 'pv0_1', voiceHash('甲。', 13), 2, 'qwen|x|y|'))
 })
 
 test('按 id 找段：找得到返回位置，找不到返回 null', () => {
@@ -241,6 +245,90 @@ test('清缓存：只删没被引用的 voice_* 文件', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('云端引擎：本地的标签不能发给 Qwen，气口换成逗号、笑声去掉', () => {
+  assert.equal(stripVoiceTags('昨天还吐槽老板，[pause: 0.4s]今天就坑了你。'), '昨天还吐槽老板，今天就坑了你。')
+  assert.equal(stripVoiceTags('他怎么能这样。[uv_break]难道以前都是装的。'), '他怎么能这样。难道以前都是装的。')
+  assert.equal(stripVoiceTags('行吧。[laugh]我反正不信。'), '行吧。我反正不信。')
+  // 句号后面跟逗号要说清楚，不能变成「。，」
+  assert.equal(stripVoiceTags('说完了。[pause: 0.7s]下一句。'), '说完了。下一句。')
+  // ElevenLabs 风格的情绪标签也一并丢掉，别让模型念出来
+  assert.equal(stripVoiceTags('[excited] 真的吗？'), '真的吗？')
+  assert.equal(stripVoiceTags('   '), '')
+})
+
+test('云端引擎：请求体只带该带的参数', () => {
+  const plain = qwenBody({ text: '你好。' })
+  assert.equal(plain.model, 'qwen-audio-3.1-tts-plus')
+  assert.deepEqual(plain.input, { text: '你好。', voice: 'longanhuan_v3.1', format: 'wav', sample_rate: 24000 })
+  const withInstruct = qwenBody({ text: '你好。', instruction: '沉稳克制' })
+  assert.equal(withInstruct.input.instruction, '沉稳克制')
+  // 没写指令就不该出现这个字段
+  assert.equal('instruction' in plain.input, false)
+})
+
+test('云端引擎：拿链接 → 下载字节 → 记计费字符', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    if (url.includes('/services/audio/tts/')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ output: { audio: { url: 'https://cdn.example/x.wav' } }, usage: { characters: 42 }, request_id: 'req-1' }) }
+    }
+    return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([82, 73, 70, 70]).buffer }
+  }
+  const result = await qwenSynthesize({ apiKey: 'sk-test', baseUrl: 'https://llm.example/api/v1', text: '你好。', fetchImpl })
+  assert.equal(result.characters, 42)
+  assert.equal(result.requestId, 'req-1')
+  assert.equal(result.bytes.length, 4)
+  assert.ok(calls[0].endsWith('/api/v1/services/audio/tts/SpeechSynthesizer'))
+  assert.equal(calls[1], 'https://cdn.example/x.wav')
+})
+
+test('云端引擎：Key 不对、没地址、没返回链接，都说人话', async () => {
+  await assert.rejects(() => qwenSynthesize({ apiKey: '', baseUrl: 'https://x', text: '你好。' }), /API Key/)
+  await assert.rejects(() => qwenSynthesize({ apiKey: 'sk', baseUrl: '', text: '你好。' }), /接口地址/)
+  const deny = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ message: 'Invalid API-key' }) })
+  await assert.rejects(() => qwenSynthesize({ apiKey: 'sk', baseUrl: 'https://x', text: '你好。', fetchImpl: deny }), /Invalid API-key/)
+  const noUrl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ output: {} }) })
+  await assert.rejects(() => qwenSynthesize({ apiKey: 'sk', baseUrl: 'https://x', text: '你好。', fetchImpl: noUrl }), /没返回音频地址/)
+})
+
+test('换引擎：文字没改就不算 stale，但标成「换过引擎」等着重做', () => {
+  const row = {
+    id: 'pv0_0', text: '同一句。', pause: 0.6,
+    audio: { file: 'a.wav', dur: 2, hash: voiceHash('同一句。', 13), take: 0, backend: 'local', variant: 'local' },
+  }
+  const script = { seed: 13, sections: [{ title: '', paragraphs: [{ ...row }] }] }
+  const same = normalizeVoiceScript(script, 13, 'local')
+  assert.equal(same.sections[0].paragraphs[0].swapped, false)
+  assert.equal(same.sections[0].paragraphs[0].stale, false)
+
+  const switched = normalizeVoiceScript(script, 13, 'qwen|qwen-audio-3.1-tts-plus|longanhuan_v3.1|')
+  const para = switched.sections[0].paragraphs[0]
+  // 换了引擎：音频本身还是好的（能播），但「生成全部」会重做这一段
+  assert.equal(para.stale, false)
+  assert.equal(para.swapped, true)
+})
+
+test('老数据没有 backend 字段时当成本地，不会误标换引擎', () => {
+  const legacy = normalizeVoiceScript({ seed: 13, sections: [{ title: '', paragraphs: [{
+    id: 'pv0_0', text: '甲。', pause: 0.5,
+    audio: { file: 'old.wav', dur: 1, hash: voiceHash('甲。', 13), take: 0 },
+  }] }] }, 13, 'local')
+  assert.equal(legacy.sections[0].paragraphs[0].audio.backend, 'local')
+  assert.equal(legacy.sections[0].paragraphs[0].swapped, false)
+})
+
+test('设置里的云端 Key 不会发给浏览器，只留「有没有 + 末四位」', () => {
+  const view = publicSettings({
+    image: { apiKey: 'img-key-1234' },
+    voiceAudio: { backend: 'qwen', qwen: { apiKey: 'sk-ws-secret-abcd', baseUrl: 'https://x', voice: 'v' } },
+  })
+  assert.equal(view.voiceAudio.qwen.hasKey, true)
+  assert.equal(view.voiceAudio.qwen.keyHint, 'abcd')
+  assert.equal('apiKey' in view.voiceAudio.qwen, false)
+  assert.equal(JSON.stringify(view).includes('sk-ws-secret'), false)
 })
 
 test('合并导出：两段 wav + 段间静音，时长对得上', async (t) => {

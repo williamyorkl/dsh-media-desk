@@ -5,10 +5,10 @@
 import React from 'react'
 import {
   saveSettings, setDesk, toast, useDesk,
-  voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript, voiceStatusInfo,
+  voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript, voiceScriptState, voiceStatusInfo,
 } from './desk.js'
 import { t } from './i18n.js'
-import { Icon } from './ui.jsx'
+import { Icon, Segmented } from './ui.jsx'
 
 const FILE_BASE = 'media-desk/files/'
 
@@ -95,7 +95,7 @@ function totalSeconds(script) {
 
 function audioProgress(script) {
   const rows = (script?.sections ?? []).flatMap(section => section.paragraphs).filter(row => row.text?.trim())
-  const done = rows.filter(row => row.audio && !row.stale).length
+  const done = rows.filter(row => row.audio && !row.stale && !row.swapped).length
   return { done, total: rows.length }
 }
 
@@ -113,6 +113,7 @@ export function VoicePanel({ post }) {
   const [sequence, setSequence] = React.useState('idle')
   const [error, setError] = React.useState('')
   const [exporting, setExporting] = React.useState(false)
+  const [switching, setSwitching] = React.useState(false)
   const [scriptBusy, setScriptBusy] = React.useState(false)
 
   // 服务端每次都会回一份最新脚本：本地状态和工作台快照一起更新，
@@ -457,6 +458,24 @@ export function VoicePanel({ post }) {
     await persist(sections)
   }
 
+  // 切引擎：本地 ChatTTS ↔ 阿里云。切完重新取一次脚本，界面上「换过引擎」的段会显出来。
+  const switchEngine = async (next) => {
+    if (!next || next === (status?.backend ?? 'local')) return
+    setSwitching(true)
+    setError('')
+    try {
+      await saveSettings({ voiceAudio: { backend: next } }, { silent: true })
+      const [info, fresh] = await Promise.all([voiceStatusInfo(), voiceScriptState(post.id).catch(() => null)])
+      setStatus(info)
+      if (fresh?.script) applyScript(fresh.script)
+      toast(next === 'qwen' ? t('已切到云端引擎') : t('已切回本地引擎'))
+    } catch (err) {
+      setError(err.message || String(err))
+    } finally {
+      setSwitching(false)
+    }
+  }
+
   const runScript = async () => {
     setScriptBusy(true)
     setError('')
@@ -619,6 +638,11 @@ export function VoicePanel({ post }) {
                       )}
                     </div>
                     <span className={`md-voice-time${stale || missingHere ? ' is-stale' : ''}`}>
+                      {paragraph.swapped ? (
+                        <em className="md-voice-engine" title={t('这段是另一个引擎生成的，可以重做')}>
+                          {paragraph.audio.backend === 'qwen' ? t('云端') : t('本地')}
+                        </em>
+                      ) : null}
                       {isBusy ? '…' : playable ? clock(paragraph.audio.dur) : stale ? t('已过时') : t('待生成')}
                     </span>
                   </div>
@@ -671,6 +695,14 @@ export function VoicePanel({ post }) {
             <small>{t('正在生成第 {done}/{n} 段…', { done: Math.min(job.done + 1, job.total), n: job.total })}</small>
           </div>
         ) : null}
+        <div className="md-voice-bar">
+          <Segmented
+            label={t('语音引擎')}
+            value={status?.backend ?? 'local'}
+            options={[{ value: 'local', label: t('本地') }, { value: 'qwen', label: t('云端') }]}
+            onChange={(next) => { if (!switching) switchEngine(next) }}
+          />
+        </div>
         <div className="md-voice-bar">
           <button
             type="button"
