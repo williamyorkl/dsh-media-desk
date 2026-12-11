@@ -128,3 +128,10 @@ export const voiceStatusInfo = stub
 export const voiceWhole = stub
 export const voiceWholeExport = stub
 export const watchProduction = stub
+
+// 出片：测试里不碰 ChatCut，直接返回一个假的完成状态
+export async function videoBuild() { return { started: true } }
+export async function videoJob() {
+  return { job: { stage: 'done', detail: '成片好了', result: { file: '', shotCount: 2, captionCount: 3 } } }
+}
+export async function videoBind() { return { plan: null } }

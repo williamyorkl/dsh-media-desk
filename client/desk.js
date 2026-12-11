@@ -237,6 +237,21 @@ export function postVideoPlan(postId) {
   return request('video/plan', { postId })
 }
 
+/** 把卡片里的《片名》手动绑到素材库的一条视频上（传空字符串取消）。 */
+export function videoBind(postId, title, itemId) {
+  return request('video/bind', { postId, title, itemId })
+}
+
+/** 一键出片：建 ChatCut 工程并导出，后台跑。 */
+export function videoBuild(postId) {
+  return request('video/build', { postId })
+}
+
+/** 出片进度。 */
+export function videoJob(postId) {
+  return request('video/job', { postId })
+}
+
 export function applyRewrite(postId, payload) {
   return request('apply-rewrite', { postId, ...payload })
 }

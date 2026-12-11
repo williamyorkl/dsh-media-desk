@@ -1,7 +1,7 @@
 // dsh-media-desk host 半片：/media-desk/* 接口、文件服务和模型调用。
 import { createReadStream, existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +25,8 @@ import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js
 import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { buildVideoPlan } from './video-card.js'
+import { ChatCutClient } from './chatcut.js'
+import { buildVideoChatCut } from './video-build.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
@@ -32,7 +34,7 @@ import { dshHome, Store } from './store.js'
 import {
   findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
   stripVoiceTags, sweepVoiceFiles, VOICE_SEED, VOICE_WHOLE_MAX, voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython,
-  voiceScriptForStore, voiceStatus, VoiceWorker, QWEN_TTS_MODEL, QWEN_TTS_VOICE,
+  voiceMarks, voiceScriptForStore, voiceStatus, VoiceWorker, QWEN_TTS_MODEL, QWEN_TTS_VOICE,
 } from './voice.js'
 import { postChatTurn } from './post-chat.js'
 import { lastQuestion } from './threads.js'
@@ -584,18 +586,94 @@ async function generateDraft(ctx, store, desk, id) {
 }
 
 /**
+ * 一键出片：配音 wav + 镜头表 → ChatCut 工程 → 导出 mp4。
+ * 后台跑，进度写进 desk.videoJobs，前端轮询 video/job。
+ * @param {object} store - 文档层。
+ * @param {object} desk - 插件实例状态。
+ * @param {string} postId - 帖子 id。
+ * @returns {Promise<{started?: boolean, running?: boolean}>} 是否开始。
+ */
+async function startVideoBuild(store, desk, postId) {
+  if (!postId) throw Object.assign(new Error(tr('缺少帖子')), { status: 400 })
+  if (desk.videoJobs.has(postId)) return { running: true }
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!post.videoCard?.raw?.trim()) throw Object.assign(new Error(tr('先贴一张剪辑卡')), { status: 400 })
+  const job = { stage: 'starting', detail: '', startedAt: new Date().toISOString(), log: [] }
+  desk.videoJobs.set(postId, job)
+  ;(async () => {
+    let client = null
+    try {
+      const settings = await desk.settings.read()
+      job.stage = 'voice'
+      job.detail = '合成配音'
+      const voice = await voiceCutAudio(store, settings, postId)
+      const plan = post.videoPlan?.segments?.length
+        ? post.videoPlan
+        : buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks: voice.marks })
+      client = new ChatCutClient()
+      const onProgress = (patch) => {
+        job.stage = patch.stage
+        job.detail = patch.detail
+        job.log.push(`${new Date().toISOString()} ${patch.stage} ${patch.detail}`)
+        if (job.log.length > 60) job.log.shift()
+      }
+      const result = await buildVideoChatCut({
+        client,
+        post,
+        plan,
+        marks: voice.marks,
+        voicePath: voice.path,
+        filesDir: store.filesDir,
+        items: state.items ?? [],
+        onProgress,
+      })
+      // 成片复制进 files 目录，网页里能直接播
+      let file = ''
+      try {
+        const name = `cut_${String(postId).replace(/[^\w-]/g, '').slice(-8)}.mp4`
+        await copyFile(result.outputPath, join(store.filesDir, name))
+        file = `media-desk/files/${name}`
+      } catch {}
+      const render = { ...result, file, at: new Date().toISOString() }
+      await store.mutate(tr('生成成片'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (row) row.videoRender = render
+        return draft
+      }, { undoable: false })
+      job.stage = 'done'
+      job.detail = '成片好了'
+      job.result = render
+    } catch (err) {
+      job.stage = 'failed'
+      job.error = err.message
+    } finally {
+      try { client?.close() } catch {}
+      setTimeout(() => desk.videoJobs.delete(postId), 120_000).unref?.()
+    }
+  })()
+  return { started: true }
+}
+
+/**
  * 把帖子里的剪辑卡解析成镜头表：片段对齐稿子、估算时间、拆镜头、绑定素材。
  * 纯本地，不调模型；解析结果存到 post.videoPlan。
  * @param {object} store - 文档层。
  * @param {string} postId - 帖子 id。
  * @returns {Promise<{plan: object, state: object}>} 解出来的计划和新状态。
  */
-async function buildPostVideoPlan(store, postId) {
+async function buildPostVideoPlan(store, desk, postId) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
   if (!post.videoCard?.raw?.trim()) throw Object.assign(new Error(tr('先贴一张剪辑卡，再解析')), { status: 400 })
-  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [] })
+  // 有配音就用真实时长（wav 里的段落位置），没配音才退回字数估算
+  let marks = []
+  try {
+    if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
+  } catch {}
+  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {} })
   const next = await store.mutate(tr('解析视频稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (row) row.videoPlan = plan
@@ -838,6 +916,29 @@ function voiceWorkerFor(desk, settings) {
   })
   desk.voice = worker
   return worker
+}
+
+/**
+ * 把分段配音拼成一条 wav，并给出每段在音轨上的位置。
+ * 成片主轨用它：wav 是 PCM，拼接不会像 mp3 那样按帧对齐、累积漂移。
+ * @param {object} store - 文档层。
+ * @param {object} settings - 设置。
+ * @param {string} postId - 帖子 id。
+ * @returns {Promise<{file: string, path: string, durationMs: number, marks: object[]}>} 文件和段落时间表。
+ */
+async function voiceCutAudio(store, settings, postId) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const conf = voiceConf(settings)
+  const script = normalizeVoiceScript(post.voiceScript, conf.seed, voiceVariant(conf))
+  if (!script) throw Object.assign(new Error(tr('还没有口播稿')), { status: 400 })
+  const plan = voicePlan(script).map(row => ({ ...row, path: join(store.filesDir, row.file) })).filter(row => existsSync(row.path))
+  if (!plan.length) throw Object.assign(new Error(tr('还没有任何一段的配音，先生成口播')), { status: 400 })
+  const name = `voice_cut_${String(postId).replace(/[^\w-]/g, '').slice(-8)}.wav`
+  const outPath = join(store.filesDir, name)
+  const result = await mergeVoice({ files: plan.map(row => row.path), gaps: plan.map(row => row.gap), outPath, format: 'wav' })
+  return { file: `media-desk/files/${name}`, path: outPath, durationMs: Math.round(result.duration * 1000), marks: voiceMarks(script) }
 }
 
 /** 发给浏览器的 state：post.voiceScript 一律是结构化版本（老的 {text} 现场拆段）。 */
@@ -1266,7 +1367,26 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, { src: `media-desk/files/${name}` })
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
-    case 'video/plan': return json(res, 200, await buildPostVideoPlan(store, String(body.postId || '')))
+    case 'video/plan': return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
+    case 'video/bind': {
+      const title = String(body.title || '').trim().slice(0, 60)
+      const itemId = body.itemId ? String(body.itemId) : null
+      await store.mutate(tr('绑定素材'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === String(body.postId || ''))
+        if (!row) return draft
+        const map = { ...(row.videoRefs ?? {}) }
+        if (itemId) map[title] = itemId
+        else delete map[title]
+        row.videoRefs = map
+        return draft
+      }, { undoable: false })
+      return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
+    }
+    case 'video/build': return json(res, 200, await startVideoBuild(store, desk, String(body.postId || '')))
+    case 'video/job': {
+      const job = desk.videoJobs.get(String(body.postId || ''))
+      return json(res, 200, { job: job ? { stage: job.stage, detail: job.detail, error: job.error ?? null, log: job.log ?? [], result: job.result ?? null } : null })
+    }
     case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
     // 素材详情的排版档案：前台拖完写这里，设置里也读同一份
     case 'layout': {
@@ -1582,12 +1702,12 @@ export default {
       generate: (image, prompt, options) => image.source === 'tool' ? generateToolImage(ctx, image, prompt, options) : generateImage(image, prompt, options),
     })
     // 启动标记：排查「改了代码到底有没有真的重载」时看这一行（~/Documents…/media-desk/boot.log）
-    writeFile(join(store.root, 'boot.log'), `${new Date().toISOString()} voice-audio 1\n`, { flag: 'a' }).catch(() => {})
+    writeFile(join(store.root, 'boot.log'), `${new Date().toISOString()} voice-audio 2\n`, { flag: 'a' }).catch(() => {})
     const monid = createMonidRunner()
     const desk = {
       settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map(),
       // 口播音频：常驻 worker（懒建）、后台补齐任务、最近的 worker 日志
-      voice: null, voiceJobs: new Map(), voiceLog: [],
+      voice: null, voiceJobs: new Map(), voiceLog: [], videoJobs: new Map(),
     }
     // 启动时恢复用户在工作台里选过的助手模型
     settings.read().then(saved => setAssistantModel(saved.assistant)).catch(() => {})

@@ -187,6 +187,24 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - **还没接**：真实配音时长（等 `feat/voice-marks`）、场景级定位、排时间轴、调 ChatCut。
 - 卡片格式见 `docs/chatcut-video-plan.md` 的 §5.4。
 
+### 一键出片：镜头表 → ChatCut → mp4
+
+- `src/chatcut.js`：本机 MCP 客户端。spawn `~/Library/Application Support/ChatCut/chatcut-mcp`，
+  环境变量必须带 `CHATCUT_MCP_CLIENT=deepseek_harness`，一行一条 JSON-RPC。
+  连上先 `tools/list` 校验必需工具（`REQUIRED_TOOLS`），缺了就报版本不支持。
+  结果在 `result.content[].text` 里，`payloadOf()` 取第一条能 JSON.parse 的。
+- `src/video-build.js`：`buildVideoChatCut()` 依次做 工程 → 配音主轨 → 素材导入 → 画面 → 字幕 → BGM → 导出。
+  - 画面**必须** `media:'video'`（否则会连带音轨，和配音抢轨），且**不能**同时带 `muted`（只加画面时没有音轨可调）
+  - 同一帧只能有一个画面：按时间顺序排，被挡住的往后挪（`cursorFrame`）
+  - 素材时长不够就只用现有长度，不硬撑
+  - 字幕按句号/逗号切，每张 ≤18 字，时间按字数分
+  - BGM 用 `retarget_audio {matchVideoDuration:true}` 拉长/裁短；避让是 A1 anchor + A2 follower
+  - 导出用 `export` 拿 taskId，再 `track_progress action=wait` 轮询到 terminal
+- 路由：`video/bind`（把《片名》手动绑到素材）、`video/build`（后台任务）、`video/job`（轮询进度）。
+  成片会复制进 `files/` 并写 `post.videoRender`，网页里能直接播。
+- 主轨用 **wav**（`mergeVoice format:'wav'`）：mp3 按帧对齐会累积漂移，字幕会错位。
+  `voiceMarks()` 给出每段在音轨上的毫秒，`buildVideoPlan({marks})` 用它把估算时间换成真实时间。
+
 ### 页面点击回归
 
 `npm run ui-test`：把真的 `PostView` 挂到一个静态页（`test/ui/`，`./desk.js` 换成

@@ -2,7 +2,7 @@
 // 「解析」是纯本地拆卡：片段对到稿子的字符区间、按字数估时间、拆镜头、绑定素材。
 // 排时间轴、调 ChatCut 还在后面的步骤。
 import React from 'react'
-import { postVideoCard, postVideoPlan, toast } from './desk.js'
+import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoJob } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -39,6 +39,9 @@ export function VideoPanel({ post }) {
   const [savedAt, setSavedAt] = React.useState(post.videoCard?.at ?? null)
   const [plan, setPlan] = React.useState(post.videoPlan ?? null)
   const [parsing, setParsing] = React.useState(false)
+  const [build, setBuild] = React.useState(null)
+  const videos = useDesk(s => s.state?.items) ?? []
+  const videoItems = React.useMemo(() => videos.filter(item => item?.clip?.video?.src || item?.kind === 'video'), [videos])
   const [view, setView] = React.useState(post.videoPlan ? 'plan' : 'raw')
   const latest = React.useRef(raw)
   latest.current = raw
@@ -76,8 +79,49 @@ export function VideoPanel({ post }) {
     }
   }
 
+  /** 点「在 ChatCut 里剪」：起后台任务，然后轮询进度。 */
+  const startBuild = async () => {
+    if (build && !['done', 'failed'].includes(build.stage)) return
+    if (dirty && !(await save())) return
+    setBuild({ stage: 'starting', detail: '排队中' })
+    try {
+      await videoBuild(post.id)
+    } catch (err) {
+      toast(err.message, { error: true })
+      setBuild({ stage: 'failed', error: err.message })
+      return
+    }
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      let data = null
+      try {
+        data = await videoJob(post.id)
+      } catch {
+        continue
+      }
+      const job = data?.job ?? null
+      setBuild(job ?? { stage: 'starting', detail: '等待 ChatCut…' })
+      if (job && ['done', 'failed'].includes(job.stage)) {
+        await loadDesk().catch(() => {})
+        break
+      }
+    }
+  }
+
+  /** 把《片名》绑到某条视频上，绑完重新解析一遍。 */
+  const bind = async (title, itemId) => {
+    try {
+      const data = await videoBind(post.id, title, itemId)
+      if (data?.plan) setPlan(data.plan)
+      await loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
   const segments = countSegments(raw)
   const chars = raw.trim().length
+  const render = post.videoRender ?? null
   const aligned = plan ? plan.segments.filter(segment => segment.start !== null).length : 0
 
   return (
@@ -115,7 +159,17 @@ export function VideoPanel({ post }) {
           onBlur={save}
         />
       ) : (
-        <PlanView plan={plan} stale={dirty} onParse={parse} parsing={parsing} />
+        <PlanView
+          plan={plan}
+          stale={dirty}
+          onParse={parse}
+          parsing={parsing}
+          build={build}
+          render={render}
+          onBuild={startBuild}
+          videos={videoItems}
+          onBind={bind}
+        />
       )}
 
       <footer className="md-video-foot">
@@ -128,8 +182,21 @@ export function VideoPanel({ post }) {
   )
 }
 
+/** 出片阶段的中文名。 */
+const STAGE_LABEL = {
+  starting: '准备',
+  voice: '合成配音',
+  project: '建 ChatCut 工程',
+  assets: '导入素材',
+  shots: '排画面',
+  captions: '上字幕',
+  music: '铺 BGM',
+  export: '导出成片',
+  done: '完成',
+}
+
 /** 解析结果：总览 + 素材清单 + 逐段镜头。 */
-function PlanView({ plan, stale, onParse, parsing }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, videos = [], onBind }) {
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
   return (
@@ -141,14 +208,44 @@ function PlanView({ plan, stale, onParse, parsing }) {
         </small>
         <span className="md-grow" />
         {stale ? <button type="button" className="md-btn is-small" disabled={parsing} onClick={onParse}>{t('卡片改过了，重新解析')}</button> : null}
+        <button type="button" className="md-btn is-small is-primary" disabled={Boolean(build && !['done', 'failed'].includes(build.stage))} onClick={onBuild}>
+          <Icon name="film" size={12} />{build && !['done', 'failed'].includes(build.stage) ? t('剪着…') : t('在 ChatCut 里剪')}
+        </button>
       </div>
+
+      {build ? (
+        <div className={`md-video-build ${build.stage === 'failed' ? 'is-error' : ''}`}>
+          {build.stage === 'failed'
+            ? <b>{t('出片失败：{error}', { error: build.error || build.detail || '未知错误' })}</b>
+            : build.stage === 'done'
+              ? <b>{t('成片好了')}</b>
+              : <b>{t('正在出片：{stage}', { stage: STAGE_LABEL[build.stage] ?? build.detail ?? build.stage })}</b>}
+        </div>
+      ) : null}
+
+      {render?.file ? (
+        <div className="md-video-result">
+          <video src={render.file} controls preload="metadata" />
+          <small>{t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}</small>
+        </div>
+      ) : null}
 
       {plan.refs.length ? (
         <div className="md-video-refs">
           {plan.refs.map(ref => (
-            <span key={ref.title} className={`md-ref-chip ${ref.itemId ? 'is-ok' : 'is-missing'}`} title={ref.itemId ? ref.itemTitle : t('素材库里没有')}>
-              《{ref.title}》·{ref.count}{ref.itemId ? '' : ` · ${t('缺')}`}
-            </span>
+            <label key={ref.title} className={`md-ref-row ${ref.itemId ? 'is-ok' : 'is-missing'}`}>
+              <span className="md-ref-name">《{ref.title}》·{ref.count}</span>
+              <select
+                className="md-ref-pick"
+                value={ref.itemId ?? ''}
+                onChange={event => onBind?.(ref.title, event.target.value)}
+              >
+                <option value="">{ref.itemId ? t('取消绑定') : t('选择素材…')}</option>
+                {videos.map(item => (
+                  <option key={item.id} value={item.id}>{String(item.title || item.id).slice(0, 30)}</option>
+                ))}
+              </select>
+            </label>
           ))}
         </div>
       ) : null}

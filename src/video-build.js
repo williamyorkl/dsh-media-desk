@@ -1,0 +1,246 @@
+// 把镜头表变成 ChatCut 工程：配音主轨 + 画面 + 字幕 + BGM，最后导出 mp4。
+// 只做「能自动做对」的事；缺素材的镜头先留黑，等人在 ChatCut 里补。
+import { execFile } from 'node:child_process'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { extname, join } from 'node:path'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+
+/** 片上帧率：和 ChatCut 默认一致。 */
+export const BUILD_FPS = 30
+
+/** 字幕卡最多几个字。 */
+const CAPTION_MAX = 18
+
+/** 画幅 → 画布尺寸。 */
+export function canvasOf(aspect) {
+  return String(aspect ?? '').includes('16:9') ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }
+}
+
+const msToFrames = ms => Math.max(1, Math.floor((Number(ms) || 0) * BUILD_FPS / 1000))
+
+/** 一句话按标点切成字幕卡，时间按字数分。 */
+export function captionCards(mark, max = CAPTION_MAX) {
+  const text = String(mark?.text ?? '').replace(/\s+/g, '')
+  if (!text) return []
+  // 先按句末切，再按逗号切（竖屏字幕一句话太长会压到画面）
+  const pieces = text.split(/(?<=[。！？；!?;，,、])/u).filter(Boolean)
+  const merged = []
+  for (const piece of pieces) {
+    if (!piece) continue
+    const last = merged.at(-1)
+    if (last && (last.text + piece).length <= max) last.text += piece
+    else merged.push({ text: piece })
+  }
+  // 没有标点的超长句只能硬切
+  const chunks = []
+  for (const row of merged) {
+    for (let i = 0; i < row.text.length; i += max) chunks.push(row.text.slice(i, i + max))
+  }
+  const total = chunks.join('').length || 1
+  let acc = Number(mark.startMs) || 0
+  const span = Math.max(1, (Number(mark.endMs) || 0) - acc)
+  return chunks.map((piece) => {
+    const startMs = Math.round(acc)
+    acc += (piece.length / total) * span
+    return { text: piece, startMs, endMs: Math.round(acc) }
+  })
+}
+
+/** 本地视频时长（毫秒）。 */
+async function probeMs(file) {
+  try {
+    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])
+    return Math.round((Number(String(stdout).trim()) || 0) * 1000)
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * 跑一遍构建。每个阶段都会回调 onProgress，前端据此显示进度。
+ * @param {object} options - 构建参数。
+ * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
+ */
+export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], onProgress = () => {} }) {
+  if (!voicePath) throw new Error('还没有配音音频，先生成口播')
+  const stage = (name, detail = '') => onProgress({ stage: name, detail, at: new Date().toISOString() })
+
+  stage('project', '建工程')
+  const canvas = canvasOf(plan.global?.aspect)
+  const created = await client.call('create_project', {
+    name: `[工作台] ${String(post.title || '未命名').slice(0, 40)}`,
+    compositionWidth: canvas.width,
+    compositionHeight: canvas.height,
+    openWindow: false,
+  })
+  const projectId = created.projectId
+  const timelineId = created.timelineId
+  const videoTrackId = created.trackId
+  if (!projectId || !timelineId || !videoTrackId) throw new Error('ChatCut 没返回工程或轨道')
+
+  // 两条音轨：口播 + BGM
+  const audioTracks = await client.call('edit_track', { projectId, action: 'create', type: 'audio', count: 2 })
+  const audioIds = (audioTracks.tracks ?? []).filter(row => row.type === 'audio').map(row => row.id)
+  const voiceTrackId = audioIds[0]
+  const bgmTrackId = audioIds[1]
+
+  stage('voice', '导入配音')
+  const voiceAsset = await client.call('push_asset', { projectId, filePath: voicePath, skipTranscription: true, name: '配音' })
+  const voiceAssetId = voiceAsset.results?.[0]?.assetId
+  if (!voiceAssetId) throw new Error('配音导入失败')
+  const voiceMs = marks.length ? Math.max(...marks.map(row => row.endMs)) : Number(plan.totalMs) || 0
+  const voiceFrames = Math.max(1, msToFrames(voiceMs))
+  await client.call('edit_item', {
+    projectId,
+    adds: [{ type: 'audio', assetId: voiceAssetId, trackId: voiceTrackId, startFrame: 0, durationFrames: voiceFrames }],
+  })
+
+  // 画面：先把用到的素材下到本地再推进 ChatCut
+  const byId = new Map((items ?? []).map(item => [item.id, item]))
+  const used = new Map()
+  for (const segment of plan.segments ?? []) {
+    for (const shot of segment.shots ?? []) {
+      if (shot.materialItemId && !used.has(shot.materialItemId)) used.set(shot.materialItemId, shot)
+    }
+  }
+  stage('assets', `导入素材 ${used.size} 条`)
+  const assets = new Map()
+  const dir = join(tmpdir(), `desk-cut-${Date.now()}`)
+  await mkdir(dir, { recursive: true })
+  try {
+    for (const [itemId, shot] of used) {
+      try {
+        const item = byId.get(itemId)
+        const src = item?.clip?.video?.src ?? item?.media?.src ?? ''
+        let local = ''
+        if (/^https?:/i.test(src)) {
+          const res = await fetch(src)
+          if (!res.ok) throw new Error(`下载素材失败（${res.status}）`)
+          local = join(dir, `${itemId}${extname(new URL(src).pathname) || '.mp4'}`)
+          await writeFile(local, Buffer.from(await res.arrayBuffer()))
+        } else if (src.startsWith('media-desk/files/') && filesDir) {
+          local = join(filesDir, src.slice('media-desk/files/'.length))
+        }
+        if (!local) continue
+        const durationMs = await probeMs(local)
+        const pushed = await client.call('push_asset', { projectId, filePath: local, skipTranscription: true, name: String(item?.title ?? '素材').slice(0, 40) })
+        const assetId = pushed.results?.[0]?.assetId
+        if (!assetId) continue
+        assets.set(itemId, { assetId, durationMs })
+      } catch (err) {
+        stage('assets', `素材跳过：${err.message}`)
+      }
+    }
+
+    stage('shots', '排画面')
+    const adds = []
+    // 同一条轨道上一帧只能有一个画面：按时间顺序排，被前面挡住的往后挪
+    let cursorFrame = 0
+    for (const segment of plan.segments ?? []) {
+      const shots = segment.shots ?? []
+      const segEnd = msToFrames(segment.endMs)
+      for (let i = 0; i < shots.length; i += 1) {
+        const shot = shots[i]
+        if (!shot.materialItemId) continue
+        const asset = assets.get(shot.materialItemId)
+        if (!asset) continue
+        let startFrame = msToFrames(shot.atMs)
+        if (startFrame < cursorFrame) startFrame = cursorFrame
+        if (startFrame >= segEnd) continue
+        const nextAt = shots[i + 1]?.atMs
+        const endFrame = Math.min(segEnd, Math.max(startFrame + 15, msToFrames(nextAt ?? segment.endMs)))
+        const want = Math.max(1, endFrame - startFrame)
+        // 素材不够长就只用现有长度，不硬撑
+        const usable = asset.durationMs ? Math.floor(asset.durationMs * BUILD_FPS / 1000) : want
+        const durationFrames = Math.max(1, Math.min(want, usable))
+        adds.push({
+          type: 'video',
+          assetId: asset.assetId,
+          trackId: videoTrackId,
+          startFrame,
+          durationFrames,
+          sourceIn: 0,
+          // 铺满画布：素材尺寸五花八门，contain 会留一圈黑边
+          fit: 'cover',
+          // 只要画面：素材原声不要，否则会跟配音抢音轨（只加画面就不带音轨，muted 会报错）
+          media: 'video',
+        })
+        cursorFrame = startFrame + durationFrames
+      }
+    }
+    for (let i = 0; i < adds.length; i += 20) {
+      await client.call('edit_item', { projectId, adds: adds.slice(i, i + 20) })
+    }
+
+    stage('captions', '上字幕')
+    const cards = []
+    for (const mark of marks) cards.push(...captionCards(mark))
+    if (cards.length) {
+      const track = await client.call('edit_captions', { projectId, action: 'create_track', name: '字幕' })
+      const captionTrackId = track.trackId
+      for (let i = 0; i < cards.length; i += 80) {
+        const edits = cards.slice(i, i + 80).map(card => ({
+          action: 'create_card',
+          trackId: captionTrackId,
+          captionsItemId: track.captionsItemId,
+          ref: `c${i}-${card.startMs}`,
+          startFrame: msToFrames(card.startMs),
+          durationFrames: Math.max(2, msToFrames(card.endMs) - msToFrames(card.startMs)),
+          text: card.text,
+        }))
+        await client.call('edit_captions', { projectId, action: 'batch', revision: track.revision, edits })
+        track.revision = (await client.call('read_captions', { projectId, trackId: captionTrackId, limit: 1 })).revision
+      }
+      void captionTrackId
+    }
+
+    stage('music', '铺 BGM')
+    try {
+      const mood = plan.global?.bgm?.[0]?.mood ?? 'cinematic'
+      const found = await client.call('browse_library', { projectId, category: 'music', query: mood, limit: 3 })
+      const track = found.results?.[0]
+      if (track) {
+        const added = await client.call('edit_item', {
+          projectId,
+          adds: [{ type: 'audio', assetId: track.id, trackId: bgmTrackId, startFrame: 0 }],
+        })
+        const bgmItemId = added.adds?.[0]?.id
+        // 曲子比片长短就先拉长到片长；长过片长的裁掉
+        if (bgmItemId) {
+          try {
+            await client.call('retarget_audio', { projectId, itemId: bgmItemId, matchVideoDuration: true })
+          } catch {
+            await client.call('edit_item', { projectId, updates: [{ id: bgmItemId, durationFrames: voiceFrames }] }).catch(() => {})
+          }
+        }
+        await client.call('edit_track', { projectId, action: 'update', trackId: voiceTrackId, audioDucking: { role: 'anchor' } })
+        await client.call('edit_track', { projectId, action: 'update', trackId: bgmTrackId, audioDucking: { role: 'follower', attackMs: 120, releaseMs: 400 } })
+      }
+    } catch (err) {
+      stage('music', `BGM 跳过：${err.message}`)
+    }
+
+    stage('export', '导出成片')
+    const task = await client.call('export', { projectId, format: 'video', resolution: '1080p', fps: BUILD_FPS })
+    const taskId = task.taskId
+    if (!taskId) throw new Error('导出没返回任务 id')
+    let outputPath = task.outputPath ?? ''
+    for (let i = 0; i < 40; i += 1) {
+      const progress = await client.call('track_progress', { projectId, action: 'wait', target: 'export', exportTaskIds: [taskId] }, { timeout: 70_000 })
+      const entry = (progress.entries ?? []).find(row => row.id === taskId)
+      if (entry?.outputPath) outputPath = entry.outputPath
+      if (progress.terminal || entry?.terminal) {
+        if (entry?.error) throw new Error(`导出失败：${entry.error}`)
+        break
+      }
+    }
+    if (!outputPath) throw new Error('导出完成但没拿到文件路径')
+
+    return { projectId, timelineId, outputPath, voiceFrames, shotCount: adds.length, captionCount: cards.length }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}

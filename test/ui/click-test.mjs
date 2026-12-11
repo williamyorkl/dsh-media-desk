@@ -173,7 +173,7 @@ const plan = await js(`JSON.stringify(window.__desk().state.posts[0].videoPlan ?
 check('解析结果落库：两段', plan?.segments?.length, 2)
 check('解析：素材《一条电影切片》绑上了', plan?.refs?.[0]?.itemId, 'it_mov')
 check('解析：镜头数 2', await js(`document.querySelectorAll('.md-shot-list > li').length`), 2)
-check('解析：素材标签是已绑定状态', await js(`document.querySelectorAll('.md-ref-chip.is-ok').length`), 1)
+check('解析：素材绑定行是已绑定状态', await js(`document.querySelectorAll('.md-ref-row.is-ok').length`), 1)
 check('解析页签已选中', await js(`document.querySelector('.md-video-tabs button.is-on')?.textContent ?? ''`), '解析2')
 
 if (failures.length) {
