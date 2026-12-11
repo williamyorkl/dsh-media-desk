@@ -1,8 +1,10 @@
 // 把镜头表变成 ChatCut 工程：配音主轨 + 画面 + 字幕 + BGM，最后导出 mp4。
 // 只做「能自动做对」的事；缺素材的镜头先留黑，等人在 ChatCut 里补。
 import { execFile } from 'node:child_process'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { downloadOriginal, refreshCookies } from './clip.js'
@@ -175,6 +177,9 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
   }
   stage('assets', `导入素材 ${used.size} 条`)
   const assets = new Map()
+  // 下过的原片留在本机缓存里：YouTube 会拦频繁请求，重剪时不该再下一次
+  const masters = join(homedir(), '.dsh', 'media-desk', 'masters')
+  await mkdir(masters, { recursive: true }).catch(() => {})
   // 同一条视频被两条素材引用时只下一次原片
   const sourceCache = new Map()
   const dir = join(tmpdir(), `desk-cut-${Date.now()}`)
@@ -191,17 +196,33 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         const src = item?.clip?.video?.src ?? item?.media?.src ?? ''
         const range = ranges.get(itemId) ?? { start: 0, end: 0 }
         let local = ''
+        // 原片从第几秒开始（整条下载是 0，分段下载是区间起点）
+        let baseMs = 0
         // 先用原片（导入时那份是压缩过的，做成片会糊）
         if (highQuality && item?.clip?.sourceUrl) {
           const url = item.clip.sourceUrl
-          if (sourceCache.has(url)) {
-            local = sourceCache.get(url)
+          const section = range.end > range.start
+            ? { start: Math.max(0, Math.ceil(range.start - 5)), end: Math.ceil(range.end + 5) }
+            : null
+          const key = `${url}#${section ? `${section.start}-${section.end}` : 'all'}`
+          const cachePath = join(masters, `${createHash('sha1').update(key).digest('hex').slice(0, 20)}.mp4`)
+          if (sourceCache.has(key)) {
+            local = sourceCache.get(key).path
+            baseMs = sourceCache.get(key).baseMs
+          } else if (existsSync(cachePath)) {
+            local = cachePath
+            baseMs = section ? section.start * 1000 : 0
+            sourceCache.set(key, { path: local, baseMs })
           } else {
             const sub = join(dir, `src-${itemId}`)
             await mkdir(sub, { recursive: true })
             try {
-              local = await downloadOriginal(url, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920 })
-              if (local) sourceCache.set(url, local)
+              local = await downloadOriginal(url, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920, section })
+              if (local) {
+                baseMs = section ? section.start * 1000 : 0
+                sourceCache.set(key, { path: local, baseMs })
+                await copyFile(local, cachePath).catch(() => {})
+              }
             } catch (err) {
               local = ''
               stage('assets', `原片没下下来，用七牛那份：${String(err.stderr || err.message).split('\n').filter(Boolean).at(-1)?.slice(0, 80)}`)
@@ -220,10 +241,11 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         }
         if (!local) continue
         const durationMs = await probeMs(local)
-        const startMs = Math.max(0, Math.min(range.start * 1000, Math.max(0, durationMs - 2000)))
-        const endMs = Math.max(startMs + 2000, Math.min(range.end * 1000, durationMs))
+        // 文件里的时间 = 源时间 - baseMs
+        const startMs = Math.max(0, Math.min(range.start * 1000 - baseMs, Math.max(0, durationMs - 2000)))
+        const endMs = Math.max(startMs + 2000, Math.min(range.end * 1000 - baseMs, durationMs))
         let pushFile = local
-        let windowStart = 0
+        let windowStart = baseMs
         // 只把用到的那一段裁出来推进工程：原片整条塞进去又慢又占地方
         if (durationMs && endMs - startMs < durationMs - 1500) {
           const cut = join(dir, `cut-${itemId}.mp4`)
@@ -231,7 +253,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
           // 只要画面：工程里这些素材不带音轨，配音量轨单独放
           await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(startMs / 1000), '-i', local, '-t', String(Math.max(1, (endMs - startMs) / 1000)), '-map', '0:v:0', '-an', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', cut])
           pushFile = cut
-          windowStart = startMs
+          windowStart = baseMs + startMs
         }
         const pushed = await client.call('push_asset', { projectId, filePath: pushFile, skipTranscription: true, name: String(item?.alias || item?.title || '素材').slice(0, 40) })
         const assetId = pushed.results?.[0]?.assetId

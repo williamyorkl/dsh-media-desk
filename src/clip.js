@@ -117,12 +117,16 @@ async function ytInfo(url, cookiesFile) {
  * @param {{cookiesFile?: string, maxHeight?: number}} [options] - cookies 和画质上限。
  * @returns {Promise<string|null>} 本地文件路径。
  */
-export async function downloadOriginal(url, dir, { cookiesFile = '', maxHeight = 2160 } = {}) {
+export async function downloadOriginal(url, dir, { cookiesFile = '', maxHeight = 2160, section = null } = {}) {
   const template = join(dir, 'orig.%(ext)s')
+  // 只下用得到的那一段：整条 4K 有时要下好几百兆，等不起
+  const cut = section
+    ? ['--download-sections', `*${Math.max(0, section.start).toFixed(1)}-${section.end.toFixed(1)}`, '--force-keyframes-at-cuts']
+    : []
   await exec('yt-dlp', [
     '-f', `bv*[height<=${maxHeight}]+ba/b[height<=${maxHeight}]/b`,
     '--merge-output-format', 'mp4', '--no-playlist', '--no-warnings',
-    ...cookieArgs(cookiesFile), '-o', template, url,
+    ...cut, ...cookieArgs(cookiesFile), '-o', template, url,
   ], { timeout: 1_800_000 })
   const found = await exec('bash', ['-lc', `ls -1 "${dir}"/orig.* 2>/dev/null | head -1`])
   return found.stdout.trim() || null
