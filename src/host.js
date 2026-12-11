@@ -24,6 +24,7 @@ import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDra
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
+import { buildVideoPlan } from './video-card.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
@@ -580,6 +581,27 @@ async function generateDraft(ctx, store, desk, id) {
     return draft
   })
   return { post: (next.posts ?? []).find(row => row.id === id), state: next }
+}
+
+/**
+ * 把帖子里的剪辑卡解析成镜头表：片段对齐稿子、估算时间、拆镜头、绑定素材。
+ * 纯本地，不调模型；解析结果存到 post.videoPlan。
+ * @param {object} store - 文档层。
+ * @param {string} postId - 帖子 id。
+ * @returns {Promise<{plan: object, state: object}>} 解出来的计划和新状态。
+ */
+async function buildPostVideoPlan(store, postId) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!post.videoCard?.raw?.trim()) throw Object.assign(new Error(tr('先贴一张剪辑卡，再解析')), { status: 400 })
+  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [] })
+  const next = await store.mutate(tr('解析视频稿'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (row) row.videoPlan = plan
+    return draft
+  }, { undoable: false })
+  return { plan, state: next }
 }
 
 /**
@@ -1244,6 +1266,7 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, { src: `media-desk/files/${name}` })
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
+    case 'video/plan': return json(res, 200, await buildPostVideoPlan(store, String(body.postId || '')))
     case 'clip': return json(res, 200, await startClip(ctx, store, desk, String(body.id || '')))
     // 素材详情的排版档案：前台拖完写这里，设置里也读同一份
     case 'layout': {

@@ -227,9 +227,14 @@ export function postFootage(id, footageIds) {
   return request('post', { action: 'link', id, footageIds })
 }
 
-/** 存剪辑执行卡（Chat Card）的原文；解析在主机侧还没接。 */
+/** 存剪辑执行卡（Chat Card）的原文。 */
 export function postVideoCard(id, raw) {
   return request('post', { action: 'update', id, videoCard: { raw } })
+}
+
+/** 把卡片解析成镜头表（本地解析，不调模型）。 */
+export function postVideoPlan(postId) {
+  return request('video/plan', { postId })
 }
 
 export function applyRewrite(postId, payload) {

@@ -1,6 +1,7 @@
 // 测试用的假 desk：给界面一份内存里的状态，网络调用全部在本地应答。
 // 只用于 test/ui 的点击回归，不进生产包（esbuild 用 plugin 把 ./desk.js 指到这里）。
 import React from 'react'
+import { buildVideoPlan } from '../../src/video-card.js'
 
 let snapshot = {
   state: { posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {} },
@@ -80,6 +81,12 @@ export async function postUpdate(id, patch) {
 export async function postVideoCard(id, raw) {
   patchPost(id, { videoCard: raw.trim() ? { raw, at: new Date().toISOString() } : null })
   return { posts: snapshot.state.posts }
+}
+export async function postVideoPlan(id) {
+  const post = snapshot.state.posts.find(row => row.id === id)
+  const plan = buildVideoPlan({ raw: post?.videoCard?.raw ?? '', draft: post?.draft ?? '', items: snapshot.state.items })
+  patchPost(id, { videoPlan: plan })
+  return { plan }
 }
 
 const stub = async () => ({})
