@@ -110,8 +110,10 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 
 - **数据**：`post.voiceScript` 从 `{text}` 升级成 `{at, model, seed, sections:[{title, paragraphs:[{id, text, pause, audio}]}], lastExport}`。
   读的时候 `normalizeVoiceScript()` 现场认老的 `{text}`（拆段 + 补 id），**不需要迁移脚本**；`GET /state` 出去的都是结构化版本
-- **分段规则**：`## 小节` 开新节，每个非空行一段；**段尾的 `[pause: X.Xs]` 摘成 `pause` 字段**，
-  只当作停顿数字，不烘进音频——所以改停顿不用重新推理。句子中间的 `[pause]` 留在文本里交给 worker 转真静音
+- **分段规则**：`## 小节` 开新节，每个非空行先算一段，再按 `[pause]` 切成气口单元、打包成 **≤60 字**（`VOICE_PARA_MAX`）的段。
+  为什么不是「一行一段」：实测真实口播稿一行中位数 63 字、最长 165 字，整行当一段点一次要等一两分钟，试错又变贵了。
+  打包时**段内的 `[pause]` 写回正文**，交给 worker 合成真静音（原文节奏不能丢）；只有**段尾**那个摘成 `pause` 字段，
+  所以改段尾停顿不用重新推理。实测 3002 字的稿子：24 行 → 40 段，中位 40 字、单段约 23 秒
 - **缓存**：`voiceHash(text, seed)`；文字或音色变了才失效。同一段再点播放 2ms 返回，不碰模型
 - **常驻 worker**：`scripts/tts-worker.py`，stdin/stdout 一行一个 JSON。模型只加载一次（2–20 秒），
   空闲 10 分钟自动退出，插件卸载时 `ctx.effect` 的 dispose 会 kill。
