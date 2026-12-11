@@ -7,7 +7,7 @@ import { LAYOUT_DEFAULTS, PORTRAIT_RATIO, layoutProfileOf, normalizeClipGrid } f
 import { joinOcrLines } from '../src/ocr-text.js'
 import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
-import { Icon, IconButton } from './ui.jsx'
+import { Icon, IconButton, Skeleton } from './ui.jsx'
 
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
@@ -76,6 +76,8 @@ function Media({ clip, running, failed, videoRef, onRetry, onOpenImage }) {
     )
   }
   if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
+  // 还没拿到素材：先用一整块骨架按住位置
+  if (running || !clip) return <Skeleton block label={t('正在下载原视频…')} />
   // 图文笔记：所有图片按框排成网格，一张不落，也不放大到溢出
   if (images.length) {
     const cols = images.length >= 5 ? 3 : images.length === 1 ? 1 : 2
@@ -238,9 +240,12 @@ export function ClipTile({ item, open, onToggle }) {
     </div>
   )
 
-  const metaBody = (
+  const metaPending = !clip?.title && !clip?.text && (running || !clip)
+  const metaBody = metaPending ? (
+    <Skeleton lines={4} label={t('正在读取标题和正文…')} />
+  ) : (
     <>
-      {clip?.title ? <b>{clip.title}</b> : running ? <span className="md-shimmer">{t('正在读取标题和正文…')}</span> : null}
+      {clip?.title ? <b>{clip.title}</b> : null}
       <TagChips item={{ ...item, clip }} max={6} />
       {clip?.article ? (clip?.summary ? <p>{clip.summary}</p> : null) : clip?.text ? <p>{clip.text}</p> : null}
       {clip?.video && images.length ? (
@@ -272,11 +277,12 @@ export function ClipTile({ item, open, onToggle }) {
     </ol>
   ) : clip?.transcriptError ? (
     <p className="md-clip-muted">{t('逐字稿没转成：{error}', { error: clip.transcriptError })}</p>
-  ) : clip?.video ? (
-    // 视频还在转写：先把这一格占住，否则网格会空出一列、看起来像排错了
-    <p className="md-clip-muted md-shimmer">{t('正在转写逐字稿…')}</p>
+  ) : clip?.video || (running && !clip?.article) ? (
+    // 视频还在转写（或素材还没落定）：这一格先用骨架占住，网格不会空一列、也不会跳
+    <Skeleton lines={6} label={t('正在转写逐字稿…')} />
   ) : null
 
+  const insightPending = !insight?.core && (analyzing || running)
   const insightBody = (
     <>
       <header className="md-clip-insight-head">
@@ -290,7 +296,7 @@ export function ClipTile({ item, open, onToggle }) {
         </button>
       </header>
 
-      {analyzing && !insight?.core ? <p className="md-clip-muted md-shimmer">{t('正在从观点扩散知识点…')}</p> : null}
+      {insightPending ? <Skeleton lines={5} label={t('正在从观点扩散知识点…')} /> : null}
       {insight?.core ? <p className="md-clip-core">{insight.core}</p> : null}
 
       {insight?.viewpoints?.length ? (
@@ -355,16 +361,18 @@ export function ClipTile({ item, open, onToggle }) {
     </>
   )
 
+  const mediaPending = !clip?.video && !(clip?.images?.length) && !clip?.article && (running || !clip)
   const modules = [
-    { id: 'media', label: t('原素材'), flush: true, body: mediaBody },
-    { id: 'meta', label: t('标题与正文'), body: metaBody },
+    { id: 'media', label: t('原素材'), flush: true, body: mediaBody, pending: mediaPending },
+    { id: 'meta', label: t('标题与正文'), body: metaBody, pending: metaPending },
     ...(transcriptBody ? [{
       id: 'transcript',
       label: t('逐字稿'),
       meta: hasTranscript ? `${transcript.segments.length} ${t('段')} · ${mmss(transcript.segments.at(-1)?.end)}` : '',
       body: transcriptBody,
+      pending: clip?.video && !hasTranscript && !clip?.transcriptError,
     }] : []),
-    { id: 'insight', label: t('灵感拆解'), body: insightBody },
+    { id: 'insight', label: t('灵感拆解'), body: insightBody, pending: insightPending },
   ]
 
   const card = (module) => (
@@ -374,7 +382,7 @@ export function ClipTile({ item, open, onToggle }) {
         <b>{module.label}</b>
         {module.meta ? <small>{module.meta}</small> : null}
       </header>
-      <div className={`md-clip-card-body ${module.flush ? 'is-flush' : ''}`}>{module.body}</div>
+      <div key={module.pending ? 'pending' : 'ready'} className={`md-clip-card-body ${module.flush ? 'is-flush' : ''}`}>{module.body}</div>
     </div>
   )
 

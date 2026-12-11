@@ -181,3 +181,21 @@ export function Empty({ title, hint, action }) {
     </div>
   )
 }
+
+/**
+ * 骨架屏：内容还没回来时先按原来的大小占位，回来再换成真内容，避免整块跳一下。
+ * @param {{lines?: number, block?: boolean, label?: string}} props - lines 行数；block 用一整块（图片/视频位）。
+ */
+export function Skeleton({ lines = 4, block = false, label }) {
+  return (
+    <div className={`md-skel ${block ? 'is-block' : ''}`} role="status" aria-busy="true" aria-label={label ?? t('加载中')}>
+      {block ? (
+        <span className="md-skel-block" />
+      ) : (
+        Array.from({ length: lines }, (_, index) => (
+          <span key={index} className="md-skel-line" style={{ width: `${[94, 82, 88, 66, 90, 74][index % 6]}%` }} />
+        ))
+      )}
+    </div>
+  )
+}
