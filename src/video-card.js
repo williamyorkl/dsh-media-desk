@@ -1,0 +1,333 @@
+// 剪辑执行卡（Chat Card）解析：把一张人写的中文卡片拆成「片段 → 镜头」的结构。
+// 这一层不调模型：卡片格式是稳定的（[片段 01｜标题] + - 口播/- 画面/- 字幕音效），
+// 拆不准的地方记进 warnings，界面上标出来让人改。
+//
+// 时间只是估算（按字数 ÷ 语速），等口播音频生成后换成真实时长（marks）。
+import { SPEAK_RATE, spokenLength } from './duration.js'
+
+/** 卡片里的分隔写法：全角竖线、半角竖线都认。 */
+const SEGMENT_HEAD = /^\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*(\d+)\s*[｜|]\s*([^】\]]*?)\s*[】\]]?\s*$/
+// 「- 口播：」「口播：」两种写法都认
+const FIELD = /^\s*[-*]?\s*(口播|画面|字幕[/／]?音效|字幕|音效)\s*[:：]\s*([\s\S]*)$/
+
+/**
+ * 把卡片原文拆成全局设定 + 片段。
+ * @param {string} raw - 粘贴进来的卡片原文。
+ * @returns {{title: string, global: object, segments: object[], warnings: string[]}} 解析结果。
+ */
+export function parseCard(raw) {
+  const text = String(raw ?? '').replace(/\r\n?/g, '\n')
+  const warnings = []
+  const title = (text.match(/^\s*#\s*【?剪辑卡】?\s*(.+)$/m) ?? [])[1]?.trim() ?? ''
+
+  const lines = text.split('\n')
+  const heads = []
+  lines.forEach((line, index) => {
+    const hit = SEGMENT_HEAD.exec(line)
+    if (hit) heads.push({ index, no: Number(hit[1]), title: hit[2].trim() })
+  })
+  if (!heads.length) warnings.push('没有找到「[片段 01｜标题]」这样的片段头')
+
+  const globalBlock = lines.slice(0, heads[0]?.index ?? lines.length).join('\n')
+  const segments = heads.map((head, i) => {
+    const block = lines.slice(head.index + 1, heads[i + 1]?.index ?? lines.length).join('\n')
+    const fields = readFields(block)
+    return {
+      no: head.no,
+      title: head.title,
+      voice: (fields.口播 ?? '').trim(),
+      picture: (fields.画面 ?? '').trim(),
+      caption: (fields['字幕/音效'] ?? fields.字幕 ?? '').trim(),
+      sfx: (fields.音效 ?? '').trim(),
+    }
+  })
+
+  for (const segment of segments) {
+    if (!segment.voice) warnings.push(`片段 ${pad(segment.no)} 没有口播`)
+    if (!segment.picture) warnings.push(`片段 ${pad(segment.no)} 没有画面`)
+  }
+
+  return { title, global: readGlobal(globalBlock), segments, warnings }
+}
+
+/** 全局设定：原样留着，另外抽出画幅、节奏、BGM 分段。 */
+function readGlobal(block) {
+  const fields = readBullets(block)
+  const raw = block.trim()
+  const aspect = (raw.match(/\b(\d{1,2}\s*:\s*\d{1,2})\b/) ?? [])[1]?.replace(/\s/g, '') ?? ''
+  const bgm = []
+  for (const line of block.split('\n')) {
+    const hit = /\[\s*片段\s*0*(\d+)\s*[-–—~～至]\s*0*(\d+)\s*\]\s*[:：]\s*(.+)$/.exec(line)
+    if (hit) bgm.push({ from: Number(hit[1]), to: Number(hit[2]), mood: hit[3].trim() })
+  }
+  return {
+    style: (fields.视频风格 ?? fields.风格 ?? '').trim(),
+    aspect,
+    pace: (fields.剪辑节奏 ?? fields.节奏 ?? '').trim(),
+    caption: (fields.字幕规范 ?? fields.字幕 ?? '').trim(),
+    bgmNote: (fields['BGM 情绪曲线'] ?? fields.BGM ?? '').trim(),
+    bgm,
+    raw,
+  }
+}
+
+/** 全局区块的通用读法：「- 名称：值」，名称不限。 */
+function readBullets(block) {
+  const out = {}
+  let current = null
+  for (const line of String(block ?? '').split('\n')) {
+    const hit = /^\s*[-*]\s*([^:：]{1,20})\s*[:：]\s*([\s\S]*)$/.exec(line)
+    if (hit && !/^\d+$/.test(hit[1].trim())) {
+      current = hit[1].trim()
+      out[current] = hit[2]
+      continue
+    }
+    // 缩进的续行并进上一条；但「1. [片段 01-02]：…」这种编号行不算续行
+    if (current && line.trim() && /^\s{2,}\S/.test(line) && !/^\s*\d+[.、]/.test(line)) out[current] = `${out[current]}\n${line.trim()}`
+  }
+  return out
+}
+
+/** 按「- 口播：」「- 画面：」这样的行首字段切块；续行（不以上面的字段开头）并进上一条。 */
+function readFields(block) {
+  const out = {}
+  let current = null
+  for (const line of String(block ?? '').split('\n')) {
+    const hit = FIELD.exec(line)
+    if (hit) {
+      current = hit[1].replace(/／/g, '/')
+      if (current === '字幕/音效') current = '字幕/音效'
+      out[current] = hit[2]
+      continue
+    }
+    if (current && line.trim()) out[current] = `${out[current] ?? ''}\n${line.trim()}`
+  }
+  return out
+}
+
+/**
+ * 把片段的画面文字切成镜头。
+ * 按句号/分号切，① ② ③ 这类序号也当分隔。
+ * @param {string} picture - 画面那一栏。
+ * @returns {object[]} 镜头数组：{ text, material, trigger, flashMs, durationMs, effect }。
+ */
+export function parseShots(picture) {
+  const text = String(picture ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return []
+  const raw = text
+    .split(/[；;。]|(?=\s*[①②③④⑤⑥⑦⑧⑨⑩])/u)
+    .map(piece => piece.trim())
+    .filter(Boolean)
+  // 「依次切入三组空镜——」这种起头句并到第一个镜头里，不要单独成镜
+  const pieces = []
+  let lead = ''
+  for (const piece of raw) {
+    if (/[—\-：:]$/.test(piece)) {
+      lead += piece
+      continue
+    }
+    const body = piece.replace(/^\s*[①②③④⑤⑥⑦⑧⑨⑩][、.．]?\s*/u, '')
+    pieces.push((lead + body).trim())
+    lead = ''
+  }
+  if (lead) pieces.push(lead)
+  return pieces.map((piece, index) => {
+    const material = (piece.match(/《([^》]+)》/) ?? piece.match(/@([^\s|，,。；;]+)/) ?? [])[1] ?? ''
+    const trigger = (piece.match(/念到[“"「]([^”"」]+)[”"」]/) ?? piece.match(/念到(.+?)(?:时|的时候)/) ?? [])[1] ?? ''
+    const seconds = Number((piece.match(/([\d.]+)\s*秒/) ?? [])[1]) || 0
+    const effect = [
+      /快闪/.test(piece) ? '快闪' : '',
+      /定格/.test(piece) ? '定格' : '',
+      /慢推|缓推/.test(piece) ? '慢推' : '',
+      /分屏/.test(piece) ? '分屏' : '',
+      /硬切/.test(piece) ? '硬切' : '',
+    ].filter(Boolean).join('·')
+    return {
+      index,
+      text: piece,
+      material,
+      trigger: trigger.trim(),
+      flashMs: /快闪/.test(piece) && seconds ? Math.round(seconds * 1000) : 0,
+      durationMs: seconds ? Math.round(seconds * 1000) : 0,
+      effect,
+    }
+  })
+}
+
+/**
+ * 把片段对到稿子上：每个片段是一段连续的字符区间。
+ * @param {string} draft - 帖子正文。
+ * @param {object[]} segments - parseCard 出来的片段。
+ * @returns {object[]} 带 start/end 的片段（对不上的 start/end 为 null）。
+ */
+export function alignSegments(draft, segments) {
+  const body = String(draft ?? '')
+  let cursor = 0
+  return (segments ?? []).map((segment) => {
+    const voice = String(segment.voice ?? '').trim()
+    if (!voice) return { ...segment, start: null, end: null, exact: false, gap: null }
+    const exactAt = body.indexOf(voice, cursor)
+    const looseAt = exactAt >= 0 ? null : locateLoose(body, voice, cursor)
+    const start = exactAt >= 0 ? exactAt : looseAt
+    if (start === null || start === undefined) return { ...segment, start: null, end: null, exact: false, gap: null }
+    const end = start + voice.length
+    const gap = start - cursor
+    cursor = end
+    return { ...segment, start, end, exact: exactAt >= 0, gap }
+  })
+}
+
+/** 忽略标点/空白再找一遍，返回原文里的起点。 */
+function locateLoose(body, voice, from) {
+  const strip = value => String(value).replace(/[\s\u3000“”"'‘’`，,。.、；;：:！!？?（）()【】\[\]…—–\-·《》<>]/gu, '')
+  const hay = strip(body.slice(from))
+  const needle = strip(voice)
+  if (!needle) return null
+  const index = hay.indexOf(needle)
+  if (index < 0) return null
+  // 反推原文偏移：重走一遍，数到第 index 个有效字符
+  let count = 0
+  for (let i = 0; i < body.length - from; i += 1) {
+    if (strip(body[from + i])) {
+      if (count === index) return from + i
+      count += 1
+    }
+  }
+  return null
+}
+
+/**
+ * 估算每段的时间：先算整篇，再按字数比例分。
+ * @param {object[]} segments - 已经对齐的片段。
+ * @param {number} [rate] - 每分钟字数。
+ * @returns {{totalMs: number, segments: object[]}} 带 startMs/endMs 的片段。
+ */
+export function estimateTimeline(segments, rate = SPEAK_RATE) {
+  const weights = (segments ?? []).map(segment => Math.max(1, spokenLength(segment.voice)))
+  const sum = weights.reduce((a, b) => a + b, 0)
+  const totalMs = Math.round((sum / rate) * 60_000)
+  let acc = 0
+  const timed = (segments ?? []).map((segment, i) => {
+    const startMs = Math.round((acc / sum) * totalMs)
+    acc += weights[i]
+    const endMs = i === (segments.length - 1) ? totalMs : Math.round((acc / sum) * totalMs)
+    return { ...segment, startMs, endMs, durationMs: endMs - startMs }
+  })
+  return { totalMs, segments: timed }
+}
+
+/**
+ * 在片段里找触发词的位置，换成绝对毫秒。
+ * @param {object} segment - 带 startMs/endMs 的片段。
+ * @param {string} trigger - 「念到 X 时」里的 X。
+ * @returns {number|null} 触发点毫秒；找不到就用片段中点。
+ */
+export function triggerMs(segment, trigger) {
+  const voice = String(segment.voice ?? '')
+  const needle = String(trigger ?? '').trim()
+  if (!needle) return null
+  const at = findInVoice(voice, needle)
+  if (at < 0) return null
+  const ratio = at / Math.max(1, voice.length)
+  return Math.round(segment.startMs + ratio * (segment.endMs - segment.startMs))
+}
+
+/**
+ * 触发词在原句里的位置：先精确，忽略标点再试一次，还不行就找最长的可匹配片段。
+ * 「念到'地理和气候塑造人'时」这种转述，靠最后一步也能落到大概位置。
+ * @param {string} voice - 片段口播。
+ * @param {string} needle - 触发词。
+ * @returns {number} 原文里的下标，找不到 -1。
+ */
+export function findInVoice(voice, needle) {
+  const exact = voice.indexOf(needle)
+  if (exact >= 0) return exact
+  const strip = value => String(value).replace(/[\s\u3000“”"'‘’`，,。.、；;：:！!？?（）()【】\[\]…—–\-·《》<>]/gu, '')
+  const hay = strip(voice)
+  const target = strip(needle)
+  if (!target) return -1
+  const index = hay.indexOf(target)
+  if (index >= 0) {
+    let count = 0
+    for (let i = 0; i < voice.length; i += 1) {
+      if (strip(voice[i])) {
+        if (count === index) return i
+        count += 1
+      }
+    }
+  }
+  // 转述：从长到短找 needle 里能在原文出现的片段
+  for (let len = needle.length - 1; len >= 4; len -= 1) {
+    for (let i = 0; i + len <= needle.length; i += 1) {
+      const at = voice.indexOf(needle.slice(i, i + len))
+      if (at >= 0) return at
+    }
+  }
+  return -1
+}
+
+/**
+ * 卡片 + 稿子 + 素材 → 一份可以直接看的镜头表。
+ * @param {{raw: string, draft: string, items: object[]}} input - 卡片原文、正文、素材。
+ * @returns {object} plan（含 warnings）。
+ */
+export function buildVideoPlan({ raw, draft, items = [] }) {
+  const card = parseCard(raw)
+  const warnings = [...card.warnings]
+  const aligned = alignSegments(draft, card.segments)
+  const { totalMs, segments } = estimateTimeline(aligned)
+
+  const covered = segments.filter(segment => segment.start !== null).length
+  if (covered < segments.length) warnings.push(`有 ${segments.length - covered} 个片段在稿子里找不到对应文字`)
+
+  const bound = segments.map((segment) => {
+    const shots = parseShots(segment.picture).map((shot) => ({
+      ...shot,
+      atMs: shot.trigger ? triggerMs(segment, shot.trigger) ?? segment.startMs : segment.startMs,
+    }))
+    // 触发点落在片段外面的，退回到片段开头；同一段里的镜头按出现顺序往后排
+    let cursor = segment.startMs
+    for (const shot of shots) {
+      if (shot.atMs < cursor || shot.atMs > segment.endMs) shot.atMs = cursor
+      cursor = shot.atMs
+    }
+    return { ...segment, shots }
+  })
+
+  // 素材：卡片里提到的片名 → 素材库里的标题
+  const refs = new Map()
+  for (const segment of bound) {
+    for (const shot of segment.shots) {
+      if (!shot.material) continue
+      const entry = refs.get(shot.material) ?? { title: shot.material, count: 0, itemId: null, itemTitle: '' }
+      entry.count += 1
+      refs.set(shot.material, entry)
+    }
+  }
+  for (const entry of refs.values()) {
+    const hit = (items ?? []).find(item => String(item?.title ?? '').includes(entry.title) || String(item?.clip?.title ?? '').includes(entry.title))
+    if (hit) {
+      entry.itemId = hit.id
+      entry.itemTitle = hit.title
+    } else {
+      warnings.push(`素材库里没有《${entry.title}》`)
+    }
+  }
+
+  return {
+    version: 1,
+    at: new Date().toISOString(),
+    timing: 'estimated',
+    title: card.title || '',
+    global: card.global,
+    totalMs,
+    segments: bound,
+    refs: [...refs.values()],
+    warnings,
+  }
+}
+
+/** 片段号补零：1 → 01。 */
+function pad(n) {
+  return String(n).padStart(2, '0')
+}

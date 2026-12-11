@@ -129,10 +129,14 @@ check('片源页：那条还在', s.rows, ['一条电影切片'])
 // 视频稿：把剪辑卡贴进去、保存，落到帖子上
 const CARD = `# 【剪辑卡】测试
 
-## 片段 01｜开篇
-口播: 第一段。
-画面:
-  1. @一条电影切片 | 抬头看 | 触发=开头
+[片段 01｜开篇]
+- 口播：第一段。
+- 画面：使用《一条电影切片》素材——抬头看；念到“第一段”时，快闪 0.5 秒。
+- 字幕/音效：高亮【测试】。
+
+[片段 02｜收尾]
+- 口播：第二段。
+- 画面：切《一条电影切片》的远景。
 `
 await js(`(() => {
   const b = [...document.querySelectorAll('.md-post-head button')].find(x => x.textContent.trim() === '视频稿')
@@ -154,7 +158,23 @@ await js(`(() => {
 await settle()
 const card = await js(`window.__desk().state.posts[0].videoCard?.raw ?? ''`)
 check('卡片原文存进帖子', card.includes('片段 01｜开篇'), true)
-check('片段计数', String(await js(`document.querySelector('.md-video-head small')?.textContent ?? ''`)).startsWith('1 个片段'), true)
+check('片段计数', String(await js(`document.querySelector('.md-video-head small')?.textContent ?? ''`)).startsWith('2 个片段'), true)
+
+// 解析：本地拆卡 → 两段两镜 + 素材绑上
+await js(`(() => {
+  const b = [...document.querySelectorAll('.md-video-head button')].find(x => x.textContent.trim() === '解析')
+  if (!b) return 'missing'
+  b.click()
+  return 'ok'
+})()`)
+await settle()
+await sleep(300)
+const plan = await js(`JSON.stringify(window.__desk().state.posts[0].videoPlan ?? null)`)
+check('解析结果落库：两段', plan?.segments?.length, 2)
+check('解析：素材《一条电影切片》绑上了', plan?.refs?.[0]?.itemId, 'it_mov')
+check('解析：镜头数 2', await js(`document.querySelectorAll('.md-shot-list > li').length`), 2)
+check('解析：素材标签是已绑定状态', await js(`document.querySelectorAll('.md-ref-chip.is-ok').length`), 1)
+check('解析页签已选中', await js(`document.querySelector('.md-video-tabs button.is-on')?.textContent ?? ''`), '解析2')
 
 if (failures.length) {
   console.error(`\n${failures.length} 项失败`)

@@ -16,6 +16,7 @@ export const EN = {
 
   // 素材分区
   素材分区: 'Material pool',
+  解析视频稿: 'Parse video script',
   '先关联至少一条参考素材，再生成初稿': 'Link at least one reference first, then write the draft',
 
   // 订阅生图工具

@@ -176,8 +176,15 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 ### 视频稿（剪辑执行卡）
 
 - 帖子页顶栏「视频稿」按钮（口播稿旁边），右侧栏变成一整个 textarea，贴 ChatCut 的剪辑卡。
-- 只做原文保存：`post.videoCard = { raw, at }`（`POST post {action:'update', videoCard:{raw}}`）。
-  空内容会存成 null。**解析、镜头表、调 ChatCut 还没接**。
+- 原文：`post.videoCard = { raw, at }`（`POST post {action:'update', videoCard:{raw}}`），空内容存 null。
+- 解析：`POST /media-desk/video/plan` → `src/video-card.js`，**纯本地、不调模型**：
+  - 拆 `[片段 01｜标题]` 和 `- 口播/- 画面/- 字幕音效`
+  - 片段按文字对到稿子的字符区间（精确 → 去标点 → 忽略空白的模糊匹配）
+  - 按字数估时间（`spokenLength / SPEAK_RATE`），还不是真实配音时长
+  - 画面按 `；。①②③` 拆镜头，「念到 X 时」用 `findInVoice` 落位置（转述也能落到大概位置）
+  - `《片名》` 去素材库按标题绑，绑不上记 warning
+  - 结果存 `post.videoPlan`，面板「解析」页签显示镜头表
+- **还没接**：真实配音时长（等 `feat/voice-marks`）、场景级定位、排时间轴、调 ChatCut。
 - 卡片格式见 `docs/chatcut-video-plan.md` 的 §5.4。
 
 ### 页面点击回归
