@@ -446,6 +446,12 @@ export const PAGES = {
 
   '在 ChatCut 里改': 'Edit in ChatCut',
   重新导出: 'Re-export',
+  '跳到 {time}': 'Jump to {time}',
+  成片还没出来: 'No cut yet',
+  '点「在 ChatCut 里剪」出一版；成片会放在这里，点稿子上的时间就能跳过去对画面。': 'Run “Cut in ChatCut” to make one. The cut plays here — click a time in the plan to jump to that moment.',
+  时间按字数估: 'times estimated from length',
+  '还没合成配音，时间是按字数估的，跟成片会有偏差。': 'No voiceover yet, so times are estimated from the text length and may drift from the cut.',
+  '这版成片是改稿前剪的，时间可能对不上，重新导出后再对。': 'This cut was exported before the last re-parse, so its timing may not line up — re-export, then compare.',
   '已在 ChatCut 里打开工程': 'Opened the project in ChatCut',
   '还没有 ChatCut 工程，先点「在 ChatCut 里剪」': 'No ChatCut project yet — run “Cut in ChatCut” first',
 

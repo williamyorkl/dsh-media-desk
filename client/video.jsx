@@ -4,6 +4,7 @@
 import React from 'react'
 import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen, videoPick, videoScenes } from './desk.js'
 import { t } from './i18n.js'
+import { locate, seekVideo } from './seek.js'
 import { Icon } from './ui.jsx'
 
 /** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」这些写法。 */
@@ -228,10 +229,26 @@ const STAGE_LABEL = {
   done: '完成',
 }
 
-/** 解析结果：总览 + 素材清单 + 逐段镜头。 */
+/** 解析结果：左边成片、右边镜头表；点镜头表上的时间，成片跳到那儿。 */
 function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, videos = [], onBind, picks = {}, onScenes, onPick }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
+  const [now, setNow] = React.useState(-1)
+  const player = React.useRef(null)
+  const film = Boolean(render?.file)
+  const busy = Boolean(build && !['done', 'failed'].includes(build.stage))
+  // 播放头在哪一段、哪一镜：亮起来，review 时一眼知道成片走到稿子哪儿了
+  const where = film ? locate(plan.segments, now) : { seg: -1, shot: -1 }
+
+  /** 点时间节点：成片跳到那儿（顺带播起来）；还没成片就只记下位置。 */
+  const jump = (ms) => {
+    if (!Number.isFinite(Number(ms))) return
+    setNow(Math.round(Number(ms)))
+    if (film) seekVideo(player.current, ms)
+  }
+
+  /** 播放器自己动了（播放、拖进度条）：跟着更新高亮。 */
+  const follow = (event) => setNow(Math.round((Number(event.target?.currentTime) || 0) * 1000))
 
   /** 点「场景」：展开这一条素材的镜头缩略图；再点一次收起。 */
   const toggleScenes = async (segment, shot) => {
@@ -252,6 +269,10 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
   }
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
+  // 解析比出片新：成片是按旧稿剪的，时间可能对不上，先提示一声
+  const planAt = Date.parse(plan.at ?? '')
+  const filmAt = Date.parse(render?.at ?? '')
+  const staleFilm = film && Number.isFinite(planAt) && Number.isFinite(filmAt) && planAt > filmAt + 1000
   return (
     <div className="md-video-plan">
       <div className="md-video-plan-head">
@@ -259,10 +280,13 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         <small className={aligned === plan.segments.length ? 'is-ok' : 'is-warn'}>
           {t('{a}/{b} 段对上稿子', { a: aligned, b: plan.segments.length })}
         </small>
+        {plan.timing === 'estimated' ? (
+          <small className="md-video-timing" title={t('还没合成配音，时间是按字数估的，跟成片会有偏差。')}>{t('时间按字数估')}</small>
+        ) : null}
         <span className="md-grow" />
         {stale ? <button type="button" className="md-btn is-small" disabled={parsing} onClick={onParse}>{t('卡片改过了，重新解析')}</button> : null}
-        <button type="button" className="md-btn is-small is-primary" disabled={Boolean(build && !['done', 'failed'].includes(build.stage))} onClick={onBuild}>
-          <Icon name="film" size={12} />{build && !['done', 'failed'].includes(build.stage) ? t('剪着…') : t('在 ChatCut 里剪')}
+        <button type="button" className="md-btn is-small is-primary" disabled={busy} onClick={onBuild}>
+          <Icon name="film" size={12} />{busy ? t('剪着…') : t('在 ChatCut 里剪')}
         </button>
       </div>
 
@@ -276,101 +300,142 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         </div>
       ) : null}
 
-      {render?.file ? (
-        <div className="md-video-result">
-          <video src={`${render.file}?v=${encodeURIComponent(render.at ?? '')}`} controls preload="metadata" />
-          <div className="md-video-result-bar">
-            <small>
-              {t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}
-              {render.quality?.fallback ? ` · ${t('{n} 条素材回退到低清', { n: render.quality.fallback })}` : ''}
-            </small>
-            <span className="md-grow" />
-            <button type="button" className="md-btn is-small" onClick={onOpen}><Icon name="upRight" size={11} />{t('在 ChatCut 里改')}</button>
-            <button type="button" className="md-btn is-small" disabled={Boolean(build && !['done', 'failed'].includes(build.stage))} onClick={onExport}><Icon name="refresh" size={11} />{t('重新导出')}</button>
-          </div>
+      <div className={`md-video-body ${film ? 'has-film' : 'is-empty'}`}>
+        <div className="md-video-stage">
+          {film ? (
+            <div className="md-video-result">
+              <video
+                ref={player}
+                src={`${render.file}?v=${encodeURIComponent(render.at ?? '')}`}
+                controls
+                playsInline
+                preload="metadata"
+                onLoadedMetadata={follow}
+                onTimeUpdate={follow}
+                onSeeked={follow}
+              />
+              <div className="md-video-result-bar">
+                <small>
+                  {t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}
+                  {render.quality?.fallback ? ` · ${t('{n} 条素材回退到低清', { n: render.quality.fallback })}` : ''}
+                </small>
+                <div className="md-video-result-acts">
+                  <button type="button" className="md-btn is-small" onClick={onOpen}><Icon name="upRight" size={11} />{t('在 ChatCut 里改')}</button>
+                  <button type="button" className="md-btn is-small" disabled={busy} onClick={onExport}><Icon name="refresh" size={11} />{t('重新导出')}</button>
+                </div>
+              </div>
+              {staleFilm ? <p className="md-video-stale">{t('这版成片是改稿前剪的，时间可能对不上，重新导出后再对。')}</p> : null}
+            </div>
+          ) : (
+            <div className="md-video-stage-empty">
+              <b>{t('成片还没出来')}</b>
+              <p>{t('点「在 ChatCut 里剪」出一版；成片会放在这里，点稿子上的时间就能跳过去对画面。')}</p>
+            </div>
+          )}
         </div>
-      ) : null}
 
-      {plan.refs.length ? (
-        <div className="md-video-refs">
-          {plan.refs.map(ref => (
-            <label key={ref.title} className={`md-ref-row ${ref.itemId ? 'is-ok' : 'is-missing'}`}>
-              <span className="md-ref-name">《{ref.title}》·{ref.count}</span>
-              <select
-                className="md-ref-pick"
-                value={ref.itemId ?? ''}
-                onChange={event => onBind?.(ref.title, event.target.value)}
+        <div className="md-video-script">
+          {plan.refs.length ? (
+            <div className="md-video-refs">
+              {plan.refs.map(ref => (
+                <label key={ref.title} className={`md-ref-row ${ref.itemId ? 'is-ok' : 'is-missing'}`}>
+                  <span className="md-ref-name">《{ref.title}》·{ref.count}</span>
+                  <select
+                    className="md-ref-pick"
+                    value={ref.itemId ?? ''}
+                    onChange={event => onBind?.(ref.title, event.target.value)}
+                  >
+                    <option value="">{ref.itemId ? t('取消绑定') : t('选择素材…')}</option>
+                    {videos.map(item => (
+                      <option key={item.id} value={item.id}>{String(item.alias || item.title || item.id).slice(0, 30)}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+          ) : null}
+
+          <ol className="md-shot-list">
+            {plan.segments.map((segment, segIndex) => (
+              <li
+                key={segment.no}
+                className={[segment.start === null ? 'is-missing' : '', where.seg === segIndex ? 'is-on' : ''].filter(Boolean).join(' ')}
               >
-                <option value="">{ref.itemId ? t('取消绑定') : t('选择素材…')}</option>
-                {videos.map(item => (
-                  <option key={item.id} value={item.id}>{String(item.alias || item.title || item.id).slice(0, 30)}</option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </div>
-      ) : null}
-
-      <ol className="md-shot-list">
-        {plan.segments.map(segment => (
-          <li key={segment.no} className={segment.start === null ? 'is-missing' : ''}>
-            <header>
-              <time>{clock(segment.startMs)}</time>
-              <b>{t('片段 {no}｜{title}', { no: segment.no, title: segment.title })}</b>
-              <small>{t('{n} 镜', { n: segment.shots.length })}</small>
-            </header>
-            <ul>
-              {segment.shots.map((shot, index) => {
-                const key = `${segment.no}-${shot.index}`
-                const pick = picks[key]
-                const open = sceneFor === key
-                const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
-                return (
-                  <li key={index}>
-                    <time>{clock(shot.atMs)}</time>
-                    <span>
-                      {shot.material ? <em>《{shot.material}》</em> : null}
-                      {shot.text}
-                    </span>
-                    {shot.effect ? <small>{shot.effect}</small> : null}
-                    {shot.materialItemId ? (
-                      <button type="button" className={`md-shot-scene ${pick !== undefined ? 'is-on' : ''}`} onClick={() => toggleScenes(segment, shot)}>
-                        {pick !== undefined ? t('从 {time} 起', { time: clock(pick * 1000) }) : t('场景')}
-                      </button>
-                    ) : null}
-                    {open ? (
-                      <div className="md-scene-strip">
-                        {!scenes ? <span className="md-scene-loading">{t('切镜头中…')}</span> : null}
-                        {scenes?.length ? scenes.map((scene, i) => (
-                          <button
-                            type="button"
-                            key={i}
-                            className={pick !== undefined && Math.abs(pick - scene.t) < 0.2 ? 'is-on' : ''}
-                            title={t('从 {time} 起', { time: clock(scene.t * 1000) })}
-                            onClick={() => onPick?.(key, scene.t)}
-                          >
-                            {scene.thumb ? <img src={scene.thumb} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
-                            <small>{clock(scene.t * 1000)}</small>
+                <header>
+                  <button
+                    type="button"
+                    className="md-shot-head"
+                    disabled={!film}
+                    title={film ? t('跳到 {time}', { time: clock(segment.startMs) }) : t('成片还没出来')}
+                    onClick={() => jump(segment.startMs)}
+                  >
+                    <time>{clock(segment.startMs)}</time>
+                    <b>{t('片段 {no}｜{title}', { no: segment.no, title: segment.title })}</b>
+                    <small>{t('{n} 镜', { n: segment.shots.length })}</small>
+                  </button>
+                </header>
+                <ul>
+                  {segment.shots.map((shot, index) => {
+                    const key = `${segment.no}-${shot.index}`
+                    const pick = picks[key]
+                    const open = sceneFor === key
+                    const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
+                    return (
+                      <li key={index} className={where.seg === segIndex && where.shot === index ? 'is-on' : ''}>
+                        <button
+                          type="button"
+                          className="md-shot-time"
+                          disabled={!film}
+                          title={film ? t('跳到 {time}', { time: clock(shot.atMs) }) : t('成片还没出来')}
+                          onClick={() => jump(shot.atMs)}
+                        >
+                          {clock(shot.atMs)}
+                        </button>
+                        <span>
+                          {shot.material ? <em>《{shot.material}》</em> : null}
+                          {shot.text}
+                        </span>
+                        {shot.effect ? <small>{shot.effect}</small> : null}
+                        {shot.materialItemId ? (
+                          <button type="button" className={`md-shot-scene ${pick !== undefined ? 'is-on' : ''}`} onClick={() => toggleScenes(segment, shot)}>
+                            {pick !== undefined ? t('从 {time} 起', { time: clock(pick * 1000) }) : t('场景')}
                           </button>
-                        )) : null}
-                        {scenes?.length ? <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button> : null}
-                      </div>
-                    ) : null}
-                  </li>
-                )
-              })}
-            </ul>
-          </li>
-        ))}
-      </ol>
+                        ) : null}
+                        {open ? (
+                          <div className="md-scene-strip">
+                            {!scenes ? <span className="md-scene-loading">{t('切镜头中…')}</span> : null}
+                            {scenes?.length ? scenes.map((scene, i) => (
+                              <button
+                                type="button"
+                                key={i}
+                                className={pick !== undefined && Math.abs(pick - scene.t) < 0.2 ? 'is-on' : ''}
+                                title={t('从 {time} 起', { time: clock(scene.t * 1000) })}
+                                onClick={() => onPick?.(key, scene.t)}
+                              >
+                                {scene.thumb ? <img src={scene.thumb} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
+                                <small>{clock(scene.t * 1000)}</small>
+                              </button>
+                            )) : null}
+                            {scenes?.length ? <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button> : null}
+                          </div>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ol>
 
-      {plan.warnings.length ? (
-        <div className="md-video-warn">
-          <b>{t('{n} 条要处理', { n: plan.warnings.length })}</b>
-          <ul>{plan.warnings.slice(0, 8).map((text, index) => <li key={index}>{text}</li>)}</ul>
+          {plan.warnings.length ? (
+            <div className="md-video-warn">
+              <b>{t('{n} 条要处理', { n: plan.warnings.length })}</b>
+              <ul>{plan.warnings.slice(0, 8).map((text, index) => <li key={index}>{text}</li>)}</ul>
+            </div>
+          ) : null}
+          {missing.length ? <p className="md-video-hint">{t('缺的素材先去「素材」里收藏，标题带上片名（比如“教父”），解析就能自动绑上。')}</p> : null}
         </div>
-      ) : null}
-      {missing.length ? <p className="md-video-hint">{t('缺的素材先去「素材」里收藏，标题带上片名（比如“教父”），解析就能自动绑上。')}</p> : null}
+      </div>
     </div>
   )
 }

@@ -177,6 +177,8 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-duration.is-long .md-duration-line { color: var(--dur-warn); }
 .md-duration.is-short .md-duration-line { color: var(--dur-warn); }
 .md-post-tiprow { flex: none; display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+/* 侧栏变宽后草稿区可能很窄：提示语要能换行，别撑出去盖在侧栏底下 */
+.md-post-tiprow > .md-post-tip { flex: 1 1 auto; min-width: 0; }
 .md-post-tiprow .md-post-tip { margin: 0; }
 .md-draft-size { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; color: var(--ink3); font-size: 11px; }
 .md-draft-size button { width: 24px; height: 22px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink2); font-size: 11px; cursor: pointer; }
@@ -1405,7 +1407,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-pool-chip.is-on { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
 
 /* 视频稿：右侧栏贴 ChatCut 的剪辑执行卡 */
-.md-post-side.is-video { width: 460px; }
+.md-post-side.is-video { width: min(64%, 880px, calc(100% - 340px)); }
 .md-post-side.is-video > *:not(.md-video-panel) { display: none; }
 .md-video-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .md-video-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: .5px solid var(--line); }
@@ -1425,7 +1427,15 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-video-tabs button.is-on { background: var(--hover); color: var(--ink); }
 .md-video-tabs button:disabled { opacity: .45; cursor: default; }
 .md-video-tabs b { margin-left: 5px; font-weight: 500; opacity: .55; }
-.md-video-plan { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.md-video-plan { flex: 1; min-height: 0; overflow: hidden; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 9px; }
+/* 视频稿：左边成片、右边镜头表。成片不动，镜头单独滚。 */
+.md-video-body { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(232px, 32%, 330px) minmax(0, 1fr); gap: 10px; }
+.md-video-stage { min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.md-video-script { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 9px; padding-right: 2px; }
+.md-video-stage-empty { display: flex; flex-direction: column; gap: 5px; padding: 14px 12px; border-radius: 10px; border: .5px dashed color-mix(in srgb, var(--ink) 16%, transparent); background: color-mix(in srgb, var(--ink) 2%, transparent); }
+.md-video-stage-empty b { font-size: 12.5px; color: var(--ink2); }
+.md-video-stage-empty p { margin: 0; color: var(--ink3); font-size: 11.5px; line-height: 17px; }
+.md-video-timing { padding: 1px 6px; border-radius: 999px; corner-shape: round; background: color-mix(in srgb, #d39a2c 13%, transparent); color: #b9821f; font-size: 10.5px !important; cursor: help; }
 .md-video-plan-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .md-video-plan-head b { font-size: 12.5px; }
 .md-video-plan-head small { font-size: 11.5px; color: var(--ink3); }
@@ -1439,12 +1449,25 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-shot-list > li { border-left: 2px solid color-mix(in srgb, var(--ink) 10%, transparent); padding-left: 9px; }
 .md-shot-list > li.is-missing { border-left-color: #d39a2c; }
 .md-shot-list > li > header { display: flex; align-items: baseline; gap: 6px; }
+.md-shot-head { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; padding: 0; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.md-shot-head:disabled { cursor: default; }
+.md-shot-head:not(:disabled):hover b { color: var(--primary); }
+.md-shot-head:not(:disabled):hover time { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
 .md-shot-list > li > header time { color: var(--ink3); font-size: 11px; font-variant-numeric: tabular-nums; }
 .md-shot-list > li > header b { font-size: 12.5px; font-weight: 600; }
 .md-shot-list > li > header small { color: var(--ink3); font-size: 11px; }
 .md-shot-list ul { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
 .md-shot-list ul li { display: flex; gap: 6px; font-size: 12px; line-height: 18px; color: var(--ink2); }
 .md-shot-list ul li time { flex: none; color: var(--ink3); font-size: 11px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.md-shot-list > li > header time { padding: 0 4px; border-radius: 4px; }
+.md-shot-time { flex: none; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 4px; background: none; color: var(--ink3); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.md-shot-time:disabled { cursor: default; }
+.md-shot-time:not(:disabled):hover { background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary); }
+/* 播放头所在的段/镜：留一道底色，别跟选中态抢 */
+.md-shot-list > li.is-on { border-left-color: color-mix(in srgb, var(--primary) 62%, transparent); }
+.md-shot-list > li.is-on > header b { color: var(--primary); }
+.md-shot-list ul li.is-on { border-radius: 5px; background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.md-shot-list ul li.is-on .md-shot-time { color: var(--primary); }
 .md-shot-list ul li span { min-width: 0; }
 .md-shot-list ul li em { font-style: normal; color: var(--primary); margin-right: 3px; }
 .md-shot-list ul li small { flex: none; color: #8a5fe0; font-size: 11px; }
@@ -1470,7 +1493,9 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-ref-name { flex: none; font-size: 11.5px; color: var(--ink2); }
 .md-ref-row.is-ok .md-ref-name { color: var(--primary); }
 .md-ref-pick { flex: 1; min-width: 0; height: 24px; border: 0; border-radius: 5px; background: var(--card); color: var(--ink2); font-size: 11.5px; padding: 0 6px; }
-.md-video-result-bar { display: flex; align-items: center; gap: 6px; }
+.md-video-result-bar { display: flex; flex-direction: column; gap: 5px; }
+.md-video-result-acts { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+.md-video-stale { margin: 0; padding: 5px 7px; border-radius: 7px; background: color-mix(in srgb, #d39a2c 12%, transparent); color: #b9821f; font-size: 11px; line-height: 16px; }
 
 /* 视频稿：单镜头的场景起点 */
 .md-shot-list ul li { flex-wrap: wrap; }
