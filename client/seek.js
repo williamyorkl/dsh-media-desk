@@ -53,3 +53,21 @@ export function locate(segments, nowMs) {
   }
   return { seg, shot }
 }
+
+/**
+ * 跳没跳过去：桌面端旧链路上播放器拿不到可定位的范围，currentTime 会被夹回 0。
+ * 只在「确实该跳到 target、而当前位置离它很远」时报警，跳片尾之类不算。
+ * @param {{current: number, target: number, seekableEnd: number, duration: number}} state - 播放器现状。
+ * @returns {boolean} 是否像是没跳成功。
+ */
+export function jumpStuck({ current, target, seekableEnd, duration }) {
+  const now = Number(current)
+  const want = Number(target)
+  if (!Number.isFinite(now) || !Number.isFinite(want)) return false
+  const total = Number(duration)
+  // 目标本来就贴着结尾（成片比稿子短）时跳过不怪播放器
+  if (Number.isFinite(total) && total > 0 && want > total - 1) return false
+  const end = Number(seekableEnd)
+  const reach = Number.isFinite(end) && end > 0 ? end : 0
+  return want > 1 && reach + 1 < want && Math.abs(now - want) > 2
+}
