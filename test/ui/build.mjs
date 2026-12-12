@@ -34,6 +34,7 @@ async function page(entry, outfile, label) {
 
 await page('./harness.jsx', './out/harness.js', 'test/ui/out/harness.js')
 await page('./harness-video.jsx', './out/harness-video.js', 'test/ui/out/harness-video.js')
+await page('./harness-home.jsx', './out/harness-home.js', 'test/ui/out/harness-home.js')
 
 // 成片：240×426 九比十六，画面里带时间码，跳完截图能直接看出跳到了哪儿。
 // 用 WebM/VP9：headless Chrome 一定解得开（H.264 要看机器装没装解码器）。
