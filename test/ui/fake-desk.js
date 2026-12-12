@@ -2,6 +2,7 @@
 // 只用于 test/ui 的点击回归，不进生产包（esbuild 用 plugin 把 ./desk.js 指到这里）。
 import React from 'react'
 import { buildVideoPlan } from '../../src/video-card.js'
+import { mediaUrl } from '../../client/media.js'
 
 let snapshot = {
   state: { posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {} },
@@ -28,6 +29,11 @@ export function useDesk(selector) {
 export function seed(init) { snapshot = { ...snapshot, ...init }; notify() }
 
 export async function loadDesk() { return snapshot }
+
+/** 回归页是 file://，没有桌面端令牌：媒体就用相对地址（和浏览器里一样）。 */
+export function mediaSrc(file, version) {
+  return mediaUrl(file, snapshot.media ?? null, { protocol: 'file:', version })
+}
 export function toast() {}
 export function openItem() {}
 export function closeItem() { setDesk({ focusId: null }) }

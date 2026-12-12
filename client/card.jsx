@@ -1,6 +1,6 @@
 // 灵感卡片：散落、瀑布流复用同一张卡。
 import React from 'react'
-import { setDesk } from './desk.js'
+import { mediaSrc, setDesk } from './desk.js'
 import { t } from './i18n.js'
 import { TagChips } from './tags.jsx'
 import { Icon } from './ui.jsx'
@@ -20,7 +20,7 @@ export function Media({ item, autoPlay = false, controls = false, onFirstFrame }
   }, [autoPlay, item.kind])
   // 封面优先级：剪藏的视频首帧 → 剪藏的第一张图 → 条目自带封面
   const clipCover = item.clip?.video?.poster || item.clip?.images?.[0]?.src || null
-  const src = item.kind === 'video' ? item.media?.src : (clipCover || item.media?.src)
+  const src = item.kind === 'video' ? mediaSrc(item.media?.src) : mediaSrc(clipCover || item.media?.src)
   if (!src || broken) return <div className="md-media-fallback"><span>{item.title.slice(0, 1)}</span></div>
   const ratio = item.media?.w && item.media?.h ? { aspectRatio: `${item.media.w} / ${item.media.h}` } : undefined
   if (item.kind === 'video') {

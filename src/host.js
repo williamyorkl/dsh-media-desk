@@ -25,6 +25,7 @@ import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js
 import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { buildVideoPlan } from './video-card.js'
+import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
@@ -46,6 +47,9 @@ import { createVersionCheck } from './version.js'
 const ASSETS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets')
 const MAX_JSON = 4_000_000
 const MAX_UPLOAD = 250_000_000
+// 桌面端页面用 ?t= 令牌直接取媒体文件（相对地址会被 dsh-app:// 转发成不可拖动的流）
+const mediaToken = createMediaToken()
+
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
 // 上传只收图片和视频：音频（.mp3/.wav）是口播功能自己产生的，不让用户上传，免得 kind 判错
 const UPLOAD_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'])
@@ -1372,7 +1376,7 @@ async function route(ctx, store, desk, req, res) {
           return draft
         }, { undoable: false })
       }
-      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED, voiceVariant(voiceConf(await desk.settings.read()))), model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
+      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED, voiceVariant(voiceConf(await desk.settings.read()))), media: { base: mediaToken.base(req), token: mediaToken.token }, model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
     }
     if (path === 'production') {
       const id = url.searchParams.get('id') ?? ''
@@ -1863,7 +1867,8 @@ export default {
       path: '/media-desk',
       handler: async (req, res) => {
         try {
-          const rejection = requestRejection(ctx, req)
+          const url = new URL(req.url || '/', 'http://local')
+          const rejection = mediaToken.allows(req, url) ? null : requestRejection(ctx, req)
           if (rejection) {
             json(res, rejection, { error: tr('未授权') })
             return

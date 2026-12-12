@@ -1,6 +1,6 @@
 // 写稿页右侧的「参考项目素材」：AI 从同项目素材里挑出能引用的原句和时间点。
 import React from 'react'
-import { referenceItem } from './desk.js'
+import { mediaSrc, referenceItem } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
@@ -76,7 +76,7 @@ export function ReferencePanel({ item, onClose }) {
       </div>
 
       {player?.src ? (
-        <video ref={videoRef} className="md-ref-video" src={player.src} poster={player.poster || undefined} controls playsInline preload="metadata" />
+        <video ref={videoRef} className="md-ref-video" src={mediaSrc(player.src)} poster={player.poster || undefined} controls playsInline preload="metadata" />
       ) : null}
 
       <footer className="md-ref-foot">
