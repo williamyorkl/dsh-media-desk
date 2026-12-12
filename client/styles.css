@@ -177,6 +177,8 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-duration.is-long .md-duration-line { color: var(--dur-warn); }
 .md-duration.is-short .md-duration-line { color: var(--dur-warn); }
 .md-post-tiprow { flex: none; display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+/* 侧栏变宽后草稿区可能很窄：提示语要能换行，别撑出去盖在侧栏底下 */
+.md-post-tiprow > .md-post-tip { flex: 1 1 auto; min-width: 0; }
 .md-post-tiprow .md-post-tip { margin: 0; }
 .md-draft-size { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; color: var(--ink3); font-size: 11px; }
 .md-draft-size button { width: 24px; height: 22px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink2); font-size: 11px; cursor: pointer; }
@@ -1405,7 +1407,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-pool-chip.is-on { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
 
 /* 视频稿：右侧栏贴 ChatCut 的剪辑执行卡 */
-.md-post-side.is-video { width: min(64%, 880px); }
+.md-post-side.is-video { width: min(64%, 880px, calc(100% - 340px)); }
 .md-post-side.is-video > *:not(.md-video-panel) { display: none; }
 .md-video-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .md-video-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: .5px solid var(--line); }
@@ -1493,6 +1495,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-ref-pick { flex: 1; min-width: 0; height: 24px; border: 0; border-radius: 5px; background: var(--card); color: var(--ink2); font-size: 11.5px; padding: 0 6px; }
 .md-video-result-bar { display: flex; flex-direction: column; gap: 5px; }
 .md-video-result-acts { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+.md-video-stale { margin: 0; padding: 5px 7px; border-radius: 7px; background: color-mix(in srgb, #d39a2c 12%, transparent); color: #b9821f; font-size: 11px; line-height: 16px; }
 
 /* 视频稿：单镜头的场景起点 */
 .md-shot-list ul li { flex-wrap: wrap; }

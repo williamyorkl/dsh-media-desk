@@ -218,11 +218,26 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 卡片里同一段后面的镜头没写片名时，继承前面那条（「使用《教父》——A；念到 X 时，B」里的 B 也是教父）。
 - 同一段里几个镜头落在同一时刻时，`spreadShots` 把它们摊开，否则成片里会是一串 0.5 秒闪。
 
+### 成片 review（成片和镜头表左右分栏，点时间跳转）
+
+- 面板宽度从固定 460 改成 `min(64%, 880px, calc(100% - 340px))`：草稿区至少留 340。
+- 列宽：左边成片 `clamp(232px, 32%, 330px)`，右边镜头表吃掉剩下的宽度；成片不动，镜头表自己滚。
+- 点时间跳转在 `client/seek.js`：`seekVideo` 处理「元数据没到先等、超长贴到结尾前、
+  播放器报错不冒泡」，`locate` 算播放头落在第几段第几镜（`onTimeUpdate` 一直跟着）。
+- 每段标题（`.md-shot-head`）和每一镜的时间（`.md-shot-time`）都是按钮；没成片时 `disabled`，
+  点了只记位置不崩。点完就 `play()`，review 时一下就能看到那段画面。
+- 表头三处提示，防止「时间对不上以为剪错了」：
+  `时间按字数估`（还没配音，时间按字数估）、`这版成片是改稿前剪的`（`plan.at` 比 `render.at` 新）、
+  `N 条素材回退到低清`（构建里用原片/回退的数量）。
+
 ### 页面点击回归
 
-`npm run ui-test`：把真的 `PostView` 挂到一个静态页（`test/ui/`，`./desk.js` 换成
-`fake-desk.js`），用本机 CDP（默认 9222）真的点，断言「片源增删不影响参考」。
-需要先有一个带调试端口的 Chrome（见 `browser-cdp` skill）；没有就跳过，不挡 `npm test`。
+`npm run ui-test` 跑两个页面，都用本机 CDP（默认 9222），需要先有带调试端口的 Chrome
+（见 `browser-cdp` skill）；没有就跳过，不挡 `npm test`：
+
+- `test/ui/harness.html`：参考/片源增删互不影响。
+- `test/ui/harness-video.html`：成片和镜头表并排、点时间真的跳（断言 `video.currentTime`）、
+  播放头高亮；成片用 `ffmpeg` 生成的 14 秒测试图 `out/sample.webm`（带时间码，截图能看出跳了几秒）。
 
 ## 构建与装到本地 DSH
 

@@ -269,6 +269,10 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
   }
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
+  // 解析比出片新：成片是按旧稿剪的，时间可能对不上，先提示一声
+  const planAt = Date.parse(plan.at ?? '')
+  const filmAt = Date.parse(render?.at ?? '')
+  const staleFilm = film && Number.isFinite(planAt) && Number.isFinite(filmAt) && planAt > filmAt + 1000
   return (
     <div className="md-video-plan">
       <div className="md-video-plan-head">
@@ -320,6 +324,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                   <button type="button" className="md-btn is-small" disabled={busy} onClick={onExport}><Icon name="refresh" size={11} />{t('重新导出')}</button>
                 </div>
               </div>
+              {staleFilm ? <p className="md-video-stale">{t('这版成片是改稿前剪的，时间可能对不上，重新导出后再对。')}</p> : null}
             </div>
           ) : (
             <div className="md-video-stage-empty">
