@@ -452,6 +452,7 @@ export const PAGES = {
   时间按字数估: 'times estimated from length',
   '还没合成配音，时间是按字数估的，跟成片会有偏差。': 'No voiceover yet, so times are estimated from the text length and may drift from the cut.',
   '这版成片是改稿前剪的，时间可能对不上，重新导出后再对。': 'This cut was exported before the last re-parse, so its timing may not line up — re-export, then compare.',
+  '这条成片在当前页面跳不动（播放器拿不到可定位的进度），刷新一次页面再试。': 'This cut cannot be scrubbed on this page (the player sees no seekable range) — reload the page and try again.',
   '已在 ChatCut 里打开工程': 'Opened the project in ChatCut',
   '还没有 ChatCut 工程，先点「在 ChatCut 里剪」': 'No ChatCut project yet — run “Cut in ChatCut” first',
 

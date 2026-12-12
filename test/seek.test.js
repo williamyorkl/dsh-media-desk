@@ -1,7 +1,7 @@
 // 点稿子上的时间 → 成片跳到对应位置：跳的规则和「播放头现在在哪一段」都单独测。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { locate, seekVideo } from '../client/seek.js'
+import { jumpStuck, locate, seekVideo } from '../client/seek.js'
 
 /** 假播放器：只需要 readyState / duration / currentTime / play / addEventListener。 */
 function fakeVideo({ readyState = 1, duration = 10, fail = false } = {}) {
@@ -88,4 +88,18 @@ test('locate：空表、坏时间都返回 -1', () => {
   assert.deepEqual(locate(null, 1000), { seg: -1, shot: -1 })
   assert.deepEqual(locate([{ startMs: 0, shots: [] }], Number.NaN), { seg: -1, shot: -1 })
   assert.deepEqual(locate([{ startMs: 0 }], 10), { seg: 0, shot: -1 })
+})
+
+test('jumpStuck：跳过去了不算，被夹回去才算', () => {
+  const base = { target: 60, duration: 326.8, seekableEnd: 326.8 }
+  assert.equal(jumpStuck({ ...base, current: 60.4 }), false)
+  assert.equal(jumpStuck({ ...base, current: 61.8 }), false)
+  // 桌面端旧链路：seekable 只有 [0,0]，currentTime 被夹回 0
+  assert.equal(jumpStuck({ current: 0.3, target: 60, seekableEnd: 0, duration: 326.8 }), true)
+  assert.equal(jumpStuck({ current: 1.4, target: 154, seekableEnd: 0, duration: 326.8 }), true)
+  // 目标贴着结尾（成片比稿子短）不怪播放器
+  assert.equal(jumpStuck({ current: 320, target: 400, seekableEnd: 326.8, duration: 326.8 }), false)
+  // 时长还没读出来时不乱报
+  assert.equal(jumpStuck({ current: 0, target: 60, seekableEnd: 326.8, duration: Number.NaN }), false)
+  assert.equal(jumpStuck({ current: Number.NaN, target: 60, seekableEnd: 0, duration: 326.8 }), false)
 })

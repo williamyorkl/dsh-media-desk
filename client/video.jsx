@@ -4,7 +4,7 @@
 import React from 'react'
 import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen, videoPick, videoScenes } from './desk.js'
 import { t } from './i18n.js'
-import { locate, seekVideo } from './seek.js'
+import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon } from './ui.jsx'
 
 /** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」这些写法。 */
@@ -234,7 +234,9 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
   const [now, setNow] = React.useState(-1)
+  const [stuck, setStuck] = React.useState(false)
   const player = React.useRef(null)
+  const wanted = React.useRef(-1)
   const film = Boolean(render?.file)
   const busy = Boolean(build && !['done', 'failed'].includes(build.stage))
   // 播放头在哪一段、哪一镜：亮起来，review 时一眼知道成片走到稿子哪儿了
@@ -244,11 +246,23 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
   const jump = (ms) => {
     if (!Number.isFinite(Number(ms))) return
     setNow(Math.round(Number(ms)))
-    if (film) seekVideo(player.current, ms)
+    if (!film) return
+    wanted.current = Number(ms) / 1000
+    setStuck(false)
+    seekVideo(player.current, ms)
   }
 
-  /** 播放器自己动了（播放、拖进度条）：跟着更新高亮。 */
-  const follow = (event) => setNow(Math.round((Number(event.target?.currentTime) || 0) * 1000))
+  /** 播放器自己动了（播放、拖进度条）：跟着更新高亮，并检查这次跳转到底成没成。 */
+  const follow = (event) => {
+    const video = event.target
+    const current = Number(video?.currentTime) || 0
+    setNow(Math.round(current * 1000))
+    if (!film || wanted.current < 0) return
+    const end = video.seekable?.length ? video.seekable.end(video.seekable.length - 1) : 0
+    const bad = jumpStuck({ current, target: wanted.current, seekableEnd: end, duration: video.duration })
+    setStuck(bad)
+    if (!bad) wanted.current = -1
+  }
 
   /** 点「场景」：展开这一条素材的镜头缩略图；再点一次收起。 */
   const toggleScenes = async (segment, shot) => {
@@ -324,6 +338,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                   <button type="button" className="md-btn is-small" disabled={busy} onClick={onExport}><Icon name="refresh" size={11} />{t('重新导出')}</button>
                 </div>
               </div>
+              {stuck ? <p className="md-video-stale">{t('这条成片在当前页面跳不动（播放器拿不到可定位的进度），刷新一次页面再试。')}</p> : null}
               {staleFilm ? <p className="md-video-stale">{t('这版成片是改稿前剪的，时间可能对不上，重新导出后再对。')}</p> : null}
             </div>
           ) : (
