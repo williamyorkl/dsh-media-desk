@@ -453,4 +453,6 @@ export const PAGES = {
   '从 {time} 起': 'from {time}',
   从头: 'Start',
   '切镜头中…': 'Finding scenes…',
+
+  '{n} 条素材回退到低清': '{n} clips fell back to low resolution',
 }

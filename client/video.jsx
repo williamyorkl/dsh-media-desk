@@ -280,7 +280,10 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         <div className="md-video-result">
           <video src={`${render.file}?v=${encodeURIComponent(render.at ?? '')}`} controls preload="metadata" />
           <div className="md-video-result-bar">
-            <small>{t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}</small>
+            <small>
+              {t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}
+              {render.quality?.fallback ? ` · ${t('{n} 条素材回退到低清', { n: render.quality.fallback })}` : ''}
+            </small>
             <span className="md-grow" />
             <button type="button" className="md-btn is-small" onClick={onOpen}><Icon name="upRight" size={11} />{t('在 ChatCut 里改')}</button>
             <button type="button" className="md-btn is-small" disabled={Boolean(build && !['done', 'failed'].includes(build.stage))} onClick={onExport}><Icon name="refresh" size={11} />{t('重新导出')}</button>

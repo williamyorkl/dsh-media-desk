@@ -198,6 +198,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         let local = ''
         // 原片从第几秒开始（整条下载是 0，分段下载是区间起点）
         let baseMs = 0
+        let fromOriginal = false
         // 先用原片（导入时那份是压缩过的，做成片会糊）
         if (highQuality && item?.clip?.sourceUrl) {
           const url = item.clip.sourceUrl
@@ -209,9 +210,11 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
           if (sourceCache.has(key)) {
             local = sourceCache.get(key).path
             baseMs = sourceCache.get(key).baseMs
+            fromOriginal = true
           } else if (existsSync(cachePath)) {
             local = cachePath
             baseMs = section ? section.start * 1000 : 0
+            fromOriginal = true
             sourceCache.set(key, { path: local, baseMs })
           } else {
             const sub = join(dir, `src-${itemId}`)
@@ -220,6 +223,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
               local = await downloadOriginal(url, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920, section })
               if (local) {
                 baseMs = section ? section.start * 1000 : 0
+                fromOriginal = true
                 sourceCache.set(key, { path: local, baseMs })
                 await copyFile(local, cachePath).catch(() => {})
               }
@@ -258,7 +262,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         const pushed = await client.call('push_asset', { projectId, filePath: pushFile, skipTranscription: true, name: String(item?.alias || item?.title || '素材').slice(0, 40) })
         const assetId = pushed.results?.[0]?.assetId
         if (!assetId) continue
-        assets.set(itemId, { assetId, durationMs: await probeMs(pushFile), windowStartMs: windowStart })
+        assets.set(itemId, { assetId, durationMs: await probeMs(pushFile), windowStartMs: windowStart, fromOriginal })
       } catch (err) {
         stage('assets', `素材跳过：${err.message}`)
       }
@@ -366,7 +370,13 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
 
     stage('export', '导出成片')
     const { outputPath } = await exportProject(client, projectId)
-    return { projectId, timelineId, outputPath, voiceFrames, shotCount: adds.length, captionCount: cards.length }
+    // 有多少条用了原片、多少条退回七牛低清：成片出来时明确告诉用户
+    const quality = { original: 0, fallback: 0 }
+    for (const asset of assets.values()) {
+      if (asset.fromOriginal) quality.original += 1
+      else quality.fallback += 1
+    }
+    return { projectId, timelineId, outputPath, voiceFrames, shotCount: adds.length, captionCount: cards.length, quality }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})
   }
