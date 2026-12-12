@@ -2,7 +2,7 @@
 // 「解析」是纯本地拆卡：片段对到稿子的字符区间、按字数估时间、拆镜头、绑定素材。
 // 排时间轴、调 ChatCut 还在后面的步骤。
 import React from 'react'
-import { loadDesk, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen, videoPick, videoScenes } from './desk.js'
+import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen, videoPick, videoScenes } from './desk.js'
 import { t } from './i18n.js'
 import { locate, seekVideo } from './seek.js'
 import { Icon } from './ui.jsx'
@@ -306,7 +306,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
             <div className="md-video-result">
               <video
                 ref={player}
-                src={`${render.file}?v=${encodeURIComponent(render.at ?? '')}`}
+                src={mediaSrc(render.file, render.at)}
                 controls
                 playsInline
                 preload="metadata"

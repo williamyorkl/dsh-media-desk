@@ -230,6 +230,23 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
   `时间按字数估`（还没配音，时间按字数估）、`这版成片是改稿前剪的`（`plan.at` 比 `render.at` 新）、
   `N 条素材回退到低清`（构建里用原片/回退的数量）。
 
+### 桌面端（dsh-app://）里媒体拖不动
+
+DSH 桌面把页面跑在 `dsh-app://app/`，除静态资源外的请求都由主进程转发给宿主。
+转发出来的响应没有 `content-length`，Chromium 当它是「不定长的流」：
+`video.seekable` 只有 `[0,0]`，于是**点时间只能从头播、拖进度条也拖不动**（浏览器里正常）。
+
+修法：宿主每次启动发一把媒体令牌（`src/media-token.js`），`/state` 返回 `media.base` 和
+`media.token`；客户端 `mediaSrc()`（`client/media.js`）在非 http(s) 页面里把
+`media-desk/files/x.mp4` 换成 `http://127.0.0.1:<port>/media-desk/files/x.mp4?t=<token>`，
+直连宿主、绕开转发。带对令牌的 `GET/HEAD /media-desk/files/*` 跳过宿主鉴权（页面跨站带不上
+SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地址，URL 里不会多出令牌。
+
+验证方式（需要桌面壳时才测）：把 `/Applications/DeepSeek Harness.app` 克隆一份、带上
+`--remote-debugging-port=<port> --user-data-dir=/tmp/...` 启动（Electron 的
+`ELECTRON_RUN_AS_NODE` 要 unset），CDP 连上去后读 `video.seekable` 和点时间后的
+`currentTime`；`seekable` 应该是 `[[0, 总时长]]`。
+
 ### 页面点击回归
 
 `npm run ui-test` 跑两个页面，都用本机 CDP（默认 9222），需要先有带调试端口的 Chrome

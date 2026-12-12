@@ -1,7 +1,7 @@
 // 灵感原内容 + 深度拆解：上面是原帖，下面是「观点 → 知识点 → 可写什么」的扩散。
 import React from 'react'
 import GridLayout from 'react-grid-layout'
-import { analyzeItem, assignProjects, dispatchOps, fetchClip, loadDesk, ocrItem, saveLayout, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
+import { analyzeItem, assignProjects, dispatchOps, fetchClip, loadDesk, mediaSrc, ocrItem, saveLayout, setDesk, startClip, toast, transcribeItem, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { LAYOUT_DEFAULTS, PORTRAIT_RATIO, layoutProfileOf, normalizeClipGrid } from '../src/layout.js'
 import { joinOcrLines } from '../src/ocr-text.js'
@@ -76,7 +76,7 @@ function Media({ clip, running, failed, videoRef, onRetry, onOpenImage }) {
       </article>
     )
   }
-  if (clip?.video) return <video ref={videoRef} src={clip.video.src} poster={clip.video.poster} controls playsInline preload="metadata" />
+  if (clip?.video) return <video ref={videoRef} src={mediaSrc(clip.video.src)} poster={clip.video.poster} controls playsInline preload="metadata" />
   // 还没拿到素材：先用一整块骨架按住位置
   if (running || !clip) return <Skeleton block label={t('正在下载原视频…')} />
   // 图文笔记：所有图片按框排成网格，一张不落，也不放大到溢出

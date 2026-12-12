@@ -3,11 +3,7 @@
 // 这里的「段」是工作台口径：口播稿里的一个非空行。每段一条独立音频，
 // 段尾停顿只是数字（pause），改它不用重新推理。
 import React from 'react'
-import {
-  saveSettings, setDesk, toast, useDesk,
-  voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSay, voiceSave, voiceScript,
-  voiceScriptState, voiceStatusInfo, voiceWhole, voiceWholeExport,
-} from './desk.js'
+import { mediaSrc, saveSettings, setDesk, toast, useDesk, voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSave, voiceSay, voiceScript, voiceScriptState, voiceStatusInfo, voiceWhole, voiceWholeExport } from './desk.js'
 import { t } from './i18n.js'
 import { Dialog, Icon, Segmented } from './ui.jsx'
 import { QWEN_VOICES, QWEN_VOICE_GROUPS } from './qwen-voices.js'
@@ -210,7 +206,7 @@ export function VoicePanel({ post }) {
   const playFile = (file, paraId) => new Promise((resolve, reject) => {
     const audio = ensureAudio()
     audio.dataset.para = paraId || ''
-    audio.src = `${FILE_BASE}${file}`
+    audio.src = mediaSrc(`${FILE_BASE}${file}`)
     const cleanup = () => {
       audio.removeEventListener('ended', onEnd)
       audio.removeEventListener('pause', onEnd)

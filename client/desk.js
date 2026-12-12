@@ -2,11 +2,12 @@
 import React from 'react'
 import { coverDataUrl } from './cover.js'
 import { lang, plural, setLanguagePreference, t } from './i18n.js'
+import { mediaUrl } from './media.js'
 
 const BASE = 'media-desk/'
 
 let snapshot = {
-  state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null,
+  state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null, media: null,
   view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
   railCollapsed: {}, lightbox: null, live: {}, settings: null, settingsOpen: false, layoutOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
@@ -56,10 +57,21 @@ export async function loadDesk() {
     const settings = await request('settings')
     setLanguagePreference(settings.language)
     const data = await request('state')
-    setDesk({ settings, state: data.state, model: data.model, modelOk: data.modelOk, modelError: data.modelError, canUndo: data.canUndo, error: null })
+    setDesk({ settings, state: data.state, media: data.media ?? null, model: data.model, modelOk: data.modelOk, modelError: data.modelError, canUndo: data.canUndo, error: null })
   } catch (err) {
     setDesk({ error: err.message })
   }
+}
+
+/**
+ * 播放器地址：桌面端换成宿主绝对地址 + 令牌，浏览器里还是相对地址。
+ * @param {string} file - media-desk/files/... 或外部地址。
+ * @param {string} [version] - 缓存参数，一般是渲染/生成时间。
+ * @returns {string} <video>/<audio>/<img> 的 src。
+ */
+export function mediaSrc(file, version) {
+  const protocol = typeof location === 'undefined' ? 'http:' : location.protocol
+  return mediaUrl(file, snapshot.media, { protocol, version })
 }
 
 export async function dispatchOps(ops, { label = t('操作'), undoable = true, silent = false } = {}) {
