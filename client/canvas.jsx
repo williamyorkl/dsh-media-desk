@@ -156,6 +156,8 @@ function Scatter() {
   const worldRef = React.useRef(null)
   const { cam, flyTo, halt } = useCamera(stageRef, worldRef)
   const dragPos = React.useRef({})
+  // 相关模式下用户亲手挪过的卡片：位置听用户的，不再回到「周围那一圈」
+  const movedRef = React.useRef(new Set())
   const [, force] = React.useReducer(v => v + 1, 0)
   const entered = React.useRef(new Set())
   const suppressClick = React.useRef(false)
@@ -171,6 +173,21 @@ function Scatter() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = React.useMemo(() => scatterLayout(roots), [rootKey])
 
+  React.useEffect(() => { movedRef.current = new Set() }, [related])
+
+  // Esc 收起「相关」这一圈：它只是个临时视图，不该把人困住
+  React.useEffect(() => {
+    if (!related) return undefined
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return
+      const tag = event.target?.tagName ?? ''
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || event.target?.isContentEditable) return
+      setDesk({ related: null })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [related])
+
   const relatedSpots = React.useMemo(() => {
     if (!related) return {}
     const byId = new Map(roots.map(i => [i.id, i]))
@@ -179,7 +196,7 @@ function Scatter() {
 
   const posOf = React.useCallback((item) => {
     if (dragPos.current[item.id]) return dragPos.current[item.id]
-    if (related) {
+    if (related && !movedRef.current.has(item.id)) {
       // 相关的围在中间那句话四周，刚记下的那条放在正上方，不被底部工具条挡住
       if (item.id === related.newId) return { x: 0, y: -200 - cardSize(item).h / 2, r: 0, d: 0 }
       const spot = relatedSpots[item.id]
@@ -189,7 +206,9 @@ function Scatter() {
     return layout[item.id] ?? { x: 0, y: 0, r: 0, d: 0 }
   }, [layout, related, relatedSpots])
 
-  // 拉出相关卡片后，镜头缩放到能把它们和中间那句话一起装下
+  // 拉出相关卡片后，镜头缩放到能把它们和中间那句话一起装下。
+  // 只认「相关这组」的签名：items 每变一次（剪藏进度、别的卡片改动）就重新构图会把人的拖动拽回去。
+  const relatedKey = related ? `${related.query ?? ''}|${(related.ids ?? []).join(',')}|${related.newId ?? ''}` : ''
   React.useEffect(() => {
     if (!related) return
     const byId = new Map(roots.map(i => [i.id, i]))
@@ -204,7 +223,7 @@ function Scatter() {
     const { w, h } = stageBox()
     flyTo({ ...home, s: Math.min(home.s, (w - 80) / (half.x * 2), (h - 150) / (half.y * 2)) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [relatedSpots, related?.newId])
+  }, [relatedKey])
 
   const toneOf = (item) => {
     if (!related) return null
@@ -306,6 +325,7 @@ function Scatter() {
         cardEl.classList.remove('is-dragging')
         if (!moved) return
         const next = dragPos.current[id]
+        movedRef.current.add(id)
         setTimeout(() => { suppressClick.current = false }, 0)
         await dispatchOps([{ op: 'update_item', id, pos: { x: Math.round(next.x), y: Math.round(next.y), r: next.r } }], { undoable: false, silent: true })
         delete dragPos.current[id]

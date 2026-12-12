@@ -255,6 +255,9 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
 - `test/ui/harness.html`：参考/片源增删互不影响。
 - `test/ui/harness-video.html`：成片和镜头表并排、点时间真的跳（断言 `video.currentTime`）、
   播放头高亮；成片用 `ffmpeg` 生成的 14 秒测试图 `out/sample.webm`（带时间码，截图能看出跳了几秒）。
+- `test/ui/harness-home.html`：灵感墙在「相关」视图下拖卡片要真的动、松手不弹回去、镜头不被重新构图、Esc 收起。
+  这条是补真机上的坑：相关模式把卡片钉在那一圈里，`posOf` 不看用户拖过的位置，拖完就弹回原处；
+  另外构图 effect 依赖 `relatedSpots`，items 每变一次（剪藏进度、别的卡片改动）就把镜头拽回去。
 
 ## 构建与装到本地 DSH
 

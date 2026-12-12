@@ -56,7 +56,17 @@ export async function postUnannotate() {}
 export async function autolinkItem() {}
 export async function generateDraft() {}
 export async function applyRewrite() {}
-export async function dispatchOps() { return {} }
+export async function dispatchOps(ops) {
+  // 回归页只关心拖动落点：update_item 的 pos 直接落到内存里，其余操作原样吞掉
+  let items = snapshot.state.items
+  for (const op of Array.isArray(ops) ? ops : [ops]) {
+    if (op?.op === 'update_item' && op.id) {
+      items = items.map(row => (row.id === op.id ? { ...row, ...(op.pos ? { pos: op.pos } : {}) } : row))
+    }
+  }
+  setDesk({ state: { ...snapshot.state, items } })
+  return { state: snapshot.state }
+}
 export async function captureUrl() { return 'it_new' }
 export async function captureFiles() {}
 export async function startClip() { return {} }
