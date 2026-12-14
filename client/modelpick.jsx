@@ -1,11 +1,14 @@
 // 模型选择：助手模型 + 初稿模型。两者都不指定时跟随 DeepSeek Harness 默认模型。
-// 初稿支持：自动挑最优 Gemini / 本机 Antigravity（agy CLI · Pro 订阅）/ 直连 Gemini API / 指定 Harness 模型。
+// 初稿支持：自动挑最优 Gemini / 本机 Antigravity（agy CLI · Pro 订阅）/ 直连 Gemini API / 指定 Harness 里的任意模型（含 DeepSeek）。
 import React from 'react'
 import { fetchModels, saveAssistant, saveDraftModel, setDesk, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Dialog, Icon } from './ui.jsx'
 
 const EFFORT_LEVELS = ['max', 'xhigh', 'high', 'medium']
+
+/** 模型按钮文案：有角标（如 DeepSeek 的 1214）时一起显示。 */
+const modelName = model => (model.badge ? `${model.name} ${model.badge}` : model.name)
 
 export function ModelButton() {
   const model = useDesk(s => s.model)
@@ -71,10 +74,8 @@ export function ModelPicker() {
   const isDraft = (provider, model) => draft?.provider === provider && draft?.model === model
   const draftBackend = draft?.backend || 'auto'
   const draftEffort = draft?.effort || 'max'
-  // 初稿只列 Gemini：它是给写作留的一档，别的模型走「助手模型」就够了
-  const geminiProviders = (data?.providers ?? [])
-    .map(p => ({ ...p, models: p.models.filter(m => /gemini/i.test(m.id)) }))
-    .filter(p => p.models.length)
+  // 初稿可以固定用 Harness 里已接入的任意模型（Gemini、DeepSeek 都行）；不选时自动挑 Gemini
+  const draftProviders = data?.providers ?? []
   const draftRoute = data?.draft?.route ?? null
   const local = data?.draft?.local ?? null
   const geminiKey = Boolean(data?.draft?.gemini?.hasKey)
@@ -109,7 +110,7 @@ export function ModelPicker() {
             <span>{p.name}</span>
             <div className="md-presets">
               {p.models.map(m => (
-                <button type="button" key={m.id} disabled={busy} className={isCurrent(p.provider, m.id) ? 'is-on' : ''} onClick={() => pick(p.provider, m.id)}>{m.name}</button>
+                <button type="button" key={m.id} disabled={busy} className={isCurrent(p.provider, m.id) ? 'is-on' : ''} onClick={() => pick(p.provider, m.id)}>{modelName(m)}</button>
               ))}
             </div>
           </div>
@@ -156,6 +157,7 @@ export function ModelPicker() {
           <small>
             {draftHint}
           </small>
+          <small>{t('也可以在下面固定一个模型（含 DeepSeek），指定后优先于自动选择。')}</small>
         </div>
 
         {showLocalOptions ? (
@@ -203,12 +205,12 @@ export function ModelPicker() {
           </>
         ) : null}
 
-        {geminiProviders.map(p => (
+        {draftProviders.map(p => (
           <div className="md-field" key={`draft-${p.provider}`}>
             <span>{p.name}</span>
             <div className="md-presets">
               {p.models.map(m => (
-                <button type="button" key={m.id} disabled={busy} className={isDraft(p.provider, m.id) ? 'is-on' : ''} onClick={() => pickDraft(p.provider, m.id)}>{m.name}</button>
+                <button type="button" key={m.id} disabled={busy} className={isDraft(p.provider, m.id) ? 'is-on' : ''} onClick={() => pickDraft(p.provider, m.id)}>{modelName(m)}</button>
               ))}
             </div>
           </div>

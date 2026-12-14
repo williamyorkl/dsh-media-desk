@@ -493,7 +493,7 @@ export async function saveAssistant(assistant) {
   }
 }
 
-/** 切换初稿模型；两个字段都空表示自动挑已接入的 Gemini。 */
+/** 切换初稿模型；两个字段都空表示自动挑已接入的 Gemini，填了就固定用指定的 Harness 模型。 */
 export async function saveDraftModel(draft) {
   try {
     const settings = await request('settings', { draft })

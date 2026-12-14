@@ -10,7 +10,8 @@ const DEFAULTS = {
   vision: { baseUrl: '', model: '', apiKey: '' },
   // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型
   assistant: { provider: '', model: '' },
-  // 初稿模型：空表示自动挑 Gemini（Harness 路由 > 直连 Key > 本机 Gemini App），思考开到最大
+  // 初稿模型：空表示自动挑 Gemini（Harness 路由 > 直连 Key > 本机 Gemini App）；
+  // 填了就是指定 Harness 路由（任意模型，含 DeepSeek），思考开到最大
   draft: {
     provider: '', model: '', effort: 'max', backend: 'auto', localModel: '',
     // Gemini API 直连（AI Studio Key）：baseUrl 空用官方地址，model 空按可用性自动换档
