@@ -288,6 +288,12 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
 
 - 思考档固定请求 `max`。Gemini 没有 max 这一档，`pickEffort()` 会收敛到模型支持的最高档
   （Gemini 4 Neon/Hydrogen 是 `xhigh`，3.1 Pro 是 `high`），不会因为档位不支持就报错
+- **初稿给的是全文，不是摘要**：`digestOf` 的截断上限可传（`limits`），初稿路径用
+  `{body: 8000, clip: 30000, ocr: 16000, segment: 600}`、逐字稿最多 400 段；文章正文只在
+  `clip.article.blocks` 里时也能读到。实测 4 条参考的提示词从 20.9k 涨到 40k 字符，
+  公众号正文 8960 字、图片文字 3430 字都完整进去了
+- 拆解（insight）也放大：core 800、观点 10 条（point 240 + why 400）、知识点 12、选题 10；
+  `viewpoints[].why` 就是「为什么这个观点/帖子吸引人」，写作时要沿用这个钩子
 - 初稿 JSON：输出预算从 3200 提到 12000（思考把预算吃光，就是 12-14 那次「模型没有返回 JSON」的主因）；
   `extractJson` 失败会先用 `draftRepairPrompt()` 把已经写出的正文整理成 JSON，仍失败才重试原题一次
 - `agy` 这条：`--print=<prompt> --output-format json --effort max --json-schema <初稿结构>`，

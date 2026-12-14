@@ -17,18 +17,30 @@ export function tagNamesOf(item, state = null) {
 
 /**
  * 拆解里对写作最有用的部分：核心结论、观点、知识点、可做选题。
+ * 初稿要拿它定角度、补事实，所以不做过度截断：观点连同「为什么吸引人」一起给。
  * @param {object|null} insight - 思维拆解。
  * @returns {{core: string, viewpoints: object[], knowledge: object[], ideas: object[]}|null}
  */
 function insightBrief(insight) {
   if (!insight) return null
   const brief = {
-    core: String(insight.core || '').slice(0, 400),
-    viewpoints: (insight.viewpoints ?? []).slice(0, 6).map(row => ({ point: String(row.point || '').slice(0, 140), why: String(row.why || '').slice(0, 180) })),
-    knowledge: (insight.knowledge ?? []).slice(0, 8).map(row => ({ title: String(row.title || '').slice(0, 80), detail: String(row.detail || '').slice(0, 220) })),
-    ideas: (insight.ideas ?? []).slice(0, 6).map(row => ({ title: String(row.title || '').slice(0, 80), hook: String(row.hook || '').slice(0, 120) })),
+    core: String(insight.core || '').slice(0, 800),
+    viewpoints: (insight.viewpoints ?? []).slice(0, 10).map(row => ({ point: String(row.point || '').slice(0, 240), why: String(row.why || '').slice(0, 400) })),
+    knowledge: (insight.knowledge ?? []).slice(0, 12).map(row => ({ title: String(row.title || '').slice(0, 120), detail: String(row.detail || '').slice(0, 400) })),
+    ideas: (insight.ideas ?? []).slice(0, 10).map(row => ({ title: String(row.title || '').slice(0, 120), hook: String(row.hook || '').slice(0, 200) })),
   }
   return brief.core || brief.viewpoints.length || brief.knowledge.length || brief.ideas.length ? brief : null
+}
+
+/** 文章类素材：正文有时只存在 blocks 里，没同步到 clip.text。 */
+function articleTextOf(clip) {
+  const blocks = clip?.article?.blocks
+  if (!Array.isArray(blocks) || !blocks.length) return ''
+  return blocks
+    .filter(block => (block?.type ?? block?.kind) === 'text' && block?.text)
+    .map(block => String(block.text).trim())
+    .filter(Boolean)
+    .join('\n')
 }
 
 /**
@@ -36,9 +48,16 @@ function insightBrief(insight) {
  * @param {object} item - 灵感。
  * @param {number} [maxSegments] - 逐字稿最多几段。
  * @param {string[]|null} [tags] - 已经解析好的标签；不传就用平台话题。
+ * @param {{body?: number, clip?: number, ocr?: number, segment?: number}} [limits] - 各类材料的截断上限（字数）。
  * @returns {object} 摘要。
  */
-export function digestOf(item, maxSegments = 30, tags = null) {
+export function digestOf(item, maxSegments = 30, tags = null, limits = {}) {
+  const cap = {
+    body: limits.body ?? 1200,
+    clip: limits.clip ?? 1600,
+    ocr: limits.ocr ?? 2000,
+    segment: limits.segment ?? 200,
+  }
   const segments = []
   const transcript = item.clip?.transcript
   if (transcript?.segments?.length) {
@@ -47,7 +66,7 @@ export function digestOf(item, maxSegments = 30, tags = null) {
       segments.push({
         start: Number.isFinite(Number(seg.start)) ? Number(seg.start) : null,
         end: Number.isFinite(Number(seg.end)) ? Number(seg.end) : null,
-        text: String(seg.text).slice(0, 200),
+        text: String(seg.text).slice(0, cap.segment),
       })
       if (segments.length >= maxSegments) break
     }
@@ -55,11 +74,11 @@ export function digestOf(item, maxSegments = 30, tags = null) {
   if (!segments.length) {
     const text = String(item.clip?.ocr?.text || item.clip?.text || item.body || '').trim()
     const chunks = text.split(/(?<=[。！？!?；;\n])/).map(part => part.trim()).filter(Boolean).slice(0, maxSegments)
-    for (const chunk of chunks) segments.push({ start: null, end: null, text: chunk.slice(0, 200) })
+    for (const chunk of chunks) segments.push({ start: null, end: null, text: chunk.slice(0, cap.segment) })
   }
   const clip = item.clip ?? {}
   const body = String(item.body || '').trim()
-  const clipText = String(clip.text || '').trim()
+  const clipText = String(clip.text || '').trim() || articleTextOf(clip)
   const ocr = String(clip.ocr?.text || '').trim()
   return {
     id: item.id,
@@ -68,9 +87,9 @@ export function digestOf(item, maxSegments = 30, tags = null) {
     platform: clip.platform || '',
     tags: Array.isArray(tags) ? tags : tagNamesOf(item),
     // 作者自己写的原话、原帖正文、图片里识别出的文字：都是生成时要读懂的一手材料
-    body: body.slice(0, 1200),
-    clipText: clipText && clipText !== body ? clipText.slice(0, 1600) : '',
-    ocr: ocr.slice(0, 2000),
+    body: body.slice(0, cap.body),
+    clipText: clipText && clipText !== body ? clipText.slice(0, cap.clip) : '',
+    ocr: ocr.slice(0, cap.ocr),
     insight: insightBrief(item.insight),
     segments,
   }
@@ -150,8 +169,9 @@ export function draftPrompt(post, materials, channelContext = '') {
   })))}</materials>
 输出 JSON：{"title":"可选的新标题","blocks":[{"text":"一段正文","quotes":[{"text":"正文里引用素材原话的精确片段","source":{"m":1,"from":23,"to":31}}]}]}
 规则：
-- 每条素材里：segments 是逐字稿（带秒数，quotes 只能引这里）；body 是作者自己写的原话；clipText 是原帖正文；ocr 是图片里识别出的文字；insight 是已经拆解过的核心结论、观点、知识点和可做选题
-- 把这些放在一起读懂：用 insight 定角度和拓展，用 ocr / clipText / body 补事实、细节和例子，用 segments 引原话；不要只挑其中一类
+- 每条素材里：segments 是逐字稿（带秒数，quotes 只能引这里）；body 是作者自己写的原话；clipText 是原帖正文/文章全文；ocr 是图片里识别出的全部文字；insight 是已经拆解过的核心结论、观点（含「为什么这个观点吸引人」的 why）、知识点和可做选题
+- 把这些放在一起读懂：用 insight.core 定全篇中心，用 insight.viewpoints[].why 沿用原帖的钩子，用 ocr / clipText / body 补事实、细节和例子，用 segments 引原话；不要只挑其中一类
+- 材料给的是全文，可能是几千字的文章或几十段逐字稿：先读完再动笔，不要只取开头，也不要把没读到的内容编出来
 - blocks 5–10 段，合计 800–1200 字；不要小标题、不要列表符号
 - quotes 是可选的，只标真正引用/转述素材原话的**短句**：必须从 text 里逐字复制
   （标点、空格都要和 text 一致），20–60 字，一段最多 1 处，全文 3–6 处、最多 8 处

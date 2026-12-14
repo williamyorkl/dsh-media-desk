@@ -668,7 +668,8 @@ async function generateDraft(ctx, store, desk, id) {
   const refs = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
   if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条参考素材，再生成初稿')), { status: 400 })
   // 初稿把每条素材的逐字稿、原话/原帖、图片文字、拆解一起交给模型
-  const materials = refs.map(item => digestOf(item, 60, tagNamesOf(item, state)))
+  // 初稿要读全：正文、图片文字、逐字稿和拆解都尽量不截断（文章类常常 8k+ 字）
+  const materials = refs.map(item => digestOf(item, 400, tagNamesOf(item, state), { body: 8000, clip: 30_000, ocr: 16_000, segment: 600 }))
   const settings = await desk.settings.read()
   // 初稿默认交给 Gemini（Harness 里接的优先，其次是本机 Gemini App），思考开到最大；
   // 两边都没有才回落到助手模型

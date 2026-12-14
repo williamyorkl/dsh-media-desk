@@ -315,3 +315,41 @@ test('能加进来的灵感：所有没关联的都在，本项目的排前面�
   assert.ok(list.some(row => row.id === 'c'))
   assert.deepEqual(candidateMaterials(null, 'p1'), [])
 })
+
+test('初稿素材：给足上限时，正文/图片文字/拆解的 why 都不截断', () => {
+  const longText = '正文'.repeat(5000) // 10000 字
+  const longOcr = '图'.repeat(8000)
+  const item = {
+    id: 'x', title: '长文', body: '',
+    clip: { platform: 'wechat', text: longText, ocr: { text: longOcr }, article: { blocks: [] } },
+    insight: {
+      core: '核心',
+      viewpoints: [{ point: '观'.repeat(200), why: '钩'.repeat(300) }],
+      knowledge: [],
+      ideas: [],
+    },
+  }
+  // 默认仍按老上限截断，别的功能不受影响
+  const small = digestOf(item, 60, [], {})
+  assert.equal(small.clipText.length, 1600)
+  assert.equal(small.ocr.length, 2000)
+  // 初稿用的大上限：全文都交给模型
+  const full = digestOf(item, 400, [], { body: 8000, clip: 30_000, ocr: 16_000, segment: 600 })
+  assert.equal(full.clipText.length, 10_000)
+  assert.equal(full.ocr.length, 8_000)
+  assert.equal(full.insight.viewpoints[0].why.length, 300)
+})
+
+test('文章正文只在 blocks 里时也能读到全文', () => {
+  const item = {
+    id: 'y',
+    clip: { article: { blocks: [{ type: 'text', text: '第一段' }, { type: 'image', src: 'x.png' }, { type: 'text', text: '第二段' }] } },
+  }
+  assert.equal(digestOf(item).clipText, '第一段\n第二段')
+})
+
+test('初稿提示词说明材料是全文，并要求沿用观点里的 why', () => {
+  const { user } = draftPrompt({ title: '题' }, [digestOf(material)])
+  assert.match(user, /insight\.viewpoints\[\]\.why|why/)
+  assert.match(user, /全文/)
+})
