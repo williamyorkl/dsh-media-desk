@@ -373,7 +373,13 @@ export function PostView() {
       await loadDesk()
       // 整篇换过：旧的 AI 标记和分节讨论都清掉了，对话从这一篇重新开始
       if (replacing) setDesk({ chatScope: { postId: post.id, threadId: newThreadId(), section: null, selection: null }, chatHistory: false })
-      toast(t('初稿已生成，含 {n} 处引用', { n: result?.post?.citations?.length ?? 0 }))
+      // 告诉作者这次是谁写的：接了 Gemini 就是 Gemini 的那一档，没接就是默认模型
+      const usedModel = result?.model || ''
+      const usedEffort = result?.effort || ''
+      const modelText = usedModel ? `${usedModel}${usedEffort ? ` · ${t('思考 {level}', { level: usedEffort })}` : ''}` : ''
+      toast(modelText
+        ? t('初稿已生成（{model}），含 {n} 处引用', { model: modelText, n: result?.post?.citations?.length ?? 0 })
+        : t('初稿已生成，含 {n} 处引用', { n: result?.post?.citations?.length ?? 0 }))
     } catch (err) {
       toast(err.message, { error: true })
     } finally {
@@ -748,15 +754,18 @@ export function PostView() {
                     {post.draftStats ? <small className="md-post-suggest-stat">{t('上次：{used} 处引用（模型标了 {seen} 处）', { used: post.draftStats.quotesUsed ?? 0, seen: post.draftStats.quotesSeen ?? 0 })}</small> : null}
                     {draftSources ? (
                       <small className="md-post-suggest-stat" title={sourcesTip}>
-                        {t('本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点', {
+                        {t('本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点{model}', {
                           n: draftSources.refs.length,
                           seg: draftSources.refs.reduce((sum, row) => sum + row.transcript, 0),
                           ocr: draftSources.refs.reduce((sum, row) => sum + row.ocr, 0),
                           vp: draftSources.refs.reduce((sum, row) => sum + (row.insight?.viewpoints ?? 0), 0),
+                          model: draftSources.model
+                            ? t(' · {model}{effort}', { model: draftSources.model, effort: draftSources.effort ? `（${t('思考 {level}', { level: draftSources.effort })}）` : '' })
+                            : '',
                         })}
                       </small>
                     ) : null}
-                    <button type="button" className="md-btn is-primary is-small" disabled={!ideaRefs.length || genBusy} onClick={() => {
+                    <button type="button" className="md-btn is-primary is-small" disabled={!ideaRefs.length || genBusy} title={t('交给已接入的 Gemini 里最强的一档，思考开到最大；没接 Gemini 时用默认模型。')} onClick={() => {
                       // 已经有草稿时，先确认再覆盖
                       if (draft.trim() && !confirmGen) {
                         setConfirmGen(true)

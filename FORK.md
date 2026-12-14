@@ -276,6 +276,28 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
   这条是补真机上的坑：相关模式把卡片钉在那一圈里，`posOf` 不看用户拖过的位置，拖完就弹回原处；
   另外构图 effect 依赖 `relatedSpots`，items 每变一次（剪藏进度、别的卡片改动）就把镜头拽回去。
 
+## 初稿模型：Gemini 优先 + 最高思考档（2026-12-14）
+
+「生成初稿」不再固定用助手模型，而是按下面顺序挑一条：
+
+1. `settings.draft.provider/model` 点名的模型（模型选择器里「初稿模型」写的就是它）
+2. Harness 里已接入的 Gemini 里最强的一档（`src/ai.js` 的 `pickGeminiDraftModel`：
+   `gemini-4-neon > argon > carbon > hydrogen > 3.1-pro > …`，生图/嵌入/语音变体排除）
+3. 本机 Gemini App 自带的 `agy` CLI（`src/agy.js`，要先在终端 `agy login` 一次）
+4. 助手默认模型兜底；这次到底用了哪个模型会写进 `post.draftSources` 并显示在界面上
+
+- 思考档固定请求 `max`。Gemini 没有 max 这一档，`pickEffort()` 会收敛到模型支持的最高档
+  （Gemini 4 Neon/Hydrogen 是 `xhigh`，3.1 Pro 是 `high`），不会因为档位不支持就报错
+- 初稿 JSON：输出预算从 3200 提到 12000（思考把预算吃光，就是 12-14 那次「模型没有返回 JSON」的主因）；
+  `extractJson` 失败会先用 `draftRepairPrompt()` 把已经写出的正文整理成 JSON，仍失败才重试原题一次
+- `agy` 这条：`--print=<prompt> --output-format json --effort max --json-schema <初稿结构>`，
+  schema 由 `draftJsonSchema()` 生成，模型被强制按初稿形状回话；用 `agy login --status` 判断登录
+- 坑：Google 按账号地区拦 Antigravity，本机实测登录报
+  `Your current account is not eligible for Antigravity, because it is not currently available in your location`；
+  国内账号这条多半走不通，主路还是第 1、2 条的 Harness 路由（Google 提供方 + API Key / 中转）
+- 设置：`settings.draft = {backend: 'auto'|'harness'|'local', provider, model, localModel, effort: 'max'}`
+- 单测在 `test/draft-gemini.test.js`（挑模型、思考档收敛、JSON 修复、agy 参数与信封解析、两条兜底）
+
 ## DSH 0.3 的路由准入（2026-12-14 踩过）
 
 DSH 0.3.0-rc.1 起 `webServer.register` **默认要求登录准入**，并且 Connection 删掉了
