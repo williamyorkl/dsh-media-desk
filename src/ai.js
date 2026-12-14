@@ -42,23 +42,146 @@ export function modelInfo(ctx) {
   return { provider: route.provider, model: route.model, label: route.model }
 }
 
+// 初稿要「Gemini 里最强的一档」。表里靠前的优先：
+// Neon 是 Gemini 4 里做深度分析/研究综合的那一档，也是写作档里唯一能开到最高思考等级的；
+// Argon/Carbon 偏代码和复杂工程，Hydrogen 是日常快问快答。表外的 Gemini 按名字兜底排。
+const GEMINI_DRAFT_ORDER = [
+  'gemini-4-neon',
+  'gemini-4-argon',
+  'gemini-4-carbon',
+  'gemini-4-hydrogen',
+  'gemini-3.1-pro-preview',
+  'gemini-3.1-pro-preview-customtools',
+  'gemini-3-pro-preview',
+  'gemini-pro-latest',
+  'gemini-2.5-pro',
+]
+
+// 这些 Gemini 变体不是写字用的（生图、语音、嵌入、机器人之类），初稿不要挑到它们。
+const NOT_FOR_WRITING = /(embedding|image|tts|audio|live|robotics|computer-use|nano-banana)/i
+
+/** 给一个 Gemini 模型打分：越高越适合写初稿；不是写作模型返回 -1。 */
+export function geminiDraftScore(model) {
+  const id = String(model?.id ?? '').toLowerCase()
+  if (!id.includes('gemini')) return -1
+  if (NOT_FOR_WRITING.test(id)) return -1
+  const fixed = GEMINI_DRAFT_ORDER.indexOf(id)
+  if (fixed >= 0) return 1000 - fixed
+  let score = 0
+  const version = /gemini-(\d+)(?:\.(\d+))?/.exec(id)
+  if (version) score += Number(version[1]) * 10 + Number(version[2] ?? 0)
+  if (/pro/.test(id)) score += 6
+  if (/flash/.test(id)) score -= 4
+  if (/lite/.test(id)) score -= 6
+  if (/(neon|hydrogen|carbon|argon)/.test(id)) score += 8
+  return score
+}
+
+/** 从一批模型里挑最适合写初稿的 Gemini；一个都没有就返回 null。 */
+export function pickGeminiDraftModel(models) {
+  let best = null
+  for (const model of models ?? []) {
+    const score = geminiDraftScore(model)
+    if (score < 0) continue
+    if (!best || score > best.score) best = { score, model }
+  }
+  return best?.model ?? null
+}
+
+const EFFORT_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+/**
+ * 想要 max 的思考强度，但模型只支持到 xhigh 时，按它支持的最高一档发。
+ * 不会越过请求的档位；请求的档位比模型最低档还低时，用最低档。
+ * @param {string[]} available - 模型支持的档位 id。
+ * @param {string} wanted - 想要用的档位 id。
+ * @returns {string|undefined} 实际要发的档位。
+ */
+export function pickEffort(available, wanted) {
+  const ids = (Array.isArray(available) ? available : []).filter(id => typeof id === 'string' && id)
+  if (!ids.length || !wanted) return undefined
+  if (ids.includes(wanted)) return wanted
+  const rank = EFFORT_ORDER.indexOf(wanted)
+  if (rank < 0) return undefined
+  const supported = ids
+    .filter(id => EFFORT_ORDER.includes(id))
+    .sort((a, b) => EFFORT_ORDER.indexOf(b) - EFFORT_ORDER.indexOf(a))
+  if (!supported.length) return undefined
+  const notAbove = supported.filter(id => EFFORT_ORDER.indexOf(id) <= rank)
+  return notAbove[0] ?? supported[supported.length - 1]
+}
+
+// 模型目录偶尔要问一次提供方，60 秒内复用同一份，别每次生成都问。
+const ROUTE_CACHE_TTL = 60_000
+let routeCatalog = { at: 0, rows: null }
+
+async function listModelRoutes(llm) {
+  const now = Date.now()
+  if (routeCatalog.rows && now - routeCatalog.at < ROUTE_CACHE_TTL) return routeCatalog.rows
+  const providers = await llm.listProviders()
+  const rows = []
+  for (const provider of providers ?? []) {
+    try {
+      const models = await llm.listModels(provider.id)
+      for (const model of models ?? []) rows.push({ provider: provider.id, id: model.id, name: model.name || model.id })
+    } catch {}
+  }
+  routeCatalog = { at: now, rows }
+  return rows
+}
+
+/** 目录变了（设置里加了提供方）时主动丢缓存。 */
+export function resetModelRouteCache() {
+  routeCatalog = { at: 0, rows: null }
+}
+
+/**
+ * 初稿用哪个模型：设置里点名的最优先，否则自动挑已接入的 Gemini 里最强的一档，
+ * 一个 Gemini 都没有就返回 null（调用方回落到助手默认模型）。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {{draft?: {provider?: string, model?: string, effort?: string}}} [settings] - 工作台设置。
+ * @returns {Promise<{provider: string, model: string, label: string, effort: string, source: string}|null>} 路由。
+ */
+export async function resolveDraftRoute(ctx, settings) {
+  const llm = ctx.get('llm')
+  if (!llm) return null
+  const draft = settings?.draft ?? {}
+  const effort = String(draft.effort || 'max')
+  try {
+    const rows = await listModelRoutes(llm)
+    if (draft.provider && draft.model) {
+      const hit = rows.find(row => row.provider === draft.provider && row.id === draft.model)
+      if (hit) return { provider: hit.provider, model: hit.id, label: hit.name, effort, source: 'settings' }
+    }
+    const gemini = pickGeminiDraftModel(rows)
+    if (gemini) return { provider: gemini.provider, model: gemini.id, label: gemini.name, effort, source: 'gemini' }
+  } catch {}
+  return null
+}
+
 /**
  * 调一次模型并流式回传文本。
  * @param {object} ctx - Cordis 上下文。
- * @param {{system: string, user: string, maxTokens?: number, signal?: AbortSignal, onText?: (delta: string) => void, light?: boolean, sessionId?: string}} request - 请求。
- * @returns {Promise<{text: string, model: string}>} 完整文本与模型名。
+ * @param {{system: string, user: string, maxTokens?: number, signal?: AbortSignal, onText?: (delta: string) => void, light?: boolean, sessionId?: string, route?: {provider: string, model: string, label?: string}, effort?: string}} request - 请求。
+ * @returns {Promise<{text: string, model: string, provider: string, modelId: string, effort?: string}>} 完整文本与模型名。
  */
-export async function callModel(ctx, { system, user, maxTokens = 4000, signal, onText, light = false, sessionId = PLUGIN_SESSION_ID }) {
-  const info = modelInfo(ctx)
+export async function callModel(ctx, { system, user, maxTokens = 4000, signal, onText, light = false, sessionId = PLUGIN_SESSION_ID, route = null, effort = undefined }) {
+  const info = route?.provider && route?.model
+    ? { provider: route.provider, model: route.model, label: route.label || route.model }
+    : modelInfo(ctx)
   if (!info) throw new Error(tr('当前没有可用模型'))
   const llm = ctx.get('llm')
+  let usedEffort
   try {
     const call = await llm.prepareCall(
       { provider: info.provider, model: info.model, maxTokens },
       signal,
       (controls, model) => {
-        const effort = light ? model.reasoning?.efforts?.[0]?.id : undefined
-        return { ...controls, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+        const ids = (model.reasoning?.efforts ?? []).map(row => row?.id).filter(Boolean)
+        // 指定了强度就按它来；light 用最低档；都没说就交给模型自己的默认档
+        const chosen = effort ? pickEffort(ids, effort) : light ? ids[0] : undefined
+        usedEffort = chosen
+        return { ...controls, ...(chosen === undefined ? {} : { reasoningEffort: chosen }) }
       },
     )
     let text = ''
@@ -78,7 +201,7 @@ export async function callModel(ctx, { system, user, maxTokens = 4000, signal, o
     }
     modelStatus.ok = true
     modelStatus.error = null
-    return { text, model: info.label }
+    return { text, model: info.label, provider: info.provider, modelId: info.model, effort: usedEffort }
   } catch (err) {
     modelStatus.ok = false
     modelStatus.error = err.message

@@ -364,7 +364,10 @@ export const PAGES = {
   '到灵感页记下第一条。': 'Add your first idea on the Ideas page.',
 
   // 生成依据（post.jsx）
-  '本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点': 'Basis: {n} sources · {seg} transcript segments · {ocr} OCR characters · {vp} viewpoints',
+  '本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点{model}': 'Basis: {n} sources · {seg} transcript segments · {ocr} OCR characters · {vp} viewpoints{model}',
+  ' · {model}{effort}': ' · {model}{effort}',
+  '初稿已生成（{model}），含 {n} 处引用': 'Draft ready ({model}) with {n} citations',
+  '交给已接入的 Gemini 里最强的一档，思考开到最大；没接 Gemini 时用默认模型。': 'Uses the strongest Gemini you have connected with its top thinking level; falls back to the default model when Gemini is not connected.',
   '逐字稿 {a} 段 · 图片文字 {b} 字 · 原帖 {c} 字': '{a} transcript segments · {b} OCR characters · {c} post characters',
   '拆解 {v} 观点 · {k} 知识点 · {i} 选题': '{v} viewpoints · {k} facts · {i} ideas',
   '还没拆解': 'not broken down yet',

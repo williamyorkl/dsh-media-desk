@@ -102,13 +102,16 @@ export function digestText(item, { limit = 1400, maxSegments = 60, tags = null }
 /**
  * 这次初稿到底用了哪些材料：给界面一个可核对的凭据。
  * @param {object[]} materials - digestOf 出来的素材。
- * @param {{promptChars?: number, model?: string, at?: string}} [meta] - 请求信息。
+ * @param {{promptChars?: number, model?: string, provider?: string, modelId?: string, effort?: string, at?: string}} [meta] - 请求信息。
  * @returns {{at: string, model: string, promptChars: number, refs: object[]}} 生成依据。
  */
-export function draftSourcesOf(materials, { promptChars = 0, model = '', at = new Date().toISOString() } = {}) {
+export function draftSourcesOf(materials, { promptChars = 0, model = '', provider = '', modelId = '', effort = '', at = new Date().toISOString() } = {}) {
   return {
     at,
     model,
+    ...(provider ? { provider } : {}),
+    ...(modelId ? { modelId } : {}),
+    ...(effort ? { effort } : {}),
     promptChars,
     refs: materials.map(material => ({
       id: material.id,
@@ -157,6 +160,23 @@ export function draftPrompt(post, materials, channelContext = '') {
 - source 只能引用上面给出的素材编号和秒数；拿不准就不标
 - 不要编造素材里没有的事实、数字、人名；可以组织、衔接、下判断
 - 中文输出，不要解释`
+  return { system, user }
+}
+
+/**
+ * 模型没按 JSON 回话时的补救提示词：把它已经写出来的内容整理成初稿结构。
+ * 只整理格式，不另写内容——原稿已经花过一次钱了。
+ * @param {string} raw - 模型上一次的原始输出。
+ * @returns {{system: string, user: string}} 提示词。
+ */
+export function draftRepairPrompt(raw) {
+  const system = '你是 JSON 修复器。把用户给出的初稿内容整理成严格 JSON，只输出一个 JSON 对象：不要解释、不要 Markdown、不要代码块。'
+  const user = `<schema>{"title":"可选的新标题","blocks":[{"text":"一段正文","quotes":[{"text":"正文里引用素材原话的精确片段","source":{"m":1,"from":23,"to":31}}]}]}</schema>
+规则：
+- 把 <raw> 里的正文按原来的段落顺序放进 blocks[].text，一段一块；不要重写、不要删减、不要补写
+- quotes 只保留 <raw> 里明确标出来的引用和出处；拿不准就留空数组
+- title 只有 <raw> 里明确给出时才填，否则不要这个字段
+<raw>${String(raw ?? '').slice(0, 12000)}</raw>`
   return { system, user }
 }
 

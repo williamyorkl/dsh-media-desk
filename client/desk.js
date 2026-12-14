@@ -488,6 +488,24 @@ export async function saveAssistant(assistant) {
   }
 }
 
+/** 切换初稿模型；两个字段都空表示自动挑已接入的 Gemini。 */
+export async function saveDraftModel(draft) {
+  try {
+    const settings = await request('settings', { draft })
+    setDesk({ settings })
+    const effective = settings.draftEffective
+    toast(draft?.provider
+      ? t('初稿改用 {model}', { model: draft.model })
+      : effective
+        ? t('初稿走自动：{model} · 思考 {level}', { model: effective.label, level: effective.effort })
+        : t('初稿走自动：还没接入 Gemini，先用助手模型'))
+    return true
+  } catch (err) {
+    report(err)
+    return false
+  }
+}
+
 export async function testImage(payload) {
   try {
     const settings = await request('settings', payload)

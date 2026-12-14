@@ -10,6 +10,8 @@ const DEFAULTS = {
   vision: { baseUrl: '', model: '', apiKey: '' },
   // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型
   assistant: { provider: '', model: '' },
+  // 初稿模型：空表示自动挑 Gemini（Harness 里接的优先，其次本机 Gemini App），思考开到最大
+  draft: { provider: '', model: '', effort: 'max', backend: 'auto', localModel: '' },
   voice: '',
   // 口播音频（本机 ChatTTS）：音色、线程、默认停顿、以及换机器时要改的路径
   voiceAudio: {
@@ -60,6 +62,7 @@ export class Settings {
         image: { ...DEFAULTS.image, ...saved.image },
         vision: { ...DEFAULTS.vision, ...(saved.vision ?? {}) },
         assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) },
+        draft: { ...DEFAULTS.draft, ...(saved.draft ?? {}) },
         voiceAudio: {
           ...DEFAULTS.voiceAudio,
           ...(saved.voiceAudio ?? {}),
@@ -149,6 +152,17 @@ export class Settings {
       // provider 和 model 要么都填（指定模型），要么都空（跟随默认）
       if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error(tr('助手模型的提供方和模型要一起填')), { status: 400 })
       next.assistant = { provider, model }
+    }
+    if (patch.draft && typeof patch.draft === 'object') {
+      const provider = typeof patch.draft.provider === 'string' ? patch.draft.provider.trim().slice(0, 200) : next.draft.provider
+      const model = typeof patch.draft.model === 'string' ? patch.draft.model.trim().slice(0, 200) : next.draft.model
+      // 和助手模型一样：提供方和模型要么都填，要么都空（自动挑 Gemini）
+      if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error(tr('初稿模型的提供方和模型要一起填')), { status: 400 })
+      const effort = typeof patch.draft.effort === 'string' ? patch.draft.effort.trim().slice(0, 20) : next.draft.effort
+      const backend = typeof patch.draft.backend === 'string' ? patch.draft.backend.trim() : next.draft.backend
+      if (!['auto', 'harness', 'local'].includes(backend)) throw Object.assign(new Error(tr('初稿来源无效')), { status: 400 })
+      const localModel = typeof patch.draft.localModel === 'string' ? patch.draft.localModel.trim().slice(0, 200) : next.draft.localModel
+      next.draft = { provider, model, effort: effort || 'max', backend, localModel }
     }
     if (patch.clip && typeof patch.clip === 'object') {
       const clip = patch.clip

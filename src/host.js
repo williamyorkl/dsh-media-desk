@@ -5,7 +5,7 @@ import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { assistantModelOverride, callModel, chatPrompts, cleanVoiceScript, defaultSelection, extractJson, modelInfo, modelStatus, setAssistantModel, voiceScriptPrompts } from './ai.js'
+import { assistantModelOverride, callModel, chatPrompts, cleanVoiceScript, defaultSelection, extractJson, modelInfo, modelStatus, pickEffort, resetModelRouteCache, resolveDraftRoute, setAssistantModel, voiceScriptPrompts } from './ai.js'
 import { defaultExportDir, resolveExportDir, saveProduction } from './export.js'
 import { harvest, harvestText } from './harvest.js'
 import { generateImage } from './images.js'
@@ -20,13 +20,14 @@ import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, so
 import { attachSources, buildQueries, collectSources } from './research.js'
 import { draftOf, normalizeQuotes, pickCandidates, referencePrompts } from './reference.js'
 import { LAYOUT_DEFAULTS, LAYOUT_META, normalizeClipGrid } from './layout.js'
-import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
+import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftRepairPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { buildVideoPlan } from './video-card.js'
 import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
+import { agyBinary, agyDraft, agySignedIn, resetAgyStatusCache } from './agy.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingAgManifests, writeHandoff } from './ag-bridge.js'
@@ -560,6 +561,74 @@ async function generateVoiceScript(ctx, store, settings, id) {
   return { post: updated, script: normalizeVoiceScript(updated?.voiceScript, seed, voiceVariant(voiceConf(settings))) }
 }
 
+/**
+ * 初稿交给谁：先看设置里的偏好，再看 Harness 里接没接 Gemini，最后看本机 Gemini App。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {{draft?: {backend?: string, provider?: string, model?: string, localModel?: string, effort?: string}}} settings - 工作台设置。
+ * @returns {Promise<object|null>} {kind:'harness'|'agy', ...}；都没有就是 null（回落到助手模型）。
+ */
+async function resolveDraftBackend(ctx, settings) {
+  const draft = settings?.draft ?? {}
+  const mode = ['auto', 'harness', 'local'].includes(draft.backend) ? draft.backend : 'auto'
+  if (mode !== 'local') {
+    const route = await resolveDraftRoute(ctx, settings)
+    if (route) return { kind: 'harness', ...route }
+  }
+  if (mode !== 'harness' && agyBinary()) {
+    if (await agySignedIn()) {
+      const model = String(draft.localModel || '').trim()
+      return {
+        kind: 'agy',
+        provider: 'gemini-app',
+        model,
+        label: model ? `${tr('本机 Gemini App')} · ${model}` : tr('本机 Gemini App'),
+        effort: String(draft.effort || 'max'),
+        source: 'local',
+      }
+    }
+  }
+  return null
+}
+
+/** 按后端发一次请求：Harness 路由走 llm 服务，本机 Gemini 走 agy 命令行。 */
+async function draftAsk(ctx, backend, { system, user, signal, maxTokens = 12_000 }) {
+  if (backend?.kind === 'agy') {
+    const { text } = await agyDraft({ system, user, model: backend.model, effort: backend.effort, timeoutMs: 240_000 })
+    return { text, model: backend.label, provider: 'gemini-app', modelId: backend.model || 'gemini-app', effort: backend.effort }
+  }
+  return callModel(ctx, { system, user, maxTokens, light: false, signal, route: backend ?? undefined, effort: backend?.effort })
+}
+
+/**
+ * 初稿必须是 JSON：模型偶尔写成散文，或者思考把输出预算吃光。
+ * 先照原题要 JSON；拿不到就把已经写出来的内容整理成 JSON；再拿不到才重试一次原题。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {{system: string, user: string, backend: object|null, signal: AbortSignal}} request - 提示词与后端。
+ * @returns {Promise<{parsed: object, result: object}>} 解析好的 JSON 和这次真正生效的模型调用。
+ */
+async function draftJsonCall(ctx, { system, user, backend, signal }) {
+  const tail = '\n\n只输出 JSON 对象本身：第一个字符是 {，最后一个字符是 }；不要代码块、不要解释。'
+  const first = await draftAsk(ctx, backend, { system, user: `${user}${tail}`, signal })
+  try {
+    return { parsed: extractJson(first.text), result: first }
+  } catch {}
+  const raw = String(first.text ?? '').trim()
+  // 已经写出来的正文别浪费：只让模型整理格式，不重写内容
+  if (raw) {
+    try {
+      const repair = draftRepairPrompt(raw)
+      const second = await draftAsk(ctx, backend, { ...repair, signal, maxTokens: 9_000 })
+      return { parsed: extractJson(second.text), result: second }
+    } catch {}
+  }
+  const retry = await draftAsk(ctx, backend, { system, user: `${user}${tail}`, signal })
+  try {
+    return { parsed: extractJson(retry.text), result: retry }
+  } catch {
+    throw Object.assign(new Error(tr('模型没有按 JSON 回话（{model}），已经重试过一次', { model: retry.model || first.model })), { status: 502 })
+  }
+}
+
 async function generateDraft(ctx, store, desk, id) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === id)
@@ -569,22 +638,30 @@ async function generateDraft(ctx, store, desk, id) {
   if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条参考素材，再生成初稿')), { status: 400 })
   // 初稿把每条素材的逐字稿、原话/原帖、图片文字、拆解一起交给模型
   const materials = refs.map(item => digestOf(item, 60, tagNamesOf(item, state)))
+  const settings = await desk.settings.read()
+  // 初稿默认交给 Gemini（Harness 里接的优先，其次是本机 Gemini App），思考开到最大；
+  // 两边都没有才回落到助手模型
+  const backend = await resolveDraftBackend(ctx, settings)
   let parsed = null
   let model = ''
+  let modelId = ''
+  let effortUsed = ''
   let promptChars = 0
   try {
     const { system, user } = draftPrompt(post, materials, channelContextBlock(state, post))
     promptChars = user.length
-    const result = await callModel(ctx, { system, user, maxTokens: 3200, light: false, signal: AbortSignal.timeout(180_000) })
-    model = result.model
-    parsed = extractJson(result.text)
+    const answer = await draftJsonCall(ctx, { system, user, backend, signal: AbortSignal.timeout(240_000) })
+    parsed = answer.parsed
+    model = answer.result.model
+    modelId = answer.result.modelId || ''
+    effortUsed = answer.result.effort || ''
   } catch (err) {
     throw Object.assign(new Error(tr('生成失败：{error}', { error: err.message })), { status: 502 })
   }
   const composed = composeDraft(parsed, materials)
   if (!composed.text) throw Object.assign(new Error(tr('模型没有返回正文，请重试')), { status: 502 })
   const now = new Date().toISOString()
-  const sources = draftSourcesOf(materials, { promptChars, model, at: now })
+  const sources = draftSourcesOf(materials, { promptChars, model, provider: backend?.provider ?? '', modelId, effort: effortUsed, at: now })
   const next = await store.mutate(tr('生成初稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === id)
     if (!row) return draft
@@ -594,7 +671,13 @@ async function generateDraft(ctx, store, desk, id) {
     row.draftSources = sources
     return draft
   })
-  return { post: (next.posts ?? []).find(row => row.id === id), state: next }
+  return {
+    post: (next.posts ?? []).find(row => row.id === id),
+    state: next,
+    model,
+    effort: effortUsed,
+    route: backend ? { backend: backend.kind, provider: backend.provider, model: modelId || backend.model, label: backend.label, source: backend.source } : null,
+  }
 }
 
 /**
@@ -1834,14 +1917,25 @@ async function route(ctx, store, desk, req, res) {
       // 列出 Harness 里已接的提供方和它们公布的模型，给工作台的助手模型选择器用
       const llm = ctx.get('llm')
       const providers = llm ? await llm.listProviders() : []
+      const settings = await desk.settings.read()
       const settled = await Promise.allSettled(providers.map(async p => ({
         provider: p.id, name: p.name,
         models: (await llm.listModels(p.id)).map(m => ({ id: m.id, name: m.name || m.id })),
       })))
+      // 初稿现在会用哪个模型：设置里点名的 > 自动挑的 Gemini > 本机 Gemini App > 助手默认
+      const draft = await resolveDraftBackend(ctx, settings)
+      const assistant = modelInfo(ctx)
+      const agy = agyBinary()
       return json(res, 200, {
         providers: settled.filter(r => r.status === 'fulfilled').map(r => r.value).filter(p => p.models.length),
         default: defaultSelection(ctx),
         current: assistantModelOverride(),
+        draft: {
+          configured: settings.draft ?? null,
+          route: draft ? { backend: draft.kind, provider: draft.provider, model: draft.model, label: draft.label, effort: draft.effort, source: draft.source } : null,
+          local: agy ? { available: true, signedIn: await agySignedIn(agy) } : { available: false, signedIn: false },
+          fallback: assistant ? { provider: assistant.provider, model: assistant.model, label: assistant.label } : null,
+        },
       })
     }
     if (path === 'insights') return json(res, 200, computeInsights(await store.read()))
@@ -1922,10 +2016,19 @@ async function route(ctx, store, desk, req, res) {
       const before = modelInfo(ctx)
       const updated = await desk.settings.update(body)
       setAssistantModel(updated.assistant)
+      // 初稿模型可能换过，模型目录和本机 Gemini 的登录状态都重新看一次
+      resetModelRouteCache()
+      resetAgyStatusCache()
       const after = modelInfo(ctx)
       // 换了模型，上一个模型的失败状态不再算数
       if (before?.provider !== after?.provider || before?.model !== after?.model) Object.assign(modelStatus, { ok: null, error: null })
-      return json(res, 200, { ...publicSettings(updated, Boolean(imageTool(ctx))), defaultExportDir: defaultExportDir(), assistantEffective: modelInfo(ctx)?.label ?? null })
+      const draft = await resolveDraftBackend(ctx, updated)
+      return json(res, 200, {
+        ...publicSettings(updated, Boolean(imageTool(ctx))),
+        defaultExportDir: defaultExportDir(),
+        assistantEffective: modelInfo(ctx)?.label ?? null,
+        draftEffective: draft ? { backend: draft.kind, provider: draft.provider, model: draft.model, label: draft.label, effort: draft.effort, source: draft.source } : null,
+      })
     }
     case 'settings/test': {
       const settings = await desk.settings.read()
