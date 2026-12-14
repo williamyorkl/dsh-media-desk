@@ -216,6 +216,26 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-post-suggest p { margin: 0; color: var(--ink3); font-size: 11px; line-height: 16px; }
 .md-post-suggest button { align-self: flex-start; margin-top: 2px; }
 .md-post-suggest-stat { color: var(--ink3); font-size: 10.5px; }
+.md-ag-import { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 8px; border-radius: 9px; border: .5px solid var(--line-strong); background: color-mix(in srgb, var(--card) 72%, transparent); }
+.md-ag-import-head { display: flex; align-items: center; gap: 6px; }
+.md-ag-import-head b { flex: 1; min-width: 0; font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.md-ag-import-head .md-ag-import-close { align-self: center; flex: none; width: 20px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink3); display: inline-flex; align-items: center; justify-content: center; }
+.md-ag-import-head .md-ag-import-close:hover { background: var(--hover); color: var(--ink); }
+.md-ag-import-hint { margin: 0; color: var(--ink3); font-size: 10.5px; line-height: 15px; }
+.md-ag-import-note, .md-ag-import-error { font-size: 10.5px; line-height: 15px; color: var(--ink3); white-space: pre-wrap; }
+.md-ag-import-error { color: #d13c35; }
+.md-ag-import-files { display: flex; flex-direction: column; gap: 5px; max-height: 240px; overflow: auto; }
+.md-ag-import-file { display: flex; flex-direction: column; gap: 4px; padding: 7px 8px; border-radius: 8px; border: .5px solid var(--line); background: color-mix(in srgb, var(--card) 82%, transparent); }
+.md-ag-import-file.is-picked { border-color: color-mix(in srgb, var(--primary) 36%, transparent); background: color-mix(in srgb, var(--primary) 6%, var(--card)); }
+.md-ag-import-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.md-ag-import-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; color: var(--ink); }
+.md-ag-import-badge { flex: none; padding: 1px 5px; border-radius: 999px; font-size: 9px; line-height: 14px; color: var(--ink3); background: var(--hover); }
+.md-ag-import-badge.is-both, .md-ag-import-badge.is-script, .md-ag-import-badge.is-storyboard { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.md-ag-import-meta { color: var(--ink3); font-size: 10px; line-height: 14px; }
+.md-ag-import-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.md-ag-import-actions .md-btn { align-self: auto; margin-top: 0; height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11px; }
+.md-ag-import-dir { display: block; padding: 5px 6px; border-radius: 6px; border: .5px solid var(--line); background: var(--card); color: var(--ink3); font-size: 9.5px; line-height: 13px; word-break: break-all; user-select: all; }
+.md-ag-import-input { display: none; }
 .md-sel-menu { position: fixed; z-index: 70; width: 300px; max-height: 320px; display: flex; flex-direction: column; border-radius: 12px; background: var(--card); border: .5px solid var(--line); box-shadow: var(--dsw-elevation-prominent); overflow: hidden; }
 .md-sel-menu-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: .5px solid var(--line); }
 .md-sel-menu-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--ink); }

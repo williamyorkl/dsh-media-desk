@@ -344,6 +344,16 @@ export function draftHandoff(id) {
   return request('draft/handoff', { id })
 }
 
+/** 这篇帖子导出目录里的 Markdown 成果（视频稿 / 视频镜头分镜稿）。 */
+export function draftImportFiles(id) {
+  return request(`draft/import-files?id=${encodeURIComponent(id)}`)
+}
+
+/** 导入 Antigravity 成果：target = draft | storyboard | both。 */
+export function draftImport(id, payload) {
+  return request('draft/import', { id, ...payload })
+}
+
 export function postAnnotate(id, annotation) {
   return request('post', { action: 'annotate', id, ...annotation })
 }

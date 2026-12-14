@@ -107,6 +107,96 @@ export async function postVideoPlan(id) {
 
 const stub = async () => ({})
 
+// Antigravity 成果导入：列表里给两份 Markdown，导入后真的改帖子字段。
+const IMPORTED_CARD = `# 《导入标题》口播视频分镜与素材规划
+
+> **适用形式**：竖屏口播
+
+## 逐段口播与画面分镜脚本
+
+### 第 1 段 · 开场
+
+- **口播正文**：
+  导入的第一段。
+- **画面拆分建议**：
+  1. 真人口播近景。
+
+### 第 2 段 · 结尾
+
+- **口播正文**：
+  导入的第二段。
+- **画面拆分建议**：
+  1. 画面定格。
+`
+export async function draftImportFiles() {
+  return {
+    dir: '/Users/test/自媒体工作台/测试帖子',
+    files: [
+      {
+        name: '初稿-Antigravity.md',
+        rel: '初稿-Antigravity.md',
+        path: '/Users/test/自媒体工作台/测试帖子/初稿-Antigravity.md',
+        size: 1234,
+        mtimeMs: 1765700000000,
+        updatedAt: '2026-12-14T12:00:00.000Z',
+        kind: 'script',
+        hasScript: true,
+        hasStoryboard: false,
+        segments: 0,
+        title: '导入标题',
+      },
+      {
+        name: '视频口播分镜脚本-Antigravity.md',
+        rel: '视频口播分镜脚本-Antigravity.md',
+        path: '/Users/test/自媒体工作台/测试帖子/视频口播分镜脚本-Antigravity.md',
+        size: 5678,
+        mtimeMs: 1765700100000,
+        updatedAt: '2026-12-14T12:01:40.000Z',
+        kind: 'both',
+        hasScript: true,
+        hasStoryboard: true,
+        segments: 2,
+        title: '导入标题',
+      },
+    ],
+  }
+}
+
+export async function draftImport(id, payload = {}) {
+  const target = payload.target || 'draft'
+  const post = snapshot.state.posts.find(row => row.id === id)
+  if (!post) throw new Error('找不到这个帖子')
+  const applied = {
+    draft: target === 'draft' || target === 'both',
+    storyboard: target === 'storyboard' || target === 'both',
+  }
+  const patch = { updatedAt: '2026-12-14T12:05:00.000Z' }
+  if (applied.draft) {
+    Object.assign(patch, {
+      title: '导入标题',
+      draft: '导入的第一段。\n\n导入的第二段。',
+      citations: [],
+      aiMarks: [],
+    })
+  }
+  if (applied.storyboard) {
+    const at = '2026-12-14T12:05:00.000Z'
+    Object.assign(patch, {
+      videoCard: { raw: IMPORTED_CARD, at, origin: 'antigravity', source: payload.filename || '视频口播分镜脚本-Antigravity.md' },
+      videoPlan: buildVideoPlan({ raw: IMPORTED_CARD, draft: '导入的第一段。\n\n导入的第二段。', items: snapshot.state.items }),
+    })
+  }
+  patchPost(id, patch)
+  return {
+    target,
+    applied,
+    file: payload.filename || '视频口播分镜脚本-Antigravity.md',
+    warnings: [],
+    post: snapshot.state.posts.find(row => row.id === id),
+    state: snapshot.state,
+  }
+}
+
 /** 模型选择器用的假目录：DeepSeek（带 1214 角标）+ Gemini。 */
 const MODEL_PROVIDERS = [
   {
