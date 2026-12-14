@@ -214,7 +214,16 @@ export function VoicePanel({ post }) {
       audio.removeEventListener('error', onError)
     }
     const onEnd = () => { cleanup(); resolve() }
-    const onError = () => { cleanup(); reject(new Error(t('这段播不出来，试着重生成一次'))) }
+    const onError = () => {
+      cleanup()
+      // 播不出来时再看一眼文件本身：401/404 是地址/令牌问题，200 还报错才是解码问题
+      const src = audio.src
+      fetch(src, { cache: 'no-store' })
+        .then(res => reject(new Error(res.ok
+          ? t('这段播不出来（文件能取到但浏览器解不了码），试着重生成一次')
+          : t('这段播不出来（HTTP {status}），刷新页面后再试', { status: res.status }))))
+        .catch(() => reject(new Error(t('这段播不出来（取不到本地音频），刷新页面后再试'))))
+    }
     audio.addEventListener('ended', onEnd)
     audio.addEventListener('pause', onEnd)
     audio.addEventListener('error', onError)
