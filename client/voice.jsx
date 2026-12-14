@@ -3,7 +3,7 @@
 // 这里的「段」是工作台口径：口播稿里的一个非空行。每段一条独立音频，
 // 段尾停顿只是数字（pause），改它不用重新推理。
 import React from 'react'
-import { mediaSrc, saveSettings, setDesk, toast, useDesk, voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSave, voiceSay, voiceScript, voiceScriptState, voiceStatusInfo, voiceWhole, voiceWholeExport } from './desk.js'
+import { loadDesk, mediaSrc, saveSettings, setDesk, toast, useDesk, voiceAll, voiceCancel, voiceExportFile, voiceJob, voiceReroll, voiceRevealFile, voiceSave, voiceSay, voiceScript, voiceScriptState, voiceStatusInfo, voiceWhole, voiceWholeExport } from './desk.js'
 import { t } from './i18n.js'
 import { Dialog, Icon, Segmented } from './ui.jsx'
 import { QWEN_VOICES, QWEN_VOICE_GROUPS } from './qwen-voices.js'
@@ -203,31 +203,45 @@ export function VoicePanel({ post }) {
     return audioRef.current
   }
 
-  const playFile = (file, paraId) => new Promise((resolve, reject) => {
+  // 播不出来时再看一眼文件本身：401/403 是令牌过期（插件重载过），404 是地址问题，200 还报错才是解码问题
+  const diagnoseAudio = async (src) => {
+    try {
+      const res = await fetch(src, { cache: 'no-store' })
+      if (res.status === 401 || res.status === 403) return Object.assign(new Error(t('音频地址过期了')), { staleToken: true })
+      if (!res.ok) return new Error(t('这段播不出来（HTTP {status}），试着重生成一次', { status: res.status }))
+      return new Error(t('这段播不出来（文件能取到但浏览器解不了码），试着重生成一次'))
+    } catch {
+      return new Error(t('这段播不出来（取不到本地音频），刷新页面后再试'))
+    }
+  }
+
+  const playFile = (file, paraId, retried = false) => new Promise((resolve, reject) => {
     const audio = ensureAudio()
     audio.dataset.para = paraId || ''
     // 音频文件被就地修过（比如 wav 头长度），URL 不变会被浏览器缓存一小时，这里每次播放带一个版本参数
-    audio.src = mediaSrc(`${FILE_BASE}${file}`, `p${Date.now()}`)
+    const src = mediaSrc(`${FILE_BASE}${file}`, `p${Date.now()}`)
+    audio.src = src
     const cleanup = () => {
       audio.removeEventListener('ended', onEnd)
       audio.removeEventListener('pause', onEnd)
       audio.removeEventListener('error', onError)
     }
     const onEnd = () => { cleanup(); resolve() }
-    const onError = () => {
+    const fail = async () => {
       cleanup()
-      // 播不出来时再看一眼文件本身：401/404 是地址/令牌问题，200 还报错才是解码问题
-      const src = audio.src
-      fetch(src, { cache: 'no-store' })
-        .then(res => reject(new Error(res.ok
-          ? t('这段播不出来（文件能取到但浏览器解不了码），试着重生成一次')
-          : t('这段播不出来（HTTP {status}），刷新页面后再试', { status: res.status }))))
-        .catch(() => reject(new Error(t('这段播不出来（取不到本地音频），刷新页面后再试'))))
+      const err = await diagnoseAudio(src)
+      // 令牌过期（插件重载过）：重新取一次工作台快照拿新令牌，再试一次
+      if (err.staleToken && !retried) {
+        await loadDesk().catch(() => {})
+        try { return resolve(await playFile(file, paraId, true)) } catch (next) { return reject(next) }
+      }
+      reject(err)
     }
+    const onError = () => { fail() }
     audio.addEventListener('ended', onEnd)
     audio.addEventListener('pause', onEnd)
     audio.addEventListener('error', onError)
-    audio.play().catch((err) => { cleanup(); reject(err) })
+    audio.play().catch(() => { fail() })
   })
 
   const generateOne = async (para, options = {}) => {
