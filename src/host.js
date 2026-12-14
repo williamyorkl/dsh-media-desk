@@ -103,7 +103,9 @@ async function sendFile(req, res, file) {
   }
   res.setHeader('content-type', type)
   res.setHeader('accept-ranges', 'bytes')
-  res.setHeader('cache-control', 'private, max-age=3600')
+  // 音频会被就地修（wav 头、重新合成），别让浏览器缓存一小时
+  const audioFile = ['.wav', '.mp3', '.m4a'].includes(extname(file).toLowerCase())
+  res.setHeader('cache-control', audioFile ? 'private, no-cache' : 'private, max-age=3600')
   res.setHeader('x-content-type-options', 'nosniff')
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '')
   if (range && (range[1] || range[2])) {

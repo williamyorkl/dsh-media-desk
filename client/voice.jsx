@@ -206,7 +206,8 @@ export function VoicePanel({ post }) {
   const playFile = (file, paraId) => new Promise((resolve, reject) => {
     const audio = ensureAudio()
     audio.dataset.para = paraId || ''
-    audio.src = mediaSrc(`${FILE_BASE}${file}`)
+    // 音频文件被就地修过（比如 wav 头长度），URL 不变会被浏览器缓存一小时，这里每次播放带一个版本参数
+    audio.src = mediaSrc(`${FILE_BASE}${file}`, `p${Date.now()}`)
     const cleanup = () => {
       audio.removeEventListener('ended', onEnd)
       audio.removeEventListener('pause', onEnd)
