@@ -213,6 +213,44 @@ export const QWEN_TTS_MODEL = 'qwen-audio-3.1-tts-plus'
 export const QWEN_TTS_VOICE = 'longanhuan_v3.1'
 export const QWEN_TTS_PATH = '/services/audio/tts/SpeechSynthesizer'
 
+/**
+ * 云端返回的 wav 头是流式的：RIFF/data 长度写着 0x7FFFFFFF 左右（约 2GB），
+ * 实际文件只有几百 KB。ffprobe 能扫出时长，但浏览器按头里的长度找数据会直接报错播不出来。
+ * 这里按真实文件长度把 RIFF 和 data 两个长度改回来。
+ * @param {Buffer} input - 下载到的字节。
+ * @returns {Buffer} 修好头的字节（不是 wav 就原样返回）。
+ */
+export function repairWavHeader(input) {
+  const buf = Buffer.from(input)
+  if (buf.length < 44) return buf
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return buf
+  let offset = 12
+  let dataOffset = -1
+  while (offset + 8 <= buf.length) {
+    const id = buf.toString('ascii', offset, offset + 4)
+    const size = buf.readUInt32LE(offset + 4)
+    if (id === 'data') {
+      dataOffset = offset + 8
+      break
+    }
+    const next = offset + 8 + size + (size % 2)
+    if (size <= 0 || next <= offset || next > buf.length) break
+    offset = next
+  }
+  // 前面的块长度也被写坏时，退回到直接找 data 标记
+  if (dataOffset < 0) {
+    const found = buf.indexOf('data', 12)
+    if (found >= 0 && found + 8 <= buf.length) dataOffset = found + 8
+  }
+  if (dataOffset < 0) return buf
+  const dataSize = buf.length - dataOffset
+  const riffSize = buf.length - 8
+  if (buf.readUInt32LE(dataOffset - 4) === dataSize && buf.readUInt32LE(4) === riffSize) return buf
+  buf.writeUInt32LE(riffSize, 4)
+  buf.writeUInt32LE(dataSize, dataOffset - 4)
+  return buf
+}
+
 /** 云端不认 ChatTTS 的标签，发之前换成标点：气口保留成逗号，笑声直接去掉。 */
 export function stripVoiceTags(text) {
   return String(text ?? '')
@@ -277,7 +315,8 @@ export async function qwenSynthesize(options = {}) {
   const audioUrl = data?.output?.audio?.url
   if (!audioUrl) throw Object.assign(new Error(tr('语音服务没返回音频地址')), { status: 502 })
 
-  const bytes = Buffer.from(await (await doFetch(audioUrl)).arrayBuffer())
+  // 云端 wav 头里的长度是流式占位（≈2GB），不改回真实长度浏览器播不出来
+  const bytes = repairWavHeader(Buffer.from(await (await doFetch(audioUrl)).arrayBuffer()))
   if (!bytes.length) throw Object.assign(new Error(tr('下载到的音频是空的')), { status: 502 })
   return { bytes, characters: Number(data?.usage?.characters) || 0, requestId: data?.request_id ?? '' }
 }

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import {
-  clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, qwenBody, qwenSynthesize, splitVoiceScript,
+  clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, qwenBody, qwenSynthesize, repairWavHeader, splitVoiceScript,
   joinWholeText, stripVoiceTags, sweepVoiceFiles, VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython,
   voiceScriptForStore, voiceStatus, voiceTotalDuration,
 } from '../src/voice.js'
@@ -416,4 +416,31 @@ test('合并列表里的路径带单引号也不会把命令拼坏', async (t) =
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+
+test('云端 wav 头：2GB 占位长度改成真实长度，浏览器才播得动', () => {
+  const data = Buffer.alloc(100, 7)
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(0x7fffffbf, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(24000, 24)
+  header.writeUInt32LE(48000, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write('data', 36)
+  header.writeUInt32LE(0x7fffff9b, 40)
+  const fixed = repairWavHeader(Buffer.concat([header, data]))
+  assert.equal(fixed.readUInt32LE(4), fixed.length - 8)
+  assert.equal(fixed.readUInt32LE(40), data.length)
+  // 已经是对的长度：原样返回
+  assert.ok(repairWavHeader(fixed).equals(fixed))
+  // 不是 wav：原样返回
+  const raw = Buffer.from('不是音频的一段文字，长度超过四十四个字节，用来确认不会被误改。')
+  assert.ok(repairWavHeader(raw).equals(raw))
 })
