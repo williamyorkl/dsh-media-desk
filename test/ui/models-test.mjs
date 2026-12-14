@@ -57,6 +57,8 @@ await sleep(400)
 const buttons = await js(`JSON.stringify([...document.querySelectorAll('.md-presets button')].map(b => b.textContent.trim()))`)
 check('初稿模型里出现 DeepSeek-V4.1-Flash 1214', buttons.filter(label => label === 'DeepSeek-V4.1-Flash 1214').length, 2)
 check('模型列表里也出现 Gemini', buttons.includes('Gemini 4 Neon'), true)
+const labels = await js(`JSON.stringify([...document.querySelectorAll('.md-form .md-field > span')].map(e => e.textContent.trim()))`)
+check('弹窗里分清了助手模型和指定初稿模型', labels.includes('助手模型') && labels.includes('指定初稿模型（Harness）'), true)
 
 const clicked = await js(`(() => {
   const matches = [...document.querySelectorAll('.md-presets button')].filter(b => b.textContent.trim() === 'DeepSeek-V4.1-Flash 1214')
