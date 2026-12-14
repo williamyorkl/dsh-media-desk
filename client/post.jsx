@@ -2,7 +2,7 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { applyRewrite, autolinkItem, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postFootage, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
+import { applyRewrite, autolinkItem, draftHandoff, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postFootage, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
 import { candidateMaterials, locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
 import { pickableFor, postRefs, toggleId, withoutId } from '../src/pools.js'
 import { threadForMark } from '../src/threads.js'
@@ -42,6 +42,7 @@ export function PostView() {
   const [sel, setSel] = React.useState({ start: 0, end: 0, text: '' })
   const [cites, setCites] = React.useState(post?.citations ?? [])
   const [genBusy, setGenBusy] = React.useState(false)
+  const [handoffBusy, setHandoffBusy] = React.useState(false)
   const [fontSize, setFontSize] = React.useState(post?.fontSize ?? 15)
   const [aiMarks, setAiMarks] = React.useState(post?.aiMarks ?? [])
   const [aiDots, setAiDots] = React.useState([])
@@ -384,6 +385,26 @@ export function PostView() {
       toast(err.message, { error: true })
     } finally {
       setGenBusy(false)
+    }
+  }
+
+  // 导出给本机 Antigravity：Prompt + 背景材料写进这篇的文件夹，Prompt 顺手复制到剪贴板
+  const runHandoff = async () => {
+    setHandoffBusy(true)
+    try {
+      const result = await draftHandoff(post.id)
+      let copied = false
+      try {
+        await navigator.clipboard.writeText(result.prompt)
+        copied = true
+      } catch {}
+      toast(copied
+        ? t('已写入 {path}，Prompt 已复制；到 Antigravity 粘贴即可', { path: result.promptPath })
+        : t('已写入 {path}，打开 Prompt 文件复制即可', { path: result.promptPath }))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setHandoffBusy(false)
     }
   }
 
@@ -778,6 +799,9 @@ export function PostView() {
                       {genBusy ? t('正在梳理…') : confirmGen ? t('确认覆盖当前草稿') : draft.trim() ? t('重新生成初稿') : t('生成初稿')}
                     </button>
                     {confirmGen ? <small className="md-post-suggest-stat">{t('覆盖会清空这篇稿子的 AI 标记、标注和讨论记录。')}</small> : null}
+                    <button type="button" className="md-btn is-small" disabled={!ideaRefs.length || handoffBusy} title={t('把材料背景和写稿要求写进这篇的文件夹，并复制 Prompt；到本机 Antigravity 粘贴即可。')} onClick={runHandoff}>
+                      {handoffBusy ? t('打包中…') : t('导出给 Antigravity')}
+                    </button>
                   </div>
                   {ideaRefs.map(item => {
                     const segments = segmentList(item)

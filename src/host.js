@@ -34,6 +34,7 @@ import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingAgManifests, writeHandoff } from './ag-bridge.js'
 import { patchRecord, recordFor } from './segment-visual.js'
 import { channelContextBlock, normalizePersona } from './persona.js'
+import { writeDraftHandoff } from './antigravity.js'
 import { normalizePolishResult, polishPrompts } from './polish.js'
 import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
 import { fallbackMatchShots, hasVisualIndex, indexVideoScenes, matchShotsPrompts, normalizeShotMatches, visionConfig } from './visual-index.js'
@@ -712,6 +713,25 @@ async function generateDraft(ctx, store, desk, id) {
     effort: effortUsed,
     route: backend ? { backend: backend.kind, provider: backend.provider, model: modelId || backend.model, label: backend.label, source: backend.source } : null,
   }
+}
+
+/**
+ * 把初稿任务导出给本机 Antigravity：写一份 Prompt + 一份素材背景到这篇的文件夹，并把 Prompt 返回给前端复制。
+ */
+async function exportDraftHandoff(store, desk, id) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === id)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const refs = (post.inspirationIds ?? []).map(refId => state.items.find(item => item.id === refId)).filter(Boolean)
+  if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条参考素材，再生成初稿')), { status: 400 })
+  const materials = refs.map(item => digestOf(item, 400, tagNamesOf(item, state), { body: 8000, clip: 30_000, ocr: 16_000, segment: 600 }))
+  const settings = await desk.settings.read()
+  return writeDraftHandoff({
+    exportDir: resolveExportDir(settings.exportDir),
+    post,
+    materials,
+    channelContext: channelContextBlock(state, post, { includeFootage: false }),
+  })
 }
 
 /**
@@ -2187,6 +2207,7 @@ async function route(ctx, store, desk, req, res) {
     case 'ocr': return json(res, 200, await ocrItem(store, String(body.id || '')))
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
+    case 'draft/handoff': return json(res, 200, await exportDraftHandoff(store, desk, String(body.id || '')))
     case 'voice-script': return json(res, 200, await generateVoiceScript(ctx, store, await desk.settings.read(), String(body.id || '')))
     case 'voice/status': return json(res, 200, voiceStatusView(desk, await desk.settings.read()))
     case 'voice/script': {

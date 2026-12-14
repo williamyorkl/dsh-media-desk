@@ -339,6 +339,11 @@ export function generateDraft(id) {
   return request('draft', { id })
 }
 
+/** 把初稿任务导出给本机 Antigravity：写 Prompt + 背景材料到这篇的文件夹。 */
+export function draftHandoff(id) {
+  return request('draft/handoff', { id })
+}
+
 export function postAnnotate(id, annotation) {
   return request('post', { action: 'annotate', id, ...annotation })
 }
