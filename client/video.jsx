@@ -1,4 +1,4 @@
-// 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影素材、执行视觉镜头语义索引并交给 ChatCut 剪辑。
+// 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影切片（只下名场面，不下整片）、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
 import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes } from './desk.js'
 import { t } from './i18n.js'
@@ -49,7 +49,7 @@ const PLACEHOLDER = `# 【剪辑卡】标题
 const PREPARE_STAGE_LABEL = {
   starting: '准备中',
   card: '生成剪辑卡',
-  fetch: '搜片下载电影素材',
+  fetch: '搜片下载电影切片',
   index: '视觉镜头语义索引',
   match: '语义匹配镜头入点',
   done: '配片与索引完成',

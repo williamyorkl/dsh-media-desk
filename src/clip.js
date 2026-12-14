@@ -111,23 +111,32 @@ async function ytInfo(url, cookiesFile) {
 }
 
 /**
+ * 只下某一段时 yt-dlp 的参数。整条 4K 有时要下好几百兆，等不起；
+ * 自动配片也只该拿「那一场」，不是整部电影。
+ * @param {{start?: number, end?: number}|null} section - 秒
+ * @returns {string[]}
+ */
+export function sectionArgs(section) {
+  if (!section) return []
+  const start = Math.max(0, Number(section.start) || 0)
+  const end = Math.max(start + 1, Number(section.end) || 0)
+  return ['--download-sections', `*${start.toFixed(1)}-${end.toFixed(1)}`, '--force-keyframes-at-cuts']
+}
+
+/**
  * 下原片（给剪辑用）：不限 720，能拿到多高拿多高。
  * 导入时那份是网页能播的压缩版，做成片会糊，所以剪辑前按需重下一份。
  * @param {string} url - 原视频链接。
  * @param {string} dir - 临时目录。
- * @param {{cookiesFile?: string, maxHeight?: number}} [options] - cookies 和画质上限。
+ * @param {{cookiesFile?: string, maxHeight?: number, section?: {start: number, end: number}}} [options] - cookies、画质上限和只下的那一段。
  * @returns {Promise<string|null>} 本地文件路径。
  */
 export async function downloadOriginal(url, dir, { cookiesFile = '', maxHeight = 2160, section = null } = {}) {
   const template = join(dir, 'orig.%(ext)s')
-  // 只下用得到的那一段：整条 4K 有时要下好几百兆，等不起
-  const cut = section
-    ? ['--download-sections', `*${Math.max(0, section.start).toFixed(1)}-${section.end.toFixed(1)}`, '--force-keyframes-at-cuts']
-    : []
   await exec('yt-dlp', [
     '-f', `bv*[height<=${maxHeight}]+ba/b[height<=${maxHeight}]/b`,
     '--merge-output-format', 'mp4', '--no-playlist', '--no-warnings',
-    ...cut, ...cookieArgs(cookiesFile), '-o', template, url,
+    ...sectionArgs(section), ...cookieArgs(cookiesFile), '-o', template, url,
   ], { timeout: 1_800_000 })
   const found = await exec('bash', ['-lc', `ls -1 "${dir}"/orig.* 2>/dev/null | head -1`])
   return found.stdout.trim() || null
@@ -168,7 +177,7 @@ async function downloadArticleImages(urls, dir) {
 }
 
 /** 下到临时目录，返回视频文件路径（图片笔记则返回 null + 图片列表）。 */
-async function download(url, platform, dir, cookiesFile) {
+async function download(url, platform, dir, cookiesFile, section = null) {
   if (platform === 'xiaohongshu') {
     const { stdout } = await exec('python3', [XHS, url, '--dir', dir], { timeout: 900_000 })
     const info = lastJson(stdout)
@@ -179,7 +188,8 @@ async function download(url, platform, dir, cookiesFile) {
   const template = join(dir, 'source.%(ext)s')
   await exec('yt-dlp', [
     '-f', 'bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[ext=mp4]/b',
-    '--merge-output-format', 'mp4', '--no-playlist', '--no-warnings', ...cookieArgs(cookiesFile), '-o', template, url,
+    '--merge-output-format', 'mp4', '--no-playlist', '--no-warnings',
+    ...sectionArgs(section), ...cookieArgs(cookiesFile), '-o', template, url,
   ], { timeout: 1_800_000 })
   const found = await exec('bash', ['-lc', `ls -1 "${dir}"/source.* 2>/dev/null | head -1`])
   const file = found.stdout.trim()
@@ -192,6 +202,17 @@ async function videoSize(file) {
   ])
   const stream = JSON.parse(stdout || '{}').streams?.[0] ?? {}
   return { w: Number(stream.width) || 0, h: Number(stream.height) || 0 }
+}
+
+/** 落盘后的真实时长（秒）：只下了一段时，info.duration 是整条视频的，不能直接当素材时长用。 */
+async function videoDuration(file) {
+  try {
+    const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', file])
+    const sec = Number(JSON.parse(stdout || '{}').format?.duration) || 0
+    return sec > 0 ? Math.round(sec * 10) / 10 : 0
+  } catch {
+    return 0
+  }
 }
 
 /** 超过上限就压：先 720 宽 CRF33，仍超标再按码率压到 480 宽。 */
@@ -266,7 +287,8 @@ async function storeLocal({ video, cover, imageFiles }, itemId, filesDir) {
     if (result.video) result.video.poster = result.poster
   }
   result.images = []
-  for (const [index, file] of (imageFiles ?? []).slice(0, maxImages).entries()) {
+  // 上限在调用方按平台切好了（公众号 12 张、其他 6 张），这里直接照单落盘
+  for (const [index, file] of (imageFiles ?? []).entries()) {
     const name = `clip-${itemId}-${index + 1}${extname(file) || '.jpg'}`
     await copyFile(file, join(filesDir, name))
     result.images.push({ src: `media-desk/files/${name}` })
@@ -293,10 +315,11 @@ async function storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, ma
 
 /**
  * 剪藏一条链接。调用方负责把结果写进条目（item.clip）。
- * @param {{url: string, itemId: string, filesDir: string, settings: object}} input
+ * @param {{url: string, itemId: string, filesDir: string, settings: object, section?: {start: number, end: number}|null}} input
+ *   section：只下这一段（自动配片从长片源里截名场面用），下到的文件时间轴从 0 开始。
  * @returns {Promise<object>} 可直接存进 item.clip 的记录
  */
-export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '', onStage, purpose = 'idea' }) {
+export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle = '', onStage, purpose = 'idea', section = null }) {
   // 片源只要视频本身和封面：转录和 OCR 都是给写稿用的，跳过能省一次 ASR 和一次视觉识别
   const textNeeded = purpose !== 'footage'
   const platform = platformOf(url)
@@ -321,7 +344,7 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       await refreshCookies(clipSettings.cookieRefresh)
       try {
         info = await ytInfo(url, clipSettings.cookiesFile)
-        media = await download(url, platform, dir, clipSettings.cookiesFile)
+        media = await download(url, platform, dir, clipSettings.cookiesFile, section)
       } catch (err) {
         // yt-dlp 不支持这类页面（或平台不让抓）时，退回读 og 元数据，至少把文字和封面留住
         const page = await harvest(url)
@@ -352,8 +375,13 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
         ? await storeQiniu({ video, cover, imageFiles }, itemId, clipSettings, article ? 12 : 6)
         : await storeLocal({ video, cover, imageFiles: article ? imageFiles.slice(0, 12) : imageFiles }, itemId, filesDir)
 
-    // 时长：片源卡片和剪辑都要它；yt-dlp 的 info 里已经有，不用再 ffprobe 一遍
-    if (stored.video && Number(info.duration) > 0) stored.video.dur = Math.round(Number(info.duration) * 1000)
+    // 时长：片源卡片和剪辑都要它。只下了一段时，info 里的是整条源视频的时长，
+    // 必须用落盘文件重新量一次，否则素材时间轴会拖到两小时之外。
+    if (stored.video) {
+      const ownDur = section ? await videoDuration(video) : 0
+      const durSec = ownDur || Number(info.duration) || 0
+      if (durSec > 0) stored.video.dur = Math.round(durSec * 1000)
+    }
 
     // 图片素材：先认出图里的文字，分析才有内容可用
     let ocr = null
@@ -393,6 +421,8 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       ...(info.summary ? { summary: info.summary } : {}),
       ...(articleBlocks ? { article: { title: article.title, author: article.author, publishedAt: article.publishedAt, blocks: articleBlocks } } : {}),
       socialTags: info.socialTags ?? topicsOf(info.text),
+      // 这条素材在原视频里的位置：0 就是「素材 0 秒」对应的原片秒数，重新下高清版时按它对齐
+      ...(section ? { section: { start: Math.max(0, Math.round((Number(section.start) || 0) * 10) / 10), end: Math.max(0, Math.round((Number(section.end) || 0) * 10) / 10) } } : {}),
       ...stored,
     }
     if (onStage) {
