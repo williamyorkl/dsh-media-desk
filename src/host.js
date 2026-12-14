@@ -681,7 +681,7 @@ async function generateDraft(ctx, store, desk, id) {
   try {
     const { system, user } = draftPrompt(post, materials, channelContextBlock(state, post))
     promptChars = user.length
-    const answer = await draftJsonCall(ctx, { system, user, backend, signal: AbortSignal.timeout(240_000) })
+    const answer = await draftJsonCall(ctx, { system, user, backend, signal: AbortSignal.timeout(300_000) })
     parsed = answer.parsed
     model = answer.result.model
     modelId = answer.result.modelId || ''

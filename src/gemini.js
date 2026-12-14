@@ -90,7 +90,7 @@ export function geminiErrorMessage(status, message) {
  * @param {{apiKey: string, baseUrl?: string, pinned?: string, system?: string, user: string, thinking?: string, maxTokens?: number, signal?: AbortSignal, fetchImpl?: typeof fetch}} request - 请求。
  * @returns {Promise<{text: string, model: string, usage: object|null}>} 正文和真正生效的模型。
  */
-export async function geminiDraft({ apiKey, baseUrl = DEFAULT_GEMINI_BASE, pinned = '', system = '', user, thinking = 'max', maxTokens = 16_384, signal, fetchImpl, perModelTimeoutMs = 90_000 }) {
+export async function geminiDraft({ apiKey, baseUrl = DEFAULT_GEMINI_BASE, pinned = '', system = '', user, thinking = 'max', maxTokens = 16_384, signal, fetchImpl, perModelTimeoutMs = 150_000 }) {
   const key = String(apiKey || '').trim()
   if (!key) throw Object.assign(new Error(tr('还没填 Gemini API Key')), { status: 400 })
   const doFetch = fetchImpl ?? fetch
