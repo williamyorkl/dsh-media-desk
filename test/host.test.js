@@ -8,7 +8,7 @@ import { assertPublicUrl, harvest, harvestText } from '../src/harvest.js'
 import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/style.js'
 import { articlePrompts, planPrompts } from '../src/ai.js'
 import { migrateState } from '../src/seed.js'
-import { requestRejection } from '../src/host.js'
+import { mediaRouteAuth, mediaToken, requestRejection } from '../src/host.js'
 import { localIntent, parseWhen } from '../src/intents.js'
 import { computeInsights, exportSkill, proposeRules } from '../src/learn.js'
 import { applyOps } from '../src/ops.js'
@@ -162,14 +162,29 @@ test('computeInsights 汇总与逐日数据一致', () => {
   assert.equal(data.platforms.reduce((a, b) => a + b.views, 0), data.views)
 })
 
-test('requestRejection 没有鉴权服务时拒绝，有服务时听它的', () => {
-  const req = { headers: { cookie: 'x' } }
-  assert.equal(requestRejection({ get: () => undefined }, req), 403)
-  assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, req), 401)
+test('路由准入：带媒体令牌的文件直连匿名，其余交给宿主登录凭证', () => {
+  const base = 'http://127.0.0.1:63087'
+  const fileUrl = new URL(`${base}/media-desk/files/clip-1.mp4?t=${mediaToken.token}`)
+  assert.equal(mediaRouteAuth({ method: 'GET', url: fileUrl }), 'anonymous')
+  assert.equal(mediaRouteAuth({ method: 'POST', url: fileUrl }), 'required')
+  assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/state`) }), 'required')
+  assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/files/a.mp4?t=wrong`) }), 'required')
+})
+
+test('requestRejection 兼容两代宿主：老宿主听鉴权服务，新宿主已准入就放行', () => {
+  const req = { headers: { cookie: 'x' }, method: 'GET' }
+  const stateUrl = new URL('http://127.0.0.1:63087/media-desk/state')
+  // DSH 0.3+：connection 上已经没有 requestRejection，路由层准入过就直接放行
+  assert.equal(requestRejection({ get: () => undefined }, req, stateUrl), null)
+  assert.equal(requestRejection({ get: () => ({}) }, req, stateUrl), null)
+  // DSH 0.2：仍然按鉴权服务的结论
+  assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, req, stateUrl), 401)
   let seen = null
-  const allowed = requestRejection({ get: () => ({ requestRejection: (r) => { seen = r; return undefined } }) }, req)
-  assert.equal(allowed, undefined)
+  assert.equal(requestRejection({ get: () => ({ requestRejection: (r) => { seen = r } }) }, req, stateUrl), null)
   assert.equal(seen.headers, req.headers)
+  // 媒体文件直连不问宿主
+  const fileUrl = new URL(`http://127.0.0.1:63087/media-desk/files/a.mp4?t=${mediaToken.token}`)
+  assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, req, fileUrl), null)
 })
 
 test('exportSkill 不导出示例规则和示例人物', async () => {

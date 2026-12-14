@@ -53,7 +53,7 @@ const ASSETS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets')
 const MAX_JSON = 4_000_000
 const MAX_UPLOAD = 250_000_000
 // 桌面端页面用 ?t= 令牌直接取媒体文件（相对地址会被 dsh-app:// 转发成不可拖动的流）
-const mediaToken = createMediaToken()
+export const mediaToken = createMediaToken()
 
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
 // 上传只收图片和视频：音频（.mp3/.wav）是口播功能自己产生的，不让用户上传，免得 kind 判错
@@ -2275,16 +2275,31 @@ async function route(ctx, store, desk, req, res) {
 }
 
 /**
- * Web 服务不会替插件路由鉴权，所以每个请求都要自己走一遍 Host/Origin 和登录凭证检查。
- * 拿不到鉴权服务时一律拒绝。
- * @param {object} ctx - Cordis 上下文。
- * @param {{headers: object}} req - HTTP 请求。
- * @returns {number|undefined} 拒绝时的状态码；可以继续时为 undefined。
+ * 路由准入策略（DSH 0.3+ 的 webServer 会先按它放行，再进 handler）：
+ * 带媒体令牌的 GET/HEAD 文件请求允许匿名——桌面端页面跨站取视频，带不上宿主的 cookie；
+ * 其余请求一律 required，交给宿主的登录凭证检查。
+ * @param {{method?: string, url?: URL}} request - webServer 的 WebAuthRequest。
+ * @returns {'anonymous'|'required'}
  */
-export function requestRejection(ctx, req) {
+export function mediaRouteAuth(request) {
+  return mediaToken.allows(request, request?.url) ? 'anonymous' : 'required'
+}
+
+/**
+ * 兼容两代宿主的鉴权检查：
+ * - DSH ≤0.2：路由层不鉴权，必须自己问 connection.requestRejection；
+ * - DSH ≥0.3：webServer 已按 auth 策略准入，并且移除了 requestRejection，这里直接放行。
+ * 带媒体令牌的文件直连永远放行（页面的 <video>/<img> 跨站请求带不上 cookie）。
+ * @param {object} ctx - Cordis 上下文。
+ * @param {{headers: object, method?: string}} req - HTTP 请求。
+ * @param {URL} [url] - 解析好的请求地址。
+ * @returns {number|null} 拒绝时的状态码；null 表示放行。
+ */
+export function requestRejection(ctx, req, url = null) {
+  if (url && mediaToken.allows(req, url)) return null
   const connection = ctx.get('connection')
-  if (typeof connection?.requestRejection !== 'function') return 403
-  return connection.requestRejection({ headers: req.headers })
+  if (typeof connection?.requestRejection !== 'function') return null
+  return connection.requestRejection({ headers: req.headers }) ?? null
 }
 
 export const name = 'dsh-media-desk'
@@ -2312,10 +2327,11 @@ export default {
     ctx.effect(() => ctx.webServer.register({
       kind: 'prefix',
       path: '/media-desk',
+      auth: mediaRouteAuth,
       handler: async (req, res) => {
         try {
           const url = new URL(req.url || '/', 'http://local')
-          const rejection = mediaToken.allows(req, url) ? null : requestRejection(ctx, req)
+          const rejection = requestRejection(ctx, req, url)
           if (rejection) {
             json(res, rejection, { error: tr('未授权') })
             return

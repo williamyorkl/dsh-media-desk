@@ -276,6 +276,19 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
   这条是补真机上的坑：相关模式把卡片钉在那一圈里，`posOf` 不看用户拖过的位置，拖完就弹回原处；
   另外构图 effect 依赖 `relatedSpots`，items 每变一次（剪藏进度、别的卡片改动）就把镜头拽回去。
 
+## DSH 0.3 的路由准入（2026-12-14 踩过）
+
+DSH 0.3.0-rc.1 起 `webServer.register` **默认要求登录准入**，并且 Connection 删掉了
+`requestRejection`。插件原来「路由自己不鉴权、由 `connection.requestRejection` 兜」的写法
+在新宿主上会直接返回「未授权」：接口返回 403，桌面端页面一片空白。
+
+- 路由注册显式给 `auth: mediaRouteAuth`：带媒体令牌的 GET/HEAD 文件请求 `anonymous`
+  （桌面端页面跨站取 `<video>`/`<img>` 带不上宿主 cookie），其余 `required`。
+- handler 里保留 `requestRejection(ctx, req, url)` 做兼容：老宿主（没有路由准入）仍问
+  `connection.requestRejection`；新宿主发现这个 API 不存在就放行（准入已经在路由层做完）。
+- `engines.dsh` 放宽到 `>=0.2.1-rc.5 <0.4.0`。
+- 单测：`test/host.test.js` 的「路由准入」「requestRejection 兼容两代宿主」两个用例。
+
 ## 构建与装到本地 DSH
 
 ```bash
