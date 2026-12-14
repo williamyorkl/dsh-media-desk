@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { projectOf } from './persona.js'
 import { canvasOf } from './video-build.js'
 import { buildVideoPlan } from './video-card.js'
+import { groupSegments, mergeSegmentAssets, slotKey } from './segment-visual.js'
 
 export function agAssetsDir(root) {
   return join(root, 'ag-assets')
@@ -40,11 +41,12 @@ export function normalizeVisualAsset(raw) {
  * @param {{state: object, post: object, plan: object, root: string, filesDir: string}} input
  * @returns {object} 可落盘的 handoff 任务包与一键提示词。
  */
-export function buildHandoffPayload({ state, post, plan, root, filesDir }) {
+export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey = '' }) {
   const project = projectOf(state, post)
   const items = state?.items ?? []
   const byId = new Map(items.map(item => [item.id, item]))
   const canvas = canvasOf(plan?.global?.aspect)
+  const records = post?.segmentVisuals ?? {}
 
   // 给每个生图/动画需求附带相邻电影镜头的缩略图路径，方便 Gemini / Nano Banana 3 对齐胶片色调
   const needs = []
@@ -65,6 +67,9 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir }) {
         const existing = post?.visualAssets?.[key] ?? null
         needs.push({
           key,
+          segmentKey: segment.visualKey || '',
+          slot: slotKey(shot),
+          index: i,
           kind: shot.kind,
           segmentNo: segment.no,
           segmentTitle: segment.title,
@@ -94,15 +99,56 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir }) {
     }
   })
 
-  const imgCount = needs.filter(n => n.kind === 'image').length
-  const mgCount = needs.filter(n => n.kind === 'motion').length
-  const pendingImg = needs.filter(n => n.kind === 'image' && !n.ready).length
-  const pendingMg = needs.filter(n => n.kind === 'motion' && !n.ready).length
+  // 段落级任务：一段一张卡，用户可以只重做其中一段
+  const grouped = groupSegments(plan, records)
+  const segments = grouped
+    .filter(group => !segKey || group.key === segKey)
+    .map(group => ({
+      key: group.key,
+      no: group.no,
+      title: group.title,
+      voice: group.voice,
+      atMs: group.atMs,
+      durationMs: Math.max(0, group.endMs - group.atMs),
+      prompt: group.prompt,
+      style: group.style || String(plan?.global?.style || ''),
+      referenceThumb: needs.find(need => need.segmentNo === group.no)?.referenceThumb ?? lastThumb,
+      shots: group.shots.map(shot => ({
+        slot: shot.slot,
+        kind: shot.kind,
+        prompt: shot.prompt,
+        text: shot.text,
+        material: shot.material,
+        atMs: shot.atMs,
+        durationMs: shot.durationMs,
+        ready: shot.ready,
+        asset: shot.asset,
+      })),
+      needs: group.needs.map(shot => ({
+        slot: shot.slot,
+        kind: shot.kind,
+        prompt: shot.prompt,
+        atMs: shot.atMs,
+        durationMs: shot.durationMs,
+        ready: shot.ready,
+      })),
+    }))
+  const scopedNeeds = needs.filter(need => !segKey || need.segmentKey === segKey)
 
-  const promptText = `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；共 ${movieClips.length} 条电影切片可按需做 Gemini 审美复核），产物直接写回工作台并准备进 ChatCut 剪辑。`
+  const imgCount = scopedNeeds.filter(n => n.kind === 'image').length
+  const mgCount = scopedNeeds.filter(n => n.kind === 'motion').length
+  const pendingImg = scopedNeeds.filter(n => n.kind === 'image' && !n.ready).length
+  const pendingMg = scopedNeeds.filter(n => n.kind === 'motion' && !n.ready).length
+  const only = segKey ? segments[0] : null
+
+  const promptText = only
+    ? `请用 media-desk-visual-director 只重做自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉（本段待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画），产物写回工作台后我这边会只替换这一段。`
+    : `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（共 ${segments.length} 段；待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；${movieClips.length} 条电影切片可按需做 Gemini 审美复核）。请按段落逐段产出，每段单独一张卡，方便我逐段验收和重做，产物直接写回工作台并准备进 ChatCut 剪辑。`
 
   return {
-    version: 1,
+    version: 2,
+    scope: segKey ? 'segment' : 'all',
+    scopeKey: segKey || '',
     generatedAt: new Date().toISOString(),
     postId: post?.id || '',
     postTitle: post?.title || '',
@@ -114,7 +160,8 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir }) {
     styleNote: plan?.global?.style || '',
     filesDir,
     manifestPath: join(agAssetsDir(root), `${String(post?.id || 'post').replace(/[^\w-]/g, '')}.json`),
-    counts: { images: imgCount, motions: mgCount, pendingImages: pendingImg, pendingMotions: pendingMg, movieClips: movieClips.length },
+    counts: { segments: segments.length, images: imgCount, motions: mgCount, pendingImages: pendingImg, pendingMotions: pendingMg, movieClips: movieClips.length },
+    segments,
     visualNeeds: needs,
     movieClips,
     promptText,
@@ -158,10 +205,30 @@ export async function readPendingAgManifests(root, state) {
         const norm = normalizeVisualAsset(v)
         if (norm) assets[k] = norm
       }
+      // 段落卡格式：{ [segKey]: { prompt?, style?, assets: {slot: asset}, slots: {slot: {kind, asset}} } }
+      const segmentVisuals = {}
+      for (const [key, entry] of Object.entries(data?.segmentVisuals ?? {})) {
+        if (!entry || typeof entry !== 'object') continue
+        const normalized = { ...entry, assets: {}, slots: {} }
+        for (const [slot, value] of Object.entries(entry.assets ?? {})) {
+          const norm = normalizeVisualAsset(value)
+          if (norm) normalized.assets[slot] = norm
+        }
+        for (const [slot, value] of Object.entries(entry.slots ?? {})) {
+          if (!value || typeof value !== 'object') continue
+          const slotAsset = value.asset ? normalizeVisualAsset(value.asset) : null
+          normalized.slots[slot] = {
+            ...(value.kind ? { kind: value.kind } : {}),
+            ...(slotAsset ? { asset: slotAsset } : {}),
+          }
+        }
+        if (!Object.keys(normalized.assets).length && !Object.keys(normalized.slots).length) continue
+        segmentVisuals[key] = normalized
+      }
       const picks = data?.videoPicks && typeof data.videoPicks === 'object' ? data.videoPicks : {}
       const visualIndexes = data?.visualIndexes && typeof data.visualIndexes === 'object' ? data.visualIndexes : {}
-      if (!Object.keys(assets).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length) continue
-      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, picks, visualIndexes })
+      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length) continue
+      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes })
     } catch {}
   }
   return { changed: patches.length > 0, patches }
@@ -179,6 +246,9 @@ export function applyAgPatches(draftState, patches) {
     if (Object.keys(patch.assets).length) {
       post.visualAssets = { ...(post.visualAssets ?? {}), ...patch.assets }
     }
+    if (Object.keys(patch.segmentVisuals ?? {}).length) {
+      post.segmentVisuals = mergeSegmentAssets(post.segmentVisuals ?? {}, patch.segmentVisuals)
+    }
     if (Object.keys(patch.picks).length) {
       post.videoPicks = { ...(post.videoPicks ?? {}), ...patch.picks }
     }
@@ -189,6 +259,7 @@ export function applyAgPatches(draftState, patches) {
         items: draftState.items ?? [],
         bindings: post.videoRefs ?? {},
         visualAssets: post.visualAssets ?? {},
+        segmentVisuals: post.segmentVisuals ?? {},
       })
     }
     post.agSyncAt = patch.updatedAt
