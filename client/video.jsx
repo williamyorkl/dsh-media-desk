@@ -1,6 +1,6 @@
 // 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影切片（只下名场面，不下整片）、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
-import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoVisualAsset } from './desk.js'
+import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
 import { t } from './i18n.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon } from './ui.jsx'
@@ -251,10 +251,39 @@ export function VideoPanel({ post }) {
     }
   }
 
-  /** 清除某个镜头挂载的生图/SVG动画资产。 */
-  const clearVisualAsset = async (shotKey) => {
+  /** 改一段的视觉卡：段落提示词、某一镜的去向（电影/生图/动效）。 */
+  const patchSegment = async (segKey, patch) => {
     try {
-      const data = await videoVisualAsset(post.id, shotKey, null)
+      const data = await videoSegment(post.id, segKey, patch)
+      if (data?.plan) setPlan(data.plan)
+      await loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
+  /** 只重做这一段：只打包这一段的视觉任务，产物回来也只替换这一段。 */
+  const regenSegment = async (segKey) => {
+    if (handoffBusy) return
+    setHandoffBusy(true)
+    try {
+      const data = await videoHandoff(post.id, segKey)
+      setHandoff(data)
+      if (data?.promptText && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(data.promptText).catch(() => {})
+      }
+      toast(t('已只打包这一段并发给 Antigravity，指令已复制'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setHandoffBusy(false)
+    }
+  }
+
+  /** 清除某一镜已挂载的生图/动效资产。 */
+  const clearVisualAsset = async (segKey, slot) => {
+    try {
+      const data = await videoSegment(post.id, segKey, { slot, clearAsset: true })
       if (data?.plan) setPlan(data.plan)
       await loadDesk().catch(() => {})
     } catch (err) {
@@ -361,8 +390,9 @@ export function VideoPanel({ post }) {
           handoff={handoff}
           handoffBusy={handoffBusy}
           onSyncAg={async () => { await loadDesk().catch(() => {}); await parse() }}
-          visualAssets={post.visualAssets ?? {}}
           onClearVisual={clearVisualAsset}
+          onSegmentPatch={patchSegment}
+          onRegenSegment={regenSegment}
           preparing={preparing}
           videos={videoItems}
           onBind={bind}
@@ -393,12 +423,25 @@ const STAGE_LABEL = {
 }
 
 /** 解析结果：左边成片、右边镜头表；点镜头表上的时间，成片跳到那儿。 */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, onSyncAg, visualAssets = {}, onClearVisual, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
+/** 这一镜的三种去向：电影切片 / 空镜生图 / SVG 动效。 */
+const SHOT_KINDS = [
+  { kind: 'clip', label: '电影' },
+  { kind: 'image', label: '生图' },
+  { kind: 'motion', label: '动效' },
+]
+
+/**
+ * 解析结果：左边成片，右边按段落排的视觉卡。
+ * 一段一张卡：段头点一下跳时间，段里每一镜能选「电影 / 生图 / 动效」，
+ * 段落提示词直接改，改完只重做这一段，别的段落已经排好的东西不动。
+ */
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
   const [sceneLoading, setSceneLoading] = React.useState(false)
   const [now, setNow] = React.useState(-1)
   const [stuck, setStuck] = React.useState(false)
+  const [segDraft, setSegDraft] = React.useState({})
   const player = React.useRef(null)
   const wanted = React.useRef(-1)
   const film = Boolean(render?.file)
@@ -449,12 +492,21 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
     }
   }
 
+  /** 段落提示词失焦就存，只在真改过的时候发请求。 */
+  const commitPrompt = (segment, value) => {
+    const next = String(value ?? '').trim()
+    if (next === String(segment.visualPrompt ?? '').trim()) return
+    onSegmentPatch?.(segment.visualKey, { prompt: value })
+  }
+
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
   const planAt = Date.parse(plan.at ?? '')
   const filmAt = Date.parse(render?.at ?? '')
   const staleFilm = film && Number.isFinite(planAt) && Number.isFinite(filmAt) && planAt > filmAt + 1000
   const matchedShots = Object.keys(picks ?? {}).length
+  const genShots = plan.segments.flatMap(segment => segment.shots.filter(shot => shot.kind !== 'clip'))
+  const genPending = genShots.filter(shot => !shot.visualAsset?.file).length
   return (
     <div className="md-video-plan">
       <div className="md-video-plan-head">
@@ -463,10 +515,15 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           {t('{a}/{b} 段对上稿子', { a: aligned, b: plan.segments.length })}
         </small>
         {matchedShots ? <small className="is-ok">{t('已索引匹配 {n} 镜', { n: matchedShots })}</small> : null}
+        {genShots.length ? (
+          <small className={genPending ? 'is-warn' : 'is-ok'}>
+            {t('生成镜 {n} 个 · 待生成 {m} 个', { n: genShots.length, m: genPending })}
+          </small>
+        ) : null}
         {plan.timing === 'estimated' ? (
           <small className="md-video-timing" title={t('还没合成配音，时间是按字数估的，出片时会自动按真实配音对齐。')}>{t('时间按字数估')}</small>
         ) : null}
-        <span className="md-grow" />
+        <span className="md-plan-acts">
         {stale ? <button type="button" className="md-btn is-small" disabled={parsing} onClick={onParse}>{t('卡片改过了，重新解析')}</button> : null}
         {onHandoff ? (
           <button
@@ -476,7 +533,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
             title={t('导出任务包给 Antigravity Pro（Gemini），负责空镜生图、Nano Banana 3 与 SVG 过渡动画')}
             onClick={onHandoff}
           >
-            <Icon name="spark" size={11} />{handoffBusy ? t('打包中…') : t('Antigravity 生图/动画')}
+            <Icon name="spark" size={11} />{handoffBusy ? t('打包中…') : t('全部交给 Antigravity')}
           </button>
         ) : null}
         {onReindex ? (
@@ -487,6 +544,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         <button type="button" className="md-btn is-small is-primary" disabled={busy || preparing} onClick={onBuild}>
           <Icon name="film" size={12} />{busy ? t('剪着…') : t('在 ChatCut 里剪')}
         </button>
+        </span>
       </div>
 
       {build ? (
@@ -502,12 +560,12 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
       {handoff?.promptText ? (
         <div className="md-ag-handoff">
           <div className="md-ag-handoff-head">
-            <b>{t('已交给 Antigravity Pro（Gemini 视觉导演）')}</b>
+            <b>{handoff.handoff?.scope === 'segment' ? t('这一段的任务包已经写好') : t('已交给 Antigravity Pro（Gemini 视觉导演）')}</b>
             <small>
-              {t('待生图 {a} 张 · 待 SVG 动画 {b} 段 · 电影切片 {c} 条', {
-                a: handoff.handoff?.counts?.pendingImages ?? 0,
-                b: handoff.handoff?.counts?.pendingMotions ?? 0,
-                c: handoff.handoff?.counts?.movieClips ?? 0,
+              {handoff.handoff?.scope === 'segment' ? t('只重做第 {n} 段', { n: handoff.handoff?.segments?.[0]?.no ?? '?' }) : t('{a} 段 · 待生图 {b} 张 · 待动效 {c} 段', {
+                a: handoff.handoff?.counts?.segments ?? plan.segments.length,
+                b: handoff.handoff?.counts?.pendingImages ?? 0,
+                c: handoff.handoff?.counts?.pendingMotions ?? 0,
               })}
             </small>
             <span className="md-grow" />
@@ -515,7 +573,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
               {t('复制指令')}
             </button>
             <button type="button" className="md-btn is-small" onClick={onSyncAg}>
-              <Icon name="refresh" size={11} />{t('同步 Antigravity 产物')}
+              <Icon name="refresh" size={11} />{t('同步产物')}
             </button>
           </div>
           <code>{handoff.promptText}</code>
@@ -552,7 +610,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           ) : (
             <div className="md-video-stage-empty">
               <b>{t('成片还没出来')}</b>
-              <p>{t('先点上方「一键配片并索引」完成电影下载与视觉定位，再点「在 ChatCut 里剪」生成成片。')}</p>
+              <p>{t('先在右边决定每一段哪些镜用电影、哪些要生成，再点「在 ChatCut 里剪」生成成片。')}</p>
             </div>
           )}
         </div>
@@ -579,127 +637,173 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           ) : null}
 
           <ol className="md-shot-list">
-            {plan.segments.map((segment, segIndex) => (
-              <li
-                key={segment.no}
-                className={[segment.start === null ? 'is-missing' : '', where.seg === segIndex ? 'is-on' : ''].filter(Boolean).join(' ')}
-              >
-                <header>
-                  <button
-                    type="button"
-                    className="md-shot-head"
-                    disabled={!film}
-                    title={film ? t('跳到 {time}', { time: clock(segment.startMs) }) : t('成片还没出来')}
-                    onClick={() => jump(segment.startMs)}
-                  >
-                    <time>{clock(segment.startMs)}</time>
-                    <b>{t('片段 {no}｜{title}', { no: segment.no, title: segment.title })}</b>
-                    <small>{t('{n} 镜', { n: segment.shots.length })}</small>
-                  </button>
-                </header>
-                <ul>
-                  {segment.shots.map((shot, index) => {
-                    const key = `${segment.no}-${shot.index}`
-                    const rawPick = picks[key]
-                    const pick = pickSec(rawPick)
-                    const pickObj = rawPick && typeof rawPick === 'object' ? rawPick : null
-                    const keepAudio = Boolean(pickObj?.keepAudio ?? shot.keepAudio)
-                    const vAsset = shot.visualAsset ?? visualAssets[key] ?? null
-                    const isVisual = shot.kind === 'image' || shot.kind === 'motion'
-                    const open = sceneFor === key
-                    const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
-                    return (
-                      <li key={index} className={where.seg === segIndex && where.shot === index ? 'is-on' : ''}>
-                        <button
-                          type="button"
-                          className="md-shot-time"
-                          disabled={!film}
-                          title={film ? t('跳到 {time}', { time: clock(shot.atMs) }) : t('成片还没出来')}
-                          onClick={() => jump(shot.atMs)}
-                        >
-                          {clock(shot.atMs)}
-                        </button>
-                        {shot.kind === 'image' ? <span className="md-shot-kind is-img">{t('生图')}</span> : null}
-                        {shot.kind === 'motion' ? <span className="md-shot-kind is-motion">{t('SVG动画')}</span> : null}
-                        <span>
-                          {shot.material ? <em>《{shot.material}》</em> : null}
-                          {shot.text}
-                          {pickObj?.reason ? <b className="md-shot-reason"> · {pickObj.reason}</b> : null}
-                        </span>
-                        {shot.effect ? <small>{shot.effect}</small> : null}
-                        {vAsset?.file ? (
-                          <span className="md-shot-vasset">
-                            {/\.(png|jpe?g|webp|gif|svg)$/i.test(vAsset.file) ? (
-                              <img src={mediaSrc(vAsset.file, vAsset.at)} alt="" />
-                            ) : null}
-                            <small>{vAsset.model || vAsset.source || (vAsset.kind === 'motion' ? 'SVG 动效' : '已生成')}</small>
-                            {onClearVisual ? (
-                              <button type="button" aria-label={t('移除视觉资产')} onClick={() => onClearVisual(key)}>×</button>
-                            ) : null}
+            {plan.segments.map((segment, segIndex) => {
+              const segKey = segment.visualKey || `s${segment.no}`
+              const segGen = segment.shots.filter(shot => shot.kind !== 'clip').length
+              const segPending = segment.shots.filter(shot => shot.kind !== 'clip' && !shot.visualAsset?.file).length
+              return (
+                <li
+                  key={segKey}
+                  className={[segment.start === null ? 'is-missing' : '', where.seg === segIndex ? 'is-on' : ''].filter(Boolean).join(' ')}
+                >
+                  <header>
+                    <button
+                      type="button"
+                      className="md-shot-head"
+                      disabled={!film}
+                      title={film ? t('跳到 {time}', { time: clock(segment.startMs) }) : t('成片还没出来')}
+                      onClick={() => jump(segment.startMs)}
+                    >
+                      <time>{clock(segment.startMs)}</time>
+                      <b>{t('片段 {no}｜{title}', { no: segment.no, title: segment.title })}</b>
+                      <small>{t('{n} 镜', { n: segment.shots.length })}</small>
+                    </button>
+                    {segGen ? (
+                      <span className={`md-seg-count ${segPending ? 'is-warn' : 'is-ok'}`}>
+                        {t('生成 {a} · 待 {b}', { a: segGen, b: segPending })}
+                      </span>
+                    ) : null}
+                  </header>
+                  <ul>
+                    {segment.shots.map((shot, index) => {
+                      const key = `${segment.no}-${shot.index}`
+                      const rawPick = picks[key]
+                      const pick = pickSec(rawPick)
+                      const pickObj = rawPick && typeof rawPick === 'object' ? rawPick : null
+                      const keepAudio = Boolean(pickObj?.keepAudio ?? shot.keepAudio)
+                      const vAsset = shot.visualAsset ?? null
+                      const isVisual = shot.kind === 'image' || shot.kind === 'motion'
+                      const open = sceneFor === key
+                      const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
+                      return (
+                        <li key={index} className={where.seg === segIndex && where.shot === index ? 'is-on' : ''}>
+                          <span className="md-slot-kind" role="group" aria-label={t('这一镜用什么画面')}>
+                            {SHOT_KINDS.map(item => (
+                              <button
+                                key={item.kind}
+                                type="button"
+                                aria-pressed={shot.kind === item.kind}
+                                className={shot.kind === item.kind ? 'is-on' : ''}
+                                title={item.kind === 'clip' ? t('用电影切片') : item.kind === 'image' ? t('生成一张空镜静帧') : t('生成一段 SVG 动效')}
+                                onClick={() => onSegmentPatch?.(segKey, { slot: index, kind: item.kind })}
+                              >
+                                {t(item.label)}
+                              </button>
+                            ))}
                           </span>
-                        ) : isVisual ? (
-                          <span className="md-shot-pending">{t('待 Antigravity 生成')}</span>
-                        ) : null}
-                        {shot.kind === 'clip' && shot.materialItemId ? (
                           <button
                             type="button"
-                            className={`md-shot-audio ${keepAudio ? 'is-on' : ''}`}
-                            title={keepAudio ? t('本镜保留电影原声（点击关闭）') : t('点击开启本镜电影原声气口')}
-                            onClick={() => onPick?.(key, {
-                              start: pick ?? 0,
-                              end: pickObj?.end ?? 0,
-                              sceneIndex: pickObj?.sceneIndex ?? -1,
-                              keepAudio: !keepAudio,
-                              reason: pickObj?.reason ?? '',
-                            })}
+                            className="md-shot-time"
+                            disabled={!film}
+                            title={film ? t('跳到 {time}', { time: clock(shot.atMs) }) : t('成片还没出来')}
+                            onClick={() => jump(shot.atMs)}
                           >
-                            {t('原声')}
+                            {clock(shot.atMs)}
                           </button>
-                        ) : null}
-                        {shot.materialItemId ? (
-                          <button type="button" className={`md-shot-scene ${pick !== undefined ? 'is-on' : ''}`} onClick={() => toggleScenes(segment, shot)}>
-                            {pick !== undefined ? t('从 {time} 起', { time: clock(pick * 1000) }) : t('场景')}
-                          </button>
-                        ) : null}
-                        {open ? (
-                          <div className="md-scene-strip">
-                            {sceneLoading || !scenes ? <span className="md-scene-loading">{t('视觉索引加载中…')}</span> : null}
-                            {scenes?.length ? scenes.map((scene, i) => {
-                              const tSec = Number(scene.start ?? scene.t ?? 0)
-                              return (
-                                <button
-                                  type="button"
-                                  key={i}
-                                  className={pick !== undefined && Math.abs(pick - tSec) < 0.3 ? 'is-on' : ''}
-                                  title={[`${clock(tSec * 1000)}`, scene.shotType, scene.desc || scene.action, scene.dialogue ? `台词：${scene.dialogue}` : ''].filter(Boolean).join(' · ')}
-                                  onClick={() => onPick?.(key, {
-                                    start: tSec,
-                                    end: Number(scene.end ?? 0) || 0,
-                                    sceneIndex: Number.isInteger(scene.index) ? scene.index : i,
-                                    keepAudio,
-                                    reason: scene.desc || scene.action || '',
-                                  })}
-                                >
-                                  {scene.thumb ? <img src={mediaSrc(scene.thumb)} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
-                                  <small>{clock(tSec * 1000)}{scene.shotType ? ` ${scene.shotType}` : ''}</small>
-                                  {scene.desc ? <span className="md-scene-desc">{scene.desc}</span> : null}
-                                </button>
-                              )
-                            }) : null}
-                            {scenes?.length ? (
-                              <div className="md-scene-actions">
-                                <button type="button" className="md-scene-reset" onClick={() => toggleScenes(segment, shot, true)}>{t('重跑视觉索引')}</button>
-                                <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button>
-                              </div>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </li>
-                    )
-                  })}
-                </ul>
-              </li>
-            ))}
+                          <span className="md-slot-text">
+                            {shot.material ? <em>《{shot.material}》</em> : null}
+                            {shot.text}
+                            {pickObj?.reason ? <b className="md-shot-reason"> · {pickObj.reason}</b> : null}
+                          </span>
+                          {shot.effect ? <small>{shot.effect}</small> : null}
+                          {shot.kind === 'clip' && !shot.material ? <span className="md-shot-note">{t('缺片名')}</span> : null}
+                          {vAsset?.file ? (
+                            <span className="md-shot-vasset">
+                              {/\.(png|jpe?g|webp|gif|svg)$/i.test(vAsset.file) ? (
+                                <img src={mediaSrc(vAsset.file, vAsset.at)} alt="" />
+                              ) : null}
+                              <small>{vAsset.model || vAsset.source || (vAsset.kind === 'motion' ? 'SVG 动效' : '已生成')}</small>
+                              {onClearVisual ? (
+                                <button type="button" aria-label={t('移除视觉资产')} onClick={() => onClearVisual(segKey, index)}>×</button>
+                              ) : null}
+                            </span>
+                          ) : isVisual ? (
+                            <span className="md-shot-pending">{t('待生成')}</span>
+                          ) : null}
+                          {shot.kind === 'clip' && shot.materialItemId ? (
+                            <button
+                              type="button"
+                              className={`md-shot-audio ${keepAudio ? 'is-on' : ''}`}
+                              title={keepAudio ? t('本镜保留电影原声（点击关闭）') : t('点击开启本镜电影原声气口')}
+                              onClick={() => onPick?.(key, {
+                                start: pick ?? 0,
+                                end: pickObj?.end ?? 0,
+                                sceneIndex: pickObj?.sceneIndex ?? -1,
+                                keepAudio: !keepAudio,
+                                reason: pickObj?.reason ?? '',
+                              })}
+                            >
+                              {t('原声')}
+                            </button>
+                          ) : null}
+                          {shot.kind === 'clip' && shot.materialItemId ? (
+                            <button type="button" className={`md-shot-scene ${pick !== undefined ? 'is-on' : ''}`} onClick={() => toggleScenes(segment, shot)}>
+                              {pick !== undefined ? t('从 {time} 起', { time: clock(pick * 1000) }) : t('场景')}
+                            </button>
+                          ) : null}
+                          {open ? (
+                            <div className="md-scene-strip">
+                              {sceneLoading || !scenes ? <span className="md-scene-loading">{t('视觉索引加载中…')}</span> : null}
+                              {scenes?.length ? scenes.map((scene, i) => {
+                                const tSec = Number(scene.start ?? scene.t ?? 0)
+                                return (
+                                  <button
+                                    type="button"
+                                    key={i}
+                                    className={pick !== undefined && Math.abs(pick - tSec) < 0.3 ? 'is-on' : ''}
+                                    title={[`${clock(tSec * 1000)}`, scene.shotType, scene.desc || scene.action, scene.dialogue ? `台词：${scene.dialogue}` : ''].filter(Boolean).join(' · ')}
+                                    onClick={() => onPick?.(key, {
+                                      start: tSec,
+                                      end: Number(scene.end ?? 0) || 0,
+                                      sceneIndex: Number.isInteger(scene.index) ? scene.index : i,
+                                      keepAudio,
+                                      reason: scene.desc || scene.action || '',
+                                    })}
+                                  >
+                                    {scene.thumb ? <img src={mediaSrc(scene.thumb)} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
+                                    <small>{clock(tSec * 1000)}{scene.shotType ? ` ${scene.shotType}` : ''}</small>
+                                    {scene.desc ? <span className="md-scene-desc">{scene.desc}</span> : null}
+                                  </button>
+                                )
+                              }) : null}
+                              {scenes?.length ? (
+                                <div className="md-scene-actions">
+                                  <button type="button" className="md-scene-reset" onClick={() => toggleScenes(segment, shot, true)}>{t('重跑视觉索引')}</button>
+                                  <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button>
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  {segGen ? (
+                    <div className="md-seg-prompt">
+                      <textarea
+                        className="md-seg-input"
+                        rows={2}
+                        spellCheck={false}
+                        value={segDraft[segKey] ?? segment.visualPrompt ?? ''}
+                        placeholder={t('这一段要什么画面、什么气质。留空就用卡片里写的那句画面描述。')}
+                        onChange={event => setSegDraft(current => ({ ...current, [segKey]: event.target.value }))}
+                        onBlur={event => commitPrompt(segment, event.target.value)}
+                      />
+                      <div className="md-seg-acts">
+                        <small className="md-seg-hint">{t('改完提示词，只重做这一段，别的段不动。')}</small>
+                        <span className="md-grow" />
+                        <button type="button" className="md-btn is-small" disabled={handoffBusy} onClick={onSyncAg}>
+                          <Icon name="refresh" size={11} />{t('同步产物')}
+                        </button>
+                        <button type="button" className="md-btn is-small is-primary" disabled={handoffBusy} onClick={() => onRegenSegment?.(segKey)}>
+                          <Icon name="spark" size={11} />{handoffBusy ? t('打包中…') : t('只重做这一段')}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
           </ol>
 
           {plan.warnings.length ? (

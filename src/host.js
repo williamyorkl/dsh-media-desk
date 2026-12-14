@@ -30,6 +30,7 @@ import { ChatCutClient } from './chatcut.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingAgManifests, writeHandoff } from './ag-bridge.js'
+import { patchRecord, recordFor } from './segment-visual.js'
 import { channelContextBlock, normalizePersona } from './persona.js'
 import { normalizePolishResult, polishPrompts } from './polish.js'
 import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
@@ -630,7 +631,7 @@ async function syncAgIfNeeded(store) {
 }
 
 /** 打包当前帖子的 Antigravity 视觉导演任务包并写入 ~/.dsh/media-desk/ag-handoff.json。 */
-async function createVideoHandoff(store, desk, postId) {
+async function createVideoHandoff(store, desk, postId, segKey = '') {
   let state = await syncAgIfNeeded(store)
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
@@ -647,11 +648,50 @@ async function createVideoHandoff(store, desk, postId) {
       marks,
       bindings: post.videoRefs ?? {},
       visualAssets: post.visualAssets ?? {},
+      segmentVisuals: post.segmentVisuals ?? {},
     })
   }
-  const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir })
+  const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir, segKey })
   const path = await writeHandoff(store.root, handoff)
   return { handoff, path, promptText: handoff.promptText, state }
+}
+
+/**
+ * 改一段的视觉卡：段落提示词、某一镜的去向（电影/生图/动画）、清掉已生成的资产。
+ * 段内改动只影响这一段，不碰别的段落已经排好的东西。
+ */
+async function patchSegmentVisual(ctx, store, desk, body) {
+  const postId = String(body?.postId || '')
+  const key = String(body?.segKey || '').slice(0, 60)
+  const patch = body?.patch && typeof body.patch === 'object' ? body.patch : {}
+  if (!postId) throw Object.assign(new Error(tr('缺少帖子')), { status: 400 })
+  if (!key) throw Object.assign(new Error(tr('缺少段落')), { status: 400 })
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!post.videoCard?.raw?.trim()) throw Object.assign(new Error(tr('先贴一张剪辑卡，再改段落')), { status: 400 })
+  // 用当前的卡把段落实例化一次，拿到它的段落 key（界面传上来的就是这一份）
+  const plan = buildVideoPlan({
+    raw: post.videoCard.raw,
+    draft: post.draft ?? '',
+    items: state.items ?? [],
+    bindings: post.videoRefs ?? {},
+    visualAssets: post.visualAssets ?? {},
+    segmentVisuals: post.segmentVisuals ?? {},
+  })
+  // 界面还留着改动前保存的 plan 时，key 可能只有段号（s3），也认
+  const segment = plan.segments.find(row => row.visualKey === key)
+    ?? plan.segments.find(row => `s${row.no}` === key)
+  if (!segment) throw Object.assign(new Error(tr('这一段不在当前的剪辑卡里，先重新解析')), { status: 404 })
+  await store.mutate(tr('改段落视觉卡'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return draft
+    const records = { ...(row.segmentVisuals ?? {}) }
+    records[key] = patchRecord(recordFor(records, segment), segment, patch)
+    row.segmentVisuals = records
+    return draft
+  }, { undoable: false })
+  return await buildPostVideoPlan(store, desk, postId)
 }
 
 /**
@@ -672,7 +712,7 @@ async function generateVideoCard(ctx, store, desk, postId) {
   try {
     if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
   } catch {}
-  const plan = buildVideoPlan({ raw: card, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {} })
+  const plan = buildVideoPlan({ raw: card, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} })
   const filmSpecs = normalizeFilmSpecs(parsed?.filmSpecs, plan.refs)
   const next = await store.mutate(tr('生成视频剪辑卡'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
@@ -770,7 +810,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
 
       // 阶段 1：检查或生成规范剪辑执行卡
       let cardRaw = String(post?.videoCard?.raw || '').trim()
-      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {} }) : null
+      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} }) : null
       if (regenerateCard || !cardRaw || !parsedPlan?.segments?.length) {
         step('card', '根据确认视频稿与频道人设生成剪辑卡…')
         const generated = await generateVideoCard(ctx, store, desk, postId)
@@ -894,7 +934,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
       try {
         if (post.voiceScript) marks = (await voiceCutAudio(store, settings, postId)).marks
       } catch {}
-      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs, visualAssets: post.visualAssets ?? {} })
+      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} })
 
       // 阶段 3：对本帖用到的每条电影片源执行视觉镜头语义索引
       const usedItemIds = [...new Set(plan.segments.flatMap(s => s.shots.map(sh => sh.materialItemId)).filter(Boolean))]
@@ -1118,6 +1158,7 @@ async function startVideoBuild(store, desk, postId) {
         marks: voice.marks,
         bindings: latestPost.videoRefs ?? {},
         visualAssets: latestPost.visualAssets ?? {},
+        segmentVisuals: latestPost.segmentVisuals ?? {},
       })
       client = new ChatCutClient()
       const onProgress = (patch) => {
@@ -1183,7 +1224,7 @@ async function buildPostVideoPlan(store, desk, postId) {
   try {
     if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
   } catch {}
-  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {} })
+  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} })
   const next = await store.mutate(tr('解析视频稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (row) row.videoPlan = plan
@@ -1908,11 +1949,21 @@ async function route(ctx, store, desk, req, res) {
       const resData = await indexItemVisual(store, settings, String(body.itemId || ''), { postId: String(body.postId || ''), force: body.force === true })
       return json(res, 200, resData)
     }
-    case 'video/handoff': return json(res, 200, await createVideoHandoff(store, desk, String(body.postId || '')))
+    case 'video/handoff': return json(res, 200, await createVideoHandoff(store, desk, String(body.postId || ''), String(body.segKey || '')))
+    case 'video/segment': return json(res, 200, await patchSegmentVisual(ctx, store, desk, body))
     case 'video/visual-asset': {
       const postId = String(body.postId || '')
       const shotKey = String(body.shotKey || '').slice(0, 60)
       const asset = body.asset ? normalizeVisualAsset(body.asset) : null
+      // 新写法：直接改段落卡里的某一镜；老写法仍写扁平表，兼容旧界面
+      const segKey = String(body.segKey || '').slice(0, 60)
+      if (segKey) {
+        return json(res, 200, await patchSegmentVisual(ctx, store, desk, {
+          postId,
+          segKey,
+          patch: body.slot === undefined ? {} : { slot: Number(body.slot) || 0, asset: asset ?? undefined, clearAsset: !asset },
+        }))
+      }
       await store.mutate(tr('更新视觉资产'), (draft) => {
         const row = (draft.posts ?? []).find(entry => entry.id === postId)
         if (!row) return draft

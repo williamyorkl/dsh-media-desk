@@ -4,6 +4,7 @@
 //
 // 时间只是估算（按字数 ÷ 语速），等口播音频生成后换成真实时长（marks）。
 import { SPEAK_RATE, spokenLength } from './duration.js'
+import { assetFor, recordFor, segmentKey, segmentPrompt, slotKey, withKindOverrides } from './segment-visual.js'
 
 /** 卡片里的分隔写法：全角竖线、半角竖线都认。 */
 const SEGMENT_HEAD = /^\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*(\d+)\s*[｜|]\s*([^】\]]*?)\s*[】\]]?\s*$/
@@ -486,7 +487,7 @@ export function materialResolver(items, bindings = {}) {
  * @param {{raw: string, draft: string, items: object[]}} input - 卡片原文、正文、素材。
  * @returns {object} plan（含 warnings）。
  */
-export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {}, visualAssets = {} }) {
+export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {}, visualAssets = {}, segmentVisuals = {} }) {
   const card = parseCard(raw)
   const warnings = [...card.warnings]
   const aligned = alignSegments(draft, card.segments)
@@ -498,24 +499,32 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
   const retimed = retimeSegments(segments, draft, marks)
   const bound = retimed.map((segment) => {
     // 同一段里后面的电影镜头没写片名时，跟着前面那条走；生图/SVG动画镜头不继承电影片名
+    const record = recordFor(segmentVisuals, segment)
     let carried = ''
     const shots = parseShots(segment.picture).map((shot, i) => {
       if (shot.kind !== 'clip') return { ...shot, material: '', inherited: false }
       const material = shot.material || (i > 0 ? carried : '')
       if (shot.material) carried = shot.material
       return { ...shot, material, inherited: !shot.material && Boolean(material) }
-    }).map((shot) => ({
+    })
+    // 用户在界面上把某一镜改成「生图 / 动画」的，以界面为准
+    const shaped = withKindOverrides(shots, record).map((shot) => ({
       ...shot,
       atMs: shot.trigger ? triggerMs(segment, shot.trigger) ?? segment.startMs : segment.startMs,
     }))
     // 触发点落在片段外面的，退回到片段开头；同一段里的镜头按出现顺序往后排
     let cursor = segment.startMs
-    for (const shot of shots) {
+    for (const shot of shaped) {
       if (shot.atMs < cursor || shot.atMs > segment.endMs) shot.atMs = cursor
       cursor = shot.atMs
     }
     // 几个镜头挤在同一时刻的，按顺序摊开，别在成片里变成一串 0.5 秒闪
-    return { ...segment, shots: spreadShots(shots, segment.startMs, segment.endMs) }
+    return {
+      ...segment,
+      visualKey: record?.key || segmentKey(segment),
+      visualPrompt: segmentPrompt(segment, record),
+      shots: spreadShots(shaped, segment.startMs, segment.endMs),
+    }
   })
 
   // 素材：卡片里提到的片名 → 素材库里的标题（只收集电影切片）
@@ -547,10 +556,12 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
   const visualNeeds = []
   for (const segment of bound) {
     let previous = null
+    const record = recordFor(segmentVisuals, segment)
     for (let i = 0; i < segment.shots.length; i += 1) {
       const shot = segment.shots[i]
       const key = `${segment.no}-${shot.index}`
-      const asset = visualAssets?.[key] ?? null
+      // 段落卡是新的归属，老格式的扁平表当兜底
+      const asset = assetFor(record, shot, i) ?? visualAssets?.[key] ?? null
       if (asset?.file) shot.visualAsset = asset
       if (shot.kind === 'clip') {
         const hit = resolve(shot, previous)
@@ -562,6 +573,9 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
         const nextAt = segment.shots[i + 1]?.atMs ?? segment.endMs
         visualNeeds.push({
           key,
+          segmentKey: segment.visualKey,
+          slot: slotKey(shot),
+          index: i,
           kind: shot.kind,
           segmentNo: segment.no,
           segmentTitle: segment.title,

@@ -274,9 +274,14 @@ export function videoIndexItem(itemId, { postId = '', force = false } = {}) {
   return request('video/index-item', { itemId, postId, force })
 }
 
-/** 打包当前帖子的 Antigravity Pro（Gemini）视觉任务包，供生图与 SVG 动画导演 Skill 读取。 */
-export function videoHandoff(postId) {
-  return request('video/handoff', { postId })
+/** 打包当前帖子的 Antigravity Pro（Gemini）视觉任务包；传 segKey 就只打包这一段。 */
+export function videoHandoff(postId, segKey = '') {
+  return request('video/handoff', { postId, segKey })
+}
+
+/** 改一段的视觉卡：段落提示词、某一镜的去向（电影/生图/动效）、清掉已生成资产。 */
+export function videoSegment(postId, segKey, patch) {
+  return request('video/segment', { postId, segKey, patch })
 }
 
 /** 给某个镜头挂载或清除已生成的图片 / SVG 动效资产。 */
@@ -702,4 +707,3 @@ export async function exportSkills() {
 export function fetchInsights() {
   return request('insights')
 }
-
