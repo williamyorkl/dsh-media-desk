@@ -476,8 +476,8 @@ export async function saveSettings(payload, { silent = false } = {}) {
   }
 }
 
-export async function fetchModels() {
-  return request('models')
+export async function fetchModels(refresh = false) {
+  return request(refresh ? 'models?refresh=1' : 'models')
 }
 
 /** 切换助手模型；两个字段都空表示跟随默认。 */
@@ -499,11 +499,18 @@ export async function saveDraftModel(draft) {
     const settings = await request('settings', { draft })
     setDesk({ settings })
     const effective = settings.draftEffective
+    const backend = settings.draft?.backend || 'auto'
     toast(draft?.provider
       ? t('初稿改用 {model}', { model: draft.model })
-      : effective
-        ? t('初稿走自动：{model} · 思考 {level}', { model: effective.label, level: effective.effort })
-        : t('初稿走自动：还没接入 Gemini，先用助手模型'))
+      : backend === 'local'
+        ? effective?.backend === 'agy'
+          ? t('初稿改用 {model} · 思考 {level}', { model: effective.label, level: effective.effort })
+          : t('已切换为本机 Antigravity（agy），在终端完成 agy login 后生效')
+        : backend === 'gemini' && effective?.backend === 'gemini'
+          ? t('初稿改用 {model} · 思考 {level}', { model: effective.label, level: effective.effort })
+          : effective
+            ? t('初稿走自动：{model} · 思考 {level}', { model: effective.label, level: effective.effort })
+            : t('初稿走自动：还没接入 Gemini，先用助手模型'))
     return true
   } catch (err) {
     report(err)

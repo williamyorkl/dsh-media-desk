@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { geminiDraftScore, pickEffort, pickGeminiDraftModel, resetModelRouteCache } from '../src/ai.js'
-import { agyErrorMessage, buildAgyArgs, parseAgyEnvelope, resetAgyStatusCache } from '../src/agy.js'
+import { agyChildEnv, agyErrorMessage, buildAgyArgs, parseAgyEnvelope, parseAgyModels, parseMacSystemProxy, resetAgyStatusCache } from '../src/agy.js'
 import plugin from '../src/host.js'
 
 test('Gemini 初稿模型：优先写作档，跳过生图/嵌入之类的变体', () => {
@@ -282,5 +282,132 @@ test('本机 Gemini App 没登录时回落到助手模型，不报错', async ()
     if (previous === undefined) delete process.env.DSH_MEDIA_DESK_AGY
     else process.env.DSH_MEDIA_DESK_AGY = previous
     resetAgyStatusCache()
+  }
+})
+
+test('macOS 系统代理提取与 agy 子进程环境隔离（剔除 API Key、补代理与 NO_PROXY）', () => {
+  const scutilHttp = `<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7891
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7891
+  HTTPSProxy : 127.0.0.1
+  SOCKSEnable : 1
+  SOCKSPort : 7891
+  SOCKSProxy : 127.0.0.1
+}`
+  assert.deepEqual(parseMacSystemProxy(scutilHttp), {
+    HTTPS_PROXY: 'http://127.0.0.1:7891',
+    HTTP_PROXY: 'http://127.0.0.1:7891',
+  })
+  const scutilSocks = `SOCKSEnable : 1\nSOCKSProxy : 127.0.0.1\nSOCKSPort : 1080`
+  assert.deepEqual(parseMacSystemProxy(scutilSocks), { ALL_PROXY: 'socks5://127.0.0.1:1080' })
+
+  const env = agyChildEnv(
+    { PATH: '/usr/bin', GEMINI_API_KEY: 'should-strip', GOOGLE_API_KEY: 'also-strip' },
+    { HTTPS_PROXY: 'http://127.0.0.1:7891', HTTP_PROXY: 'http://127.0.0.1:7891' },
+  )
+  assert.equal('GEMINI_API_KEY' in env, false)
+  assert.equal('GOOGLE_API_KEY' in env, false)
+  assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:7891')
+  assert.equal(env.https_proxy, 'http://127.0.0.1:7891')
+  assert.equal(env.NO_PROXY, '127.0.0.1,localhost')
+
+  // 已有显式代理时不覆盖
+  const explicit = agyChildEnv({ HTTPS_PROXY: 'http://10.0.0.1:8080' }, { HTTPS_PROXY: 'http://127.0.0.1:7891' })
+  assert.equal(explicit.HTTPS_PROXY, 'http://10.0.0.1:8080')
+})
+
+test('agy models 输出解析：兼容表格文本、星号标记与 JSON', () => {
+  const table = `Available models:
+* gemini-4-neon    Gemini 4 Neon (default)
+  gemini-4-hydrogen - Gemini 4 Hydrogen
+  gemini-4-neon    duplicate
+Error: ignored`
+  assert.deepEqual(parseAgyModels(table), [
+    { id: 'gemini-4-neon', name: 'gemini-4-neon · Gemini 4 Neon (default)' },
+    { id: 'gemini-4-hydrogen', name: 'gemini-4-hydrogen · Gemini 4 Hydrogen' },
+  ])
+  assert.deepEqual(
+    parseAgyModels('[{"id":"gemini-4-neon","displayName":"Gemini 4 Neon"}]'),
+    [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+  )
+})
+
+test('agy 信封解析：兼容多行格式化 JSON 与 structured_output，且识别地区报错', () => {
+  const multiline = `Booting...\n{\n  "status": "SUCCESS",\n  "structured_output": {"title":"T","blocks":[{"text":"B"}]}\n}\n`
+  const env = parseAgyEnvelope(multiline)
+  assert.equal(env?.status, 'SUCCESS')
+  assert.equal(env?.structured_output?.title, 'T')
+  assert.match(agyErrorMessage('Your current account is not eligible for Antigravity, because it is not currently available in your location'), /代理/)
+})
+
+test('auto 模式下 agy 已登录时优先于 AI Studio Key；显式 local 未登录时明确报错；models?refresh=1 返回 agy 模型列表', async () => {
+  resetModelRouteCache()
+  resetAgyStatusCache()
+  const prevAgy = process.env.DSH_MEDIA_DESK_AGY
+  const prevKey = process.env.GEMINI_API_KEY
+  const dir = await mkdtemp(join(tmpdir(), 'fake-agy-full-'))
+  const file = join(dir, 'agy')
+  const flagFile = join(dir, 'signed_in')
+  const envDump = join(dir, 'env.txt')
+  await writeFile(flagFile, '1')
+  const body = `#!/bin/bash
+if [ "$1" = "login" ]; then
+  [ -f '${flagFile}' ] && exit 0 || exit 1
+fi
+if [ "$1" = "models" ]; then
+  echo "* gemini-4-neon  Gemini 4 Neon"
+  echo "  gemini-3.8-flash  Gemini 3.8 Flash"
+  exit 0
+fi
+printf '%s' "$GEMINI_API_KEY" > '${envDump}'
+echo '{"conversation_id":"c2","status":"SUCCESS","structured_output":{"title":"Pro初稿","blocks":[{"text":"由Antigravity Pro生成。","quotes":[]}]}}'
+`
+  await writeFile(file, body, { mode: 0o755 })
+  process.env.DSH_MEDIA_DESK_AGY = file
+  process.env.GEMINI_API_KEY = 'must-not-leak'
+  try {
+    const llm = fakeLlm({
+      models: [{ provider: 'deepseek-account', id: 'deepseek-flash', name: 'deepseek-flash' }],
+      replies: ['{"title":"","blocks":[{"text":"不该走到这里。","quotes":[]}]}'],
+    })
+    await withTempHome(async () => {
+      const call = makeApp(llm)
+      const { postId } = await seedPost(call)
+      // 同时配了 AI Studio Key，但 agy 已登录 -> auto 模式应优先走 agy
+      const saved = await call('POST', 'settings', { draft: { backend: 'auto', gemini: { apiKey: 'AIza-dummy-free-key' } } })
+      assert.equal(saved.status, 200)
+      assert.equal(saved.body.draftEffective.backend, 'agy')
+
+      const modelsRes = await call('GET', 'models?refresh=1')
+      assert.equal(modelsRes.status, 200)
+      assert.equal(modelsRes.body.draft.local.signedIn, true)
+      assert.equal(modelsRes.body.draft.local.models[0].id, 'gemini-4-neon')
+      const out = await call('POST', 'draft', { id: postId })
+      assert.equal(out.status, 200)
+      assert.equal(out.body.route.backend, 'agy')
+      assert.match(out.body.post.draft, /Antigravity Pro/)
+
+      // 确认没有把 GEMINI_API_KEY 传给 agy 子进程
+      const { readFile } = await import('node:fs/promises')
+      assert.equal(await readFile(envDump, 'utf8'), '')
+
+      // 显式锁定 backend=local 但 agy 未登录时，返回明确错误而不是静默回落
+      await rm(flagFile)
+      resetAgyStatusCache()
+      await call('POST', 'settings', { draft: { backend: 'local' } })
+      const failed = await call('POST', 'draft', { id: postId })
+      assert.equal(failed.status, 502)
+      assert.match(failed.body.error, /agy login/)
+    })
+  } finally {
+    if (prevAgy === undefined) delete process.env.DSH_MEDIA_DESK_AGY
+    else process.env.DSH_MEDIA_DESK_AGY = prevAgy
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = prevKey
+    resetAgyStatusCache()
+    await rm(dir, { recursive: true, force: true })
   }
 })

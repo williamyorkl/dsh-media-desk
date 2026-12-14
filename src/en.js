@@ -250,6 +250,8 @@ export const EN = {
   '初稿模型的提供方和模型要一起填': 'Set the draft model provider and model together',
   初稿来源无效: 'Invalid draft source',
   '本机 Gemini App': 'Local Gemini App',
+  '本机 Antigravity': 'Local Antigravity',
+  '本机 Antigravity 账号或代理节点地区不受支持：请确认代理指向美/日/新节点，并用已开通 Antigravity 的 Google Pro 账号重新执行 agy login': 'This Antigravity account or proxy region is not eligible. Route your terminal proxy to US/JP/SG and run agy login with your Antigravity-enabled Google AI Pro account',
   '本机 Gemini App 还没登录：先在终端运行一次 agy login，再点生成初稿': 'The local Gemini App is not signed in. Run agy login once in Terminal, then generate the draft again',
   '本机 Gemini App 这次没在时限内回话，请重试': 'The local Gemini App did not answer in time. Try again',
   '本机 Gemini App 的额度用完了，换一档模型或稍后再试': 'The local Gemini App quota is used up. Pick another model or try later',

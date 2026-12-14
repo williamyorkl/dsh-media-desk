@@ -27,7 +27,7 @@ import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
 import { buildVideoPlan } from './video-card.js'
 import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
-import { agyBinary, agyDraft, agySignedIn, resetAgyStatusCache } from './agy.js'
+import { agyBinary, agyDraft, agyModels, agySignedIn, resetAgyStatusCache } from './agy.js'
 import { DEFAULT_GEMINI_BASE, geminiDraft, resetGeminiHealth } from './gemini.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
@@ -579,7 +579,21 @@ async function resolveDraftBackend(ctx, settings) {
     const route = await resolveDraftRoute(ctx, settings)
     if (route) return { kind: 'harness', ...route }
   }
-  // 2) 插件里直连的 Gemini API Key（AI Studio）
+  // 2) 本机 Antigravity / Gemini App（agy CLI，已登录时走个人 Google AI Pro 订阅配额，优先于免费 AI Studio Key）
+  if ((mode === 'auto' || mode === 'local') && agyBinary()) {
+    if (await agySignedIn()) {
+      const model = String(draft.localModel || '').trim()
+      return {
+        kind: 'agy',
+        provider: 'gemini-app',
+        model,
+        label: model ? `${tr('本机 Antigravity')} · ${model}` : tr('本机 Antigravity'),
+        effort: String(draft.effort || 'max'),
+        source: 'local',
+      }
+    }
+  }
+  // 3) 插件里直连的 Gemini API Key（AI Studio）
   const gemini = draft.gemini ?? {}
   if ((mode === 'auto' || mode === 'gemini') && String(gemini.apiKey || '').trim()) {
     const model = String(gemini.model || '').trim()
@@ -594,27 +608,13 @@ async function resolveDraftBackend(ctx, settings) {
       baseUrl: String(gemini.baseUrl || '').trim() || DEFAULT_GEMINI_BASE,
     }
   }
-  // 3) 本机 Gemini App（agy）
-  if ((mode === 'auto' || mode === 'local') && agyBinary()) {
-    if (await agySignedIn()) {
-      const model = String(draft.localModel || '').trim()
-      return {
-        kind: 'agy',
-        provider: 'gemini-app',
-        model,
-        label: model ? `${tr('本机 Gemini App')} · ${model}` : tr('本机 Gemini App'),
-        effort: String(draft.effort || 'max'),
-        source: 'local',
-      }
-    }
-  }
   return null
 }
 
 /** 按后端发一次请求：Harness 路由走 llm 服务，本机 Gemini 走 agy 命令行。 */
 async function draftAsk(ctx, backend, { system, user, signal, maxTokens = 12_000 }) {
   if (backend?.kind === 'agy') {
-    const { text } = await agyDraft({ system, user, model: backend.model, effort: backend.effort, timeoutMs: 240_000 })
+    const { text } = await agyDraft({ system, user, model: backend.model, effort: backend.effort, timeoutMs: 240_000, signal })
     return { text, model: backend.label, provider: 'gemini-app', modelId: backend.model || 'gemini-app', effort: backend.effort }
   }
   if (backend?.kind === 'gemini') {
@@ -677,6 +677,11 @@ async function generateDraft(ctx, store, desk, id) {
   // 初稿默认交给 Gemini（Harness 里接的优先，其次是本机 Gemini App），思考开到最大；
   // 两边都没有才回落到助手模型
   const backend = await resolveDraftBackend(ctx, settings)
+  if (!backend && settings.draft?.backend === 'local') {
+    throw Object.assign(new Error(agyBinary()
+      ? tr('本机 Gemini App 还没登录：先在终端运行一次 agy login，再点生成初稿')
+      : tr('没找到 Gemini App 自带的命令行工具（agy）')), { status: 502 })
+  }
   let parsed = null
   let model = ''
   let modelId = ''
@@ -1968,6 +1973,10 @@ async function route(ctx, store, desk, req, res) {
     }
     if (path === 'settings') return json(res, 200, { ...publicSettings(await desk.settings.read(), Boolean(imageTool(ctx))), defaultExportDir: defaultExportDir() })
     if (path === 'models') {
+      if (url.searchParams.get('refresh') === '1') {
+        resetModelRouteCache()
+        resetAgyStatusCache()
+      }
       // 列出 Harness 里已接的提供方和它们公布的模型，给工作台的助手模型选择器用
       const llm = ctx.get('llm')
       const providers = llm ? await llm.listProviders() : []
@@ -1976,10 +1985,12 @@ async function route(ctx, store, desk, req, res) {
         provider: p.id, name: p.name,
         models: (await llm.listModels(p.id)).map(m => ({ id: m.id, name: m.name || m.id })),
       })))
-      // 初稿现在会用哪个模型：设置里点名的 > 自动挑的 Gemini > 本机 Gemini App > 助手默认
+      // 初稿现在会用哪个模型：设置里点名的 > 自动挑的 Gemini > 本机 Antigravity (agy) > 直连 Gemini API > 助手默认
       const draft = await resolveDraftBackend(ctx, settings)
       const assistant = modelInfo(ctx)
       const agy = agyBinary()
+      const localSignedIn = agy ? await agySignedIn(agy) : false
+      const localModels = localSignedIn ? await agyModels(agy) : []
       return json(res, 200, {
         providers: settled.filter(r => r.status === 'fulfilled').map(r => r.value).filter(p => p.models.length),
         default: defaultSelection(ctx),
@@ -1987,7 +1998,9 @@ async function route(ctx, store, desk, req, res) {
         draft: {
           configured: settings.draft ?? null,
           route: draft ? { backend: draft.kind, provider: draft.provider, model: draft.model, label: draft.label, effort: draft.effort, source: draft.source } : null,
-          local: agy ? { available: true, signedIn: await agySignedIn(agy) } : { available: false, signedIn: false },
+          local: agy
+            ? { available: true, signedIn: localSignedIn, bin: agy, models: localModels }
+            : { available: false, signedIn: false, bin: '', models: [] },
           gemini: { hasKey: Boolean(String(settings.draft?.gemini?.apiKey || '').trim()), model: String(settings.draft?.gemini?.model || '') },
           fallback: assistant ? { provider: assistant.provider, model: assistant.model, label: assistant.label } : null,
         },
