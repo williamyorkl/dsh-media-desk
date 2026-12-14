@@ -2,7 +2,7 @@
 // 侧栏保持显示，方便随时切项目/回灵感墙。
 import React from 'react'
 import { Rail } from './rail.jsx'
-import { applyRewrite, autolinkItem, draftHandoff, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postFootage, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
+import { applyRewrite, autolinkItem, draftHandoff, draftImport, draftImportFiles, generateDraft, getDesk, loadDesk, newThreadId, openChatThread, openItem, postAnnotate, postFootage, postLink, postRemove, postUnannotate, postUpdate, setChatSelection, setDesk, toast, useDesk } from './desk.js'
 import { candidateMaterials, locateQuote, rebaseRanges, sectionForMark, sectionOf } from '../src/draft.js'
 import { pickableFor, postRefs, toggleId, withoutId } from '../src/pools.js'
 import { threadForMark } from '../src/threads.js'
@@ -43,6 +43,15 @@ export function PostView() {
   const [cites, setCites] = React.useState(post?.citations ?? [])
   const [genBusy, setGenBusy] = React.useState(false)
   const [handoffBusy, setHandoffBusy] = React.useState(false)
+  // 导入 Antigravity 成果：Markdown 可分别进正文（视频稿）或「视频稿」面板（分镜稿）
+  const [importOpen, setImportOpen] = React.useState(false)
+  const [importLoading, setImportLoading] = React.useState(false)
+  const [importFiles, setImportFiles] = React.useState([])
+  const [importDir, setImportDir] = React.useState('')
+  const [importPicked, setImportPicked] = React.useState(null)
+  const [importBusy, setImportBusy] = React.useState('')
+  const [importError, setImportError] = React.useState('')
+  const importInputRef = React.useRef(null)
   const [fontSize, setFontSize] = React.useState(post?.fontSize ?? 15)
   const [aiMarks, setAiMarks] = React.useState(post?.aiMarks ?? [])
   const [aiDots, setAiDots] = React.useState([])
@@ -405,6 +414,91 @@ export function PostView() {
       toast(err.message, { error: true })
     } finally {
       setHandoffBusy(false)
+    }
+  }
+
+  // 打开导入面板：先把这篇帖子导出目录里的 Markdown 列出来
+  const toggleImport = async () => {
+    if (importOpen) {
+      setImportOpen(false)
+      return
+    }
+    setImportOpen(true)
+    setImportError('')
+    setImportPicked(null)
+    setImportFiles([])
+    setImportLoading(true)
+    try {
+      const data = await draftImportFiles(post.id)
+      setImportFiles(Array.isArray(data.files) ? data.files : [])
+      setImportDir(data.dir ?? '')
+    } catch (err) {
+      setImportError(err.message)
+    } finally {
+      setImportLoading(false)
+    }
+  }
+
+  const pickImportFile = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setImportError('')
+    try {
+      if (file.size > 2_000_000) throw new Error(t('Markdown 文件太大，最多 2MB'))
+      const text = await file.text()
+      if (!text.trim()) throw new Error(t('Markdown 文件是空的'))
+      if (text.length > 200_000) throw new Error(t('Markdown 太长，超过 20 万字'))
+      setImportPicked({ name: file.name, text, size: file.size })
+    } catch (err) {
+      setImportPicked(null)
+      setImportError(err.message)
+    }
+  }
+
+  const runImport = async (target, source) => {
+    if (!source || importBusy) return
+    const key = `${target}:${source.path || source.name}`
+    setImportBusy(key)
+    setImportError('')
+    // 视频稿会整篇替换：先停掉还没落库的自动保存，免得旧稿子把新导入的内容写回去
+    clearTimeout(timer.current)
+    try {
+      // 只导分镜稿时，正文里还没保存的改动先存一下
+      if (dirty && target === 'storyboard') {
+        await postUpdate(post.id, { ...latest.current }).catch(() => {})
+        setDirty(false)
+      }
+      const payload = source.text !== undefined
+        ? { target, text: source.text, filename: source.name }
+        : { target, path: source.path }
+      const result = await draftImport(post.id, payload)
+      const applied = result?.applied ?? {}
+      if (applied.draft) {
+        setTitle(result.post?.title ?? result.title ?? '')
+        setDraft(result.post?.draft ?? result.draft ?? '')
+        setCites(result.post?.citations ?? [])
+        setAiMarks(result.post?.aiMarks ?? [])
+      }
+      setDirty(false)
+      setSavedAt(result.post?.updatedAt ?? new Date().toISOString())
+      await loadDesk()
+      if (applied.storyboard) {
+        setVideoOpen(true)
+        setVoiceOpen(false)
+        setPolishOpen(false)
+        setImportOpen(false)
+        setImportPicked(null)
+      }
+      if (applied.draft && applied.storyboard) toast(t('视频稿和分镜稿已导入'))
+      else if (applied.draft) toast(t('视频稿已导入，正文和标题已更新'))
+      else if (applied.storyboard) toast(t('分镜稿已导入「视频稿」面板'))
+      else toast(t('没有可导入的内容'), { error: true })
+      if (result?.warnings?.length) toast(result.warnings.join(' '), { error: true })
+    } catch (err) {
+      setImportError(err.message)
+    } finally {
+      setImportBusy('')
     }
   }
 
@@ -802,6 +896,106 @@ export function PostView() {
                     <button type="button" className="md-btn is-small" disabled={!ideaRefs.length || handoffBusy} title={t('把材料背景和写稿要求写进这篇的文件夹，并复制 Prompt；到本机 Antigravity 粘贴即可。')} onClick={runHandoff}>
                       {handoffBusy ? t('打包中…') : t('导出给 Antigravity')}
                     </button>
+                    <button type="button" className={`md-btn is-small ${importOpen ? 'is-on' : ''}`} title={t('把 Antigravity 写出来的 Markdown 导入回来：视频稿进正文，分镜稿进「视频稿」面板。')} onClick={toggleImport}>
+                      {importOpen ? t('收起导入') : t('导入 AntiGravity 成果')}
+                    </button>
+                    {importOpen ? (
+                      <div className="md-ag-import">
+                        <div className="md-ag-import-head">
+                          <b>{t('选择 Markdown 成果')}</b>
+                          <button type="button" className="md-ag-import-close" aria-label={t('关闭')} onClick={() => setImportOpen(false)}>
+                            <Icon name="close" size={12} />
+                          </button>
+                        </div>
+                        <p className="md-ag-import-hint">{t('视频稿进左侧正文，分镜稿进「视频稿」面板。导入视频稿会替换当前正文、标题和 AI 标注。')}</p>
+                        {importLoading ? <small className="md-ag-import-note">{t('正在查找导出目录里的 Markdown…')}</small> : null}
+                        {!importLoading && importError ? <small className="md-ag-import-error">{importError}</small> : null}
+                        {!importLoading && importFiles.length ? (
+                          <div className="md-ag-import-files">
+                            {importFiles.map(file => {
+                              const badge = file.kind === 'both'
+                                ? t('视频稿 + 分镜稿')
+                                : file.kind === 'storyboard'
+                                  ? t('分镜稿')
+                                  : file.kind === 'script'
+                                    ? t('视频稿')
+                                    : t('未识别')
+                              return (
+                                <div className="md-ag-import-file" key={file.path}>
+                                  <div className="md-ag-import-name">
+                                    <b title={file.rel || file.name}>{file.name}</b>
+                                    <span className={`md-ag-import-badge is-${file.kind}`}>{badge}</span>
+                                  </div>
+                                  <small className="md-ag-import-meta">
+                                    {file.rel && file.rel !== file.name ? `${file.rel} · ` : ''}
+                                    {new Date(file.updatedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                    {' · '}{Math.max(1, Math.round((file.size ?? 0) / 1024))} KB
+                                  </small>
+                                  <div className="md-ag-import-actions">
+                                    {file.kind === 'both' ? (
+                                      <>
+                                        <button type="button" className="md-btn is-primary is-small" disabled={Boolean(importBusy)} onClick={() => runImport('both', { path: file.path, name: file.name })}>
+                                          {importBusy === `both:${file.path}` ? t('导入中…') : t('全部导入')}
+                                        </button>
+                                        <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} onClick={() => runImport('draft', { path: file.path, name: file.name })}>
+                                          {importBusy === `draft:${file.path}` ? t('导入中…') : t('仅视频稿')}
+                                        </button>
+                                        <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} onClick={() => runImport('storyboard', { path: file.path, name: file.name })}>
+                                          {importBusy === `storyboard:${file.path}` ? t('导入中…') : t('仅分镜稿')}
+                                        </button>
+                                      </>
+                                    ) : file.kind === 'script' ? (
+                                      <button type="button" className="md-btn is-primary is-small" disabled={Boolean(importBusy)} onClick={() => runImport('draft', { path: file.path, name: file.name })}>
+                                        {importBusy === `draft:${file.path}` ? t('导入中…') : t('导入视频稿')}
+                                      </button>
+                                    ) : file.kind === 'storyboard' ? (
+                                      <button type="button" className="md-btn is-primary is-small" disabled={Boolean(importBusy)} onClick={() => runImport('storyboard', { path: file.path, name: file.name })}>
+                                        {importBusy === `storyboard:${file.path}` ? t('导入中…') : t('导入分镜稿')}
+                                      </button>
+                                    ) : (
+                                      <small className="md-ag-import-note">{t('这个文件里没有识别到视频稿或分镜稿')}</small>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ) : null}
+                        {!importLoading && !importFiles.length && !importError ? (
+                          <small className="md-ag-import-note">{t('导出目录里还没有 Markdown 成果。先点「导出给 Antigravity」，或从本机选择文件。')}</small>
+                        ) : null}
+                        {importDir ? <code className="md-ag-import-dir" title={importDir}>{importDir}</code> : null}
+                        <input
+                          ref={importInputRef}
+                          className="md-ag-import-input"
+                          type="file"
+                          accept=".md,.markdown,text/markdown,text/plain"
+                          onChange={pickImportFile}
+                        />
+                        <button type="button" className="md-btn is-small" onClick={() => importInputRef.current?.click()}>
+                          {t('选择本机 Markdown 文件…')}
+                        </button>
+                        {importPicked ? (
+                          <div className="md-ag-import-file is-picked">
+                            <div className="md-ag-import-name">
+                              <b title={importPicked.name}>{importPicked.name}</b>
+                            </div>
+                            <small className="md-ag-import-meta">{Math.max(1, Math.round((importPicked.size ?? 0) / 1024))} KB</small>
+                            <div className="md-ag-import-actions">
+                              <button type="button" className="md-btn is-primary is-small" disabled={Boolean(importBusy)} onClick={() => runImport('both', importPicked)}>
+                                {importBusy === `both:${importPicked.name}` ? t('导入中…') : t('全部导入')}
+                              </button>
+                              <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} onClick={() => runImport('draft', importPicked)}>
+                                {importBusy === `draft:${importPicked.name}` ? t('导入中…') : t('仅视频稿')}
+                              </button>
+                              <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} onClick={() => runImport('storyboard', importPicked)}>
+                                {importBusy === `storyboard:${importPicked.name}` ? t('导入中…') : t('仅分镜稿')}
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                   {ideaRefs.map(item => {
                     const segments = segmentList(item)

@@ -1,9 +1,9 @@
 // dsh-media-desk host 半片：/media-desk/* 接口、文件服务和模型调用。
 import { createReadStream, existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assistantModelOverride, callModel, chatPrompts, cleanVoiceScript, defaultSelection, extractJson, modelInfo, modelStatus, pickEffort, resetModelRouteCache, resolveDraftRoute, setAssistantModel, voiceScriptPrompts } from './ai.js'
 import { defaultExportDir, resolveExportDir, saveProduction } from './export.js'
@@ -34,7 +34,8 @@ import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingAgManifests, writeHandoff } from './ag-bridge.js'
 import { patchRecord, recordFor } from './segment-visual.js'
 import { channelContextBlock, normalizePersona } from './persona.js'
-import { writeDraftHandoff } from './antigravity.js'
+import { postFolderOf, writeDraftHandoff } from './antigravity.js'
+import { AG_IMPORT_MAX_BYTES, listAgMarkdownFiles, parseStoryboardMarkdown, parseVideoScriptMarkdown, resolveInsideDirs } from './ag-import.js'
 import { normalizePolishResult, polishPrompts } from './polish.js'
 import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
 import { fallbackMatchShots, hasVisualIndex, indexVideoScenes, matchShotsPrompts, normalizeShotMatches, visionConfig } from './visual-index.js'
@@ -742,12 +743,174 @@ async function exportDraftHandoff(store, desk, id) {
   if (!refs.length) throw Object.assign(new Error(tr('先关联至少一条参考素材，再生成初稿')), { status: 400 })
   const materials = refs.map(item => digestOf(item, 400, tagNamesOf(item, state), { body: 8000, clip: 30_000, ocr: 16_000, segment: 600 }))
   const settings = await desk.settings.read()
-  return writeDraftHandoff({
+  const out = await writeDraftHandoff({
     exportDir: resolveExportDir(settings.exportDir),
     post,
     materials,
     channelContext: channelContextBlock(state, post, { includeFootage: false }),
   })
+  // 把这次导出的目录记在帖子上：之后导入成果（哪怕标题变了）仍能直接找到同一批 Markdown
+  const at = new Date().toISOString()
+  await store.mutate(tr('导出给 Antigravity'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === id)
+    if (row) {
+      row.agHandoff = {
+        ...(row.agHandoff ?? {}),
+        dir: out.dir,
+        promptPath: out.promptPath,
+        backgroundPath: out.backgroundPath,
+        draftPath: out.draftPath,
+        storyboardPath: out.storyboardPath,
+        at,
+      }
+    }
+    return draft
+  }, { undoable: false })
+  return out
+}
+
+/** 导入时要找的导出目录：上次导出记住的目录（改过标题也还在），再加当前标题对应的目录。 */
+function agImportDirs(settings, post) {
+  const dirs = []
+  if (post?.agHandoff?.dir) dirs.push(String(post.agHandoff.dir))
+  const current = postFolderOf(resolveExportDir(settings.exportDir), post?.title)
+  if (current) dirs.push(current)
+  return [...new Set(dirs)]
+}
+
+/** 列出这篇帖子导出目录里的 Markdown 成果，供「导入 AntiGravity 成果」面板直接点选。 */
+async function listDraftImports(store, desk, id) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === id)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const settings = await desk.settings.read()
+  const dirs = agImportDirs(settings, post)
+  const files = await listAgMarkdownFiles({ dirs })
+  return { dir: dirs[0] ?? '', dirs, files }
+}
+
+/** 读待导入的 Markdown：优先前端选的本机文件（text），否则从这篇的导出目录读。 */
+async function readDraftImport(store, desk, post, body) {
+  if (typeof body?.text === 'string') {
+    if (Buffer.byteLength(body.text, 'utf8') > AG_IMPORT_MAX_BYTES) {
+      throw Object.assign(new Error(tr('Markdown 文件太大，最多 2MB')), { status: 413 })
+    }
+    if (body.text.length > 200_000) {
+      throw Object.assign(new Error(tr('Markdown 太长，超过 20 万字')), { status: 413 })
+    }
+    const filename = String(body.filename ?? '').split(/[\\/]/).pop() || 'Markdown'
+    return { markdown: body.text, name: filename, path: '' }
+  }
+  const requested = String(body?.path ?? '').trim()
+  if (!requested) throw Object.assign(new Error(tr('先选择一个 Markdown 文件')), { status: 400 })
+  const settings = await desk.settings.read()
+  const target = resolveInsideDirs(agImportDirs(settings, post), requested)
+  if (!target) {
+    throw Object.assign(new Error(tr('只能导入这篇帖子导出目录里的 Markdown，或者从本机选择文件')), { status: 400 })
+  }
+  const info = await stat(target).catch(() => null)
+  if (!info?.isFile()) throw Object.assign(new Error(tr('Markdown 文件不存在')), { status: 404 })
+  if (info.size > AG_IMPORT_MAX_BYTES) {
+    throw Object.assign(new Error(tr('Markdown 文件太大，最多 2MB')), { status: 413 })
+  }
+  const markdown = await readFile(target, 'utf8')
+  if (markdown.length > 200_000) {
+    throw Object.assign(new Error(tr('Markdown 太长，超过 20 万字')), { status: 413 })
+  }
+  return { markdown, name: basename(target), path: target }
+}
+
+/**
+ * 导入 Antigravity 成果：
+ * - draft：只导入视频稿，替换正文与标题；
+ * - storyboard：只导入视频镜头分镜稿，写进「视频稿」面板并解析；
+ * - both：同一份 Markdown 里两样都导。
+ */
+async function importDraftHandoff(store, desk, body) {
+  const postId = String(body?.id || body?.postId || '')
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const target = ['draft', 'storyboard', 'both'].includes(String(body?.target)) ? String(body.target) : 'draft'
+  const { markdown, name, path } = await readDraftImport(store, desk, post, body)
+  if (!markdown.trim()) throw Object.assign(new Error(tr('Markdown 文件是空的')), { status: 400 })
+
+  const script = parseVideoScriptMarkdown(markdown)
+  const storyboard = parseStoryboardMarkdown(markdown)
+  const wantsDraft = target === 'draft' || target === 'both'
+  const wantsStoryboard = target === 'storyboard' || target === 'both'
+  const warnings = []
+  if (target === 'both' && !script.text && !storyboard.hasStoryboard) {
+    throw Object.assign(new Error(tr('没有从 Markdown 里读到可导入的视频稿或分镜稿')), { status: 400 })
+  }
+  if (wantsDraft && !script.text && target !== 'both') {
+    throw Object.assign(new Error(tr('没有从 Markdown 里读到视频稿正文')), { status: 400 })
+  }
+  if (wantsStoryboard && !storyboard.hasStoryboard) {
+    if (target === 'both') warnings.push(tr('没有检测到视频镜头分镜稿，已只导入视频稿'))
+    else throw Object.assign(new Error(tr('没有识别到视频镜头分镜稿，请确认 Markdown 里包含分镜段落')), { status: 400 })
+  }
+  if (target === 'both' && !script.text && storyboard.hasStoryboard) {
+    warnings.push(tr('没有读到视频稿正文，已只导入分镜稿'))
+  }
+
+  const now = new Date().toISOString()
+  let appliedDraft = false
+  let appliedStoryboard = false
+  const next = await store.mutate(tr('导入 Antigravity 成果'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return draft
+    if (wantsDraft && script.text) {
+      row.draft = script.text.slice(0, 200_000)
+      if (script.title) row.title = script.title.slice(0, 80)
+      // 整篇换过：锚在旧稿子上的引用、标注、AI 标记和对话都清掉
+      row.citations = []
+      row.aiMarks = []
+      row.annotations = []
+      row.threads = []
+      row.chat = []
+      row.draftStats = null
+      row.draftSources = null
+      delete row.draftModel
+      row.draftOrigin = { source: 'antigravity', file: name, at: now }
+      row.draftedAt = now
+      row.updatedAt = now
+      appliedDraft = true
+    }
+    if (wantsStoryboard && storyboard.hasStoryboard) {
+      if (row.videoCard?.raw) row.videoCardPrev = row.videoCard
+      row.videoCard = { raw: storyboard.markdown.slice(0, 200_000), at: now, origin: 'antigravity', source: name }
+      row.updatedAt = now
+      appliedStoryboard = true
+    }
+    row.agHandoff = {
+      ...(row.agHandoff ?? {}),
+      lastImport: { target, file: name, at: now, applied: { draft: appliedDraft, storyboard: appliedStoryboard } },
+    }
+    return draft
+  })
+
+  let finalState = next
+  let plan = null
+  const latestPost = (next.posts ?? []).find(row => row.id === postId)
+  // 导入分镜稿要立刻解析；只导入视频稿时，如果之前已经有剪辑卡，也重新对齐一遍
+  if (appliedStoryboard || (appliedDraft && latestPost?.videoCard?.raw)) {
+    const built = await buildPostVideoPlan(store, desk, postId)
+    plan = built.plan
+    finalState = built.state
+  }
+  return {
+    target,
+    applied: { draft: appliedDraft, storyboard: appliedStoryboard },
+    file: name,
+    path: path || '',
+    title: script.title || post.title || '',
+    draft: appliedDraft ? script.text : '',
+    plan,
+    warnings,
+    post: (finalState.posts ?? []).find(row => row.id === postId),
+    state: finalState,
+  }
 }
 
 /**
@@ -2023,6 +2186,9 @@ async function route(ctx, store, desk, req, res) {
     if (path === 'insights') return json(res, 200, computeInsights(await store.read()))
     if (path === 'monid/status') return json(res, 200, await monidStatus(desk.monid))
     if (path === 'version') return json(res, 200, await desk.versionCheck.read())
+    if (path === 'draft/import-files') {
+      return json(res, 200, await listDraftImports(store, desk, url.searchParams.get('id') ?? ''))
+    }
     return json(res, 404, { error: tr('接口不存在') })
   }
   if (method !== 'POST') return json(res, 405, { error: tr('不支持的方法') })
@@ -2235,6 +2401,7 @@ async function route(ctx, store, desk, req, res) {
     case 'reference': return json(res, 200, await referenceItem(ctx, store, desk, String(body.id || ''), { force: body.force === true }))
     case 'draft': return json(res, 200, await generateDraft(ctx, store, desk, String(body.id || '')))
     case 'draft/handoff': return json(res, 200, await exportDraftHandoff(store, desk, String(body.id || '')))
+    case 'draft/import': return json(res, 200, await importDraftHandoff(store, desk, body))
     case 'voice-script': return json(res, 200, await generateVoiceScript(ctx, store, await desk.settings.read(), String(body.id || '')))
     case 'voice/status': return json(res, 200, voiceStatusView(desk, await desk.settings.read()))
     case 'voice/script': {

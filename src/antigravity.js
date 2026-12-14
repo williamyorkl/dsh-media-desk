@@ -6,6 +6,7 @@ import { join } from 'node:path'
 const BACKGROUND_FILE = '素材背景.md'
 const PROMPT_FILE = 'Antigravity-初稿任务.md'
 const DRAFT_FILE = '初稿-Antigravity.md'
+const STORYBOARD_FILE = '视频口播分镜脚本-Antigravity.md'
 
 /** 文件夹名：和导出成稿用同一套清洗规则，去掉不能当文件名的字符。 */
 export function folderNameOf(title) {
@@ -89,10 +90,10 @@ export function buildBackgroundMarkdown({ post, materials, channelContext = '', 
 
 /**
  * 组装给 Antigravity 的 Prompt：告诉它去哪读背景、怎么读、怎么交付。
- * @param {{post: object, backgroundPath: string, draftPath: string, count: number}} request - 帖子、两个绝对路径、素材条数。
+ * @param {{post: object, backgroundPath: string, draftPath: string, storyboardPath?: string, count: number}} request - 帖子、绝对路径、素材条数。
  * @returns {string} Prompt 文本。
  */
-export function buildAntigravityPrompt({ post, backgroundPath, draftPath, count }) {
+export function buildAntigravityPrompt({ post, backgroundPath, draftPath, storyboardPath = '', count }) {
   const title = post?.title || '未命名帖子'
   return `# 交给 Antigravity：替《${title}》写一版初稿
 
@@ -119,6 +120,17 @@ export function buildAntigravityPrompt({ post, backgroundPath, draftPath, count 
 - 第一行是 \`# 标题\`，标题要具体、有钩子，不超过 24 字；
 - 正文按自然段写；
 - 文件末尾加一节「引用清单」，逐条列出每处引用用的是哪条素材、哪个时间段。
+${storyboardPath ? `
+## 视频镜头分镜稿
+
+- 把镜头分镜稿写到同目录：\`${storyboardPath}\`
+- 第一行写 \`# 《标题》口播视频分镜与素材规划\`，下面先写适用形式、出镜人设、预计成片时长；
+- 加一节 \`## 逐段口播与画面分镜脚本\`，按段落写：
+  - \`### 第 1 段 · 段落标题\`（段号从 1 开始）
+  - \`- **口播正文**：\` 后写这一段的完整口播，必须和初稿里的对应文字逐字一致；
+  - \`- **画面拆分建议**：\` 后写每个镜头的画面、景别、素材/动效、转场和节奏；
+- 需要生图、SVG 动效或电影素材的镜头要写清楚，方便工作台继续配片和剪辑。
+` : ''}
 
 写完把初稿文件的路径和字数告诉我。`
 }
@@ -134,9 +146,10 @@ export async function writeDraftHandoff({ exportDir, post, materials, channelCon
   const backgroundPath = join(dir, BACKGROUND_FILE)
   const promptPath = join(dir, PROMPT_FILE)
   const draftPath = join(dir, DRAFT_FILE)
+  const storyboardPath = join(dir, STORYBOARD_FILE)
   const background = buildBackgroundMarkdown({ post, materials, channelContext, now })
-  const prompt = buildAntigravityPrompt({ post, backgroundPath, draftPath, count: materials.length })
+  const prompt = buildAntigravityPrompt({ post, backgroundPath, draftPath, storyboardPath, count: materials.length })
   await writeFile(backgroundPath, background, 'utf8')
   await writeFile(promptPath, prompt, 'utf8')
-  return { dir, promptPath, backgroundPath, draftPath, prompt, background }
+  return { dir, promptPath, backgroundPath, draftPath, storyboardPath, prompt, background }
 }

@@ -12,6 +12,116 @@ const SEGMENT_HEAD = /^\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*(\d+)\s*[｜|]\s*([^�
 const FIELD = /^\s*[-*]?\s*(口播|画面|字幕[/／]?音效|字幕|音效)\s*[:：]\s*([\s\S]*)$/
 // 行内混排写法：「[画面：...]」或「【画面：...】」后紧跟口播正文
 const INLINE_PICTURE = /^\s*[【[]\s*画面\s*[:：]\s*([\s\S]+?)\s*[】\]]\s*$/
+// Antigravity 导出的分镜稿：## 第 1 段 · 标题 / ### 第 1 段 · 标题
+const MD_SEGMENT_HEAD = /^\s*#{2,4}\s*(?:第\s*(\d+)\s*段|(?:视频)?片段\s*(\d+))\s*(?:[·•・:：\-—|｜]\s*|\s+)?(.*)$/
+// Markdown 粗体字段：「- **口播正文**：」「**画面拆分建议**：」
+const MD_BOLD_FIELD = /^(\s*)(?:[-*+]\s+)?\*\*([^*]+?)\*\*\s*[:：]\s*(.*)$/
+
+/** 去掉 Markdown 包裹，只留下手机上、稿子里能直接读的文字。 */
+function markdownText(value) {
+  return String(value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+}
+
+/** Antigravity 的口播正文会在句尾带（素材 1 · 原文），那不是要念出口的字。 */
+function withoutCitationNotes(value) {
+  return String(value ?? '').replace(/[（(]\s*素材\s*\d+[^）)\n]*[）)]/g, '')
+}
+
+/** 分镜稿字段名 → parseCard 统一字段。 */
+function markdownFieldKey(label) {
+  const name = String(label ?? '').replace(/[（(].*$/u, '').replace(/[\s*_]/g, '')
+  if (/^口播/.test(name)) return 'voice'
+  if (/^画面/.test(name)) return 'picture'
+  if (/^字幕/.test(name)) return 'caption'
+  if (/^音效/.test(name)) return 'sfx'
+  if (/^是否(?:适合)?口播/.test(name)) return 'fit'
+  if (/微调句?$/.test(name) || /人设/.test(name)) return 'alt'
+  return ''
+}
+
+/** 从 Markdown 分镜块的粗体字段里读口播 / 画面。 */
+function readMarkdownFields(block) {
+  const out = {}
+  let current = ''
+  for (const line of String(block ?? '').split('\n')) {
+    const bold = MD_BOLD_FIELD.exec(line)
+    if (bold) {
+      const key = markdownFieldKey(bold[2])
+      if (key) {
+        current = key
+        out[key] = bold[3] ?? ''
+        continue
+      }
+      // 顶格的另一个粗体栏目不是这一栏的正文；缩进的子项才是
+      if (!bold[1]) {
+        current = ''
+        continue
+      }
+    }
+    const plain = FIELD.exec(line)
+    if (plain) {
+      const key = markdownFieldKey(plain[1].replace(/／/g, '/'))
+      if (key) {
+        current = key
+        out[key] = plain[2] ?? ''
+        continue
+      }
+    }
+    if (current && line.trim()) out[current] = `${out[current] ?? ''}\n${line.trim()}`
+  }
+  return out
+}
+
+/** Antigravity 分镜稿的「第 N 段 → 口播正文 / 画面拆分建议」。 */
+function parseMarkdownSegments(lines) {
+  const heads = []
+  lines.forEach((line, index) => {
+    const hit = MD_SEGMENT_HEAD.exec(line)
+    if (hit) heads.push({ index, no: Number(hit[1] ?? hit[2]) || heads.length + 1, title: (hit[3] ?? '').trim() })
+  })
+  if (!heads.length) return null
+  const segments = heads.map((head, i) => {
+    const block = lines.slice(head.index + 1, heads[i + 1]?.index ?? lines.length).join('\n')
+    const fields = readMarkdownFields(block)
+    const caption = markdownText(fields.caption ?? '').trim()
+    const sfx = markdownText(fields.sfx ?? '').trim()
+    return {
+      no: head.no,
+      title: markdownText(head.title).trim() || `第 ${head.no} 段`,
+      voice: withoutCitationNotes(markdownText(fields.voice ?? '')).replace(/[ \t]*\n+[ \t]*/g, ' ').replace(/[ \t]+/g, ' ').trim(),
+      picture: markdownText(fields.picture ?? '').trim(),
+      caption,
+      sfx,
+      highlights: extractHighlights(caption),
+      sfxCues: extractSfxCues(`${caption} ${sfx}`),
+    }
+  })
+  return { index: heads[0].index, segments }
+}
+
+/** 导出稿的 H1 可能是《标题》口播视频分镜与素材规划，标题只取书名号里那段。 */
+function cardTitleOf(text) {
+  const explicit = (text.match(/^\s*#\s*【?剪辑卡】?\s*(.+)$/m) ?? [])[1]?.trim()
+  if (explicit) return explicit
+  const heading = (text.match(/^\s*#\s+(.+)$/m) ?? [])[1]
+  if (!heading) return ''
+  return markdownText(heading)
+    .replace(/^《([^》]+)》\s*/, '$1')
+    .replace(/[：:]\s*(?:口播)?(?:视频)?分(?:镜|镜头)(?:与素材规划|脚本|稿)?\s*$/, '')
+    .replace(/\s*(?:口播)?(?:视频)?分(?:镜|镜头)(?:与素材规划|脚本|稿)?\s*$/, '')
+    .trim()
+}
 
 /** 提取字幕/音效栏里用【...】标出的高亮关键词。 */
 export function extractHighlights(text) {
@@ -81,7 +191,7 @@ function parseInlineBlocks(lines) {
 export function parseCard(raw) {
   const text = String(raw ?? '').replace(/\r\n?/g, '\n')
   const warnings = []
-  const title = (text.match(/^\s*#\s*【?剪辑卡】?\s*(.+)$/m) ?? [])[1]?.trim() ?? ''
+  const title = cardTitleOf(text)
 
   const lines = text.split('\n')
   const heads = []
@@ -111,8 +221,12 @@ export function parseCard(raw) {
       }
     })
   } else {
+    const markdown = parseMarkdownSegments(lines)
     const inline = parseInlineBlocks(lines)
-    if (inline.length) {
+    if (markdown) {
+      segments = markdown.segments
+      globalBlock = lines.slice(0, markdown.index).join('\n')
+    } else if (inline.length) {
       segments = inline
       const firstIdx = lines.findIndex(line => INLINE_PICTURE.test(line))
       globalBlock = firstIdx > 0 ? lines.slice(0, firstIdx).join('\n') : ''
@@ -134,19 +248,25 @@ export function parseCard(raw) {
 function readGlobal(block) {
   const fields = readBullets(block)
   const raw = block.trim()
-  const aspect = (raw.match(/\b(\d{1,2}\s*:\s*\d{1,2})\b/) ?? [])[1]?.replace(/\s/g, '') ?? ''
+  const form = (raw.match(/\*\*适用形式\*\*\s*[:：]\s*([^\n]+)/) ?? [])[1] ?? ''
+  const persona = (raw.match(/\*\*出镜人设\*\*\s*[:：]\s*([^\n]+)/) ?? [])[1] ?? ''
+  const explicitAspect = (raw.match(/\b(\d{1,2}\s*:\s*\d{1,2})\b/) ?? [])[1]?.replace(/\s/g, '') ?? ''
+  const formAspect = /竖屏/.test(form) && !/横屏/.test(form) ? '9:16' : /横屏/.test(form) && !/竖屏/.test(form) ? '16:9' : ''
+  const aspect = explicitAspect || formAspect
   const bgm = []
   for (const line of block.split('\n')) {
     const hit = /\[\s*片段\s*0*(\d+)\s*[-–—~～至]\s*0*(\d+)\s*\]\s*[:：]\s*(.+)$/.exec(line)
     if (hit) bgm.push({ from: Number(hit[1]), to: Number(hit[2]), mood: hit[3].trim() })
   }
   return {
-    style: (fields.视频风格 ?? fields.风格 ?? '').trim(),
+    style: (fields.视频风格 ?? fields.风格 ?? [form && `适用形式：${form}`, persona && `出镜人设：${persona}`].filter(Boolean).join('；')).trim(),
     aspect,
     pace: (fields.剪辑节奏 ?? fields.节奏 ?? '').trim(),
     caption: (fields.字幕规范 ?? fields.字幕 ?? '').trim(),
     bgmNote: (fields['BGM 情绪曲线'] ?? fields.BGM ?? '').trim(),
     bgm,
+    form: form.trim(),
+    persona: persona.trim(),
     raw,
   }
 }

@@ -276,6 +276,27 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
   这条是补真机上的坑：相关模式把卡片钉在那一圈里，`posOf` 不看用户拖过的位置，拖完就弹回原处；
   另外构图 effect 依赖 `relatedSpots`，items 每变一次（剪藏进度、别的卡片改动）就把镜头拽回去。
 
+## Antigravity 成果导入（2026-12-14）
+
+导出给 Antigravity 的 Prompt 现在同时要求两份 Markdown：`初稿-Antigravity.md`（视频稿）和
+`视频口播分镜脚本-Antigravity.md`（视频镜头分镜稿）。写完后从参考页「导入 AntiGravity 成果」导回来：
+
+- 导出任务写进 `post.agHandoff = { dir, promptPath, backgroundPath, draftPath, storyboardPath, at }`；
+  导入时同时看 `agHandoff.dir` 和当前标题对应的目录，标题被导入改掉后仍能列出同一批文件
+- `GET draft/import-files?id=...`：递归列导出目录里的 `.md`（跳过 `素材背景.md`、`Antigravity-初稿任务.md`），
+  每个文件标出 `hasScript` / `hasStoryboard` / `kind`（`script`、`storyboard`、`both`）
+- `POST draft/import`：`target: draft | storyboard | both`；支持导出目录里的路径，也支持浏览器选本机
+  文件后把 `text` 传上来（2MB / 20 万字上限）
+- 视频稿（`src/ag-import.js` 的 `parseVideoScriptMarkdown`）：分镜稿取每段「口播正文」拼成纯文本；
+  初稿去掉 H1、`引用清单` 和 `（素材 1 · 原文）` 这类标注；写入 `post.draft` 和 `post.title`，
+  同时清掉旧稿上的 citations / aiMarks / annotations / threads / chat
+- 视频镜头分镜稿：原文写进 `post.videoCard.raw`（`origin: 'antigravity'`）后马上 `buildPostVideoPlan`。
+  `src/video-card.js` 的 `parseCard` 兼容 Antigravity 的 `### 第 N 段 · 标题` +
+  `- **口播正文**：` + `- **画面拆分建议**：` 写法，解析成段落和镜头；旧标准剪辑卡照旧
+- 界面：参考页导出按钮下加「导入 AntiGravity 成果」，列文件后可直接点「全部导入 / 仅视频稿 / 仅分镜稿」；
+  导入分镜稿会自动打开「视频稿」面板，导入视频稿后正文和标题立即更新，也支持选择本机 Markdown
+- 单测在 `test/ag-import.test.js`；界面点击回归在 `test/ui/click-test.mjs` 尾部
+
 ## 初稿模型：Gemini 优先 + 最高思考档（2026-12-14）
 
 「生成初稿」不再固定用助手模型，而是按下面顺序挑一条：

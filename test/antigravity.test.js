@@ -50,12 +50,16 @@ test('Prompt 告诉 Antigravity 去哪读背景、写到哪、怎么引原话', 
     post: { title: '测试帖' },
     backgroundPath: '/tmp/x/测试帖/素材背景.md',
     draftPath: '/tmp/x/测试帖/初稿-Antigravity.md',
+    storyboardPath: '/tmp/x/测试帖/视频口播分镜脚本-Antigravity.md',
     count: 1,
   })
   assert.match(prompt, /\/tmp\/x\/测试帖\/素材背景\.md/)
   assert.match(prompt, /\/tmp\/x\/测试帖\/初稿-Antigravity\.md/)
+  assert.match(prompt, /\/tmp\/x\/测试帖\/视频口播分镜脚本-Antigravity\.md/)
   assert.match(prompt, /为什么这条素材吸引人/)
   assert.match(prompt, /引用清单/)
+  assert.match(prompt, /### 第 1 段 · 段落标题/)
+  assert.match(prompt, /\*\*口播正文\*\*/)
   assert.match(prompt, /1 条参考素材/)
 })
 
@@ -75,6 +79,8 @@ test('写进这篇的文件夹：Prompt 和背景材料两个文件都在', asyn
     assert.match(prompt, /素材背景\.md/)
     assert.match(background, /前额叶的隐性劳动/)
     assert.equal(out.draftPath, join(dir, '测试帖', '初稿-Antigravity.md'))
+    assert.equal(out.storyboardPath, join(dir, '测试帖', '视频口播分镜脚本-Antigravity.md'))
+    assert.match(out.prompt, /视频口播分镜脚本-Antigravity\.md/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
