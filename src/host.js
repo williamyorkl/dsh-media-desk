@@ -13,7 +13,7 @@ import { generateToolImage, imageTool } from './image-tool.js'
 import { localIntent } from './intents.js'
 import { computeInsights, exportSkill, proposeRules } from './learn.js'
 import { createMonidRunner, fetchAccount, importPosts, monidStatus, postsToMaterial, resolveAccount, saveCovers } from './monid.js'
-import { buildClip, platformOf } from './clip.js'
+import { buildClip, platformOf, refreshCookies } from './clip.js'
 import { transcribe } from './asr.js'
 import { ocrFiles } from './ocr.js'
 import { analyzePrompts, ensureCustomTags, fallbackInsight, normalizeInsight, socialTagsOf } from './insight.js'
@@ -31,7 +31,7 @@ import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
 import { channelContextBlock, normalizePersona } from './persona.js'
 import { normalizePolishResult, polishPrompts } from './polish.js'
-import { cardGenPrompts, findExistingFilmItem, normalizeFilmSpecs, searchYoutubeClips } from './film-fetch.js'
+import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
 import { fallbackMatchShots, hasVisualIndex, indexVideoScenes, matchShotsPrompts, normalizeShotMatches, visionConfig } from './visual-index.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
@@ -749,7 +749,9 @@ async function startVideoPrepare(ctx, store, desk, body) {
         step('card', `沿用当前剪辑卡（${parsedPlan.segments.length} 个片段）`)
       }
 
-      // 阶段 2：核对已有片源 & 自动搜片下载缺失电影片段
+      // 阶段 2：核对已有片源 & 自动搜片下载缺失电影切片
+      // 搜索和下载都要 cookie，先刷一次（Arc 里 YouTube 登录态还在就不用管轮换）
+      if (autoFetch) await refreshCookies(settings.clip?.cookieRefresh)
       const specs = normalizeFilmSpecs(post?.filmSpecs, parsedPlan.refs)
       const fetched = []
       const reused = []
@@ -789,40 +791,38 @@ async function startVideoPrepare(ctx, store, desk, body) {
           continue
         }
 
-        step('fetch', `(${i + 1}/${specs.length}) 搜索电影片段：《${spec.alias}》…`)
+        step('fetch', `(${i + 1}/${specs.length}) 搜索名场面切片：《${spec.alias}》…`)
         try {
           const cookiesFile = settings.clip?.cookiesFile ?? ''
-          let candidates = []
-          if (spec.queryEn) {
-            candidates = await searchYoutubeClips(spec.queryEn, { cookiesFile, limit: 6, spec }).catch(() => [])
-          }
-          if (!candidates.length && spec.queryZh) {
-            candidates = await searchYoutubeClips(spec.queryZh, { cookiesFile, limit: 6, spec }).catch(() => [])
-          }
-          const picked = candidates.find(c => c.score > -20) ?? candidates[0]
-          if (!picked) {
-            failedFetch.push({ alias: spec.alias, reason: '未检索到合适视频' })
-            step('fetch', `未找到《${spec.alias}》的合适视频，跳过`)
+          // 只找切片：搜「4 分钟以内」名场面；只剩长片源时读章节截一小段；整片一律不下
+          const source = await resolveClipSource(spec, { cookiesFile })
+          if (!source) {
+            failedFetch.push({ alias: spec.alias, reason: '只找到整片/长片源，没有可下的切片' })
+            step('fetch', `没有《${spec.alias}》的可下切片（整片不下），跳过`)
             continue
           }
-          step('fetch', `(${i + 1}/${specs.length}) 下载《${spec.alias}》：${picked.title.slice(0, 36)}`)
+          const where = source.section
+            ? `切片 ${formatSection(source.section)}${source.section.chapter ? `「${source.section.chapter}」` : ''}`
+            : `名场面切片 ${Math.round(Number(source.duration) || 0)}s`
+          step('fetch', `(${i + 1}/${specs.length}) 下载${where}：《${spec.alias}》← ${String(source.title || '').slice(0, 36)}`)
           const itemId = newId('it')
           const clip = await buildClip({
-            url: picked.url,
+            url: source.url,
             itemId,
             filesDir: store.filesDir,
             settings,
             fallbackTitle: spec.alias,
             purpose: 'footage',
+            section: source.section,
           })
           const now = new Date().toISOString()
           const newItem = {
             id: itemId,
             kind: 'video',
-            title: clip.title || picked.title || spec.alias,
+            title: clip.title || source.title || spec.alias,
             alias: spec.alias,
             body: spec.scene || '',
-            url: picked.url,
+            url: source.url,
             source: 'auto-fetch',
             tags: spec.tags?.length ? spec.tags : [spec.movie].filter(Boolean),
             pools: ['footage'],
@@ -837,7 +837,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
           }, { undoable: false })
           boundRefs[spec.alias] = itemId
           footageSet.add(itemId)
-          fetched.push({ alias: spec.alias, itemId, title: newItem.title, url: picked.url })
+          fetched.push({ alias: spec.alias, itemId, title: newItem.title, url: source.url, section: source.section ?? null })
           step('fetch', `已入库《${spec.alias}》`)
         } catch (err) {
           failedFetch.push({ alias: spec.alias, reason: err.message })

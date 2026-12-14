@@ -218,6 +218,23 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 卡片里同一段后面的镜头没写片名时，继承前面那条（「使用《教父》——A；念到 X 时，B」里的 B 也是教父）。
 - 同一段里几个镜头落在同一时刻时，`spreadShots` 把它们摊开，否则成片里会是一串 0.5 秒闪。
 
+### 自动配片：只下名场面切片，不下整片
+
+- 触发：视频稿面板「一键配片并索引」→ `POST video/prepare`（`startVideoPrepare`）。
+- 取片（`src/film-fetch.js`）：`searchClipCandidates` 走 YouTube 搜索页的「4 分钟以内」过滤
+  （`youtubeSearchUrl(q,'clip')`，`sp=EgIYAQ…`），检索词阶梯 `queryEn → 片名+场景 scene clip → queryZh`；
+  够 3 条可用就停，不够才补 4–20 分钟（`sp=EgIYAg…`），最后才不过滤。
+- 硬闸 `pickClipSource`：`looksLikeFullSource()` 判成整片的（>20 分钟，或标题带 DVD/中英字幕/完整版
+  这类压制特征且 >10 分钟）永远不进下载队列；12 秒以下的卡点短视频也不要。
+- 只剩 10–20 分钟长片源时：`probeYoutubeSource()` 读章节（没章节就读简介时间戳），
+  `planClipSection()` 按场景词定位那一场，`buildClip({section})` 用
+  `yt-dlp --download-sections` 只下这一小段（≤100 秒）。定位不到就报「没有可下的切片」，**绝不整片下载**。
+- 切片把 `clip.section = {start,end}` 记在原片时间轴上；`clip.video.dur` 用 ffprobe 量落盘文件
+  （只下一段时 yt-dlp 的 `info.duration` 是整条的，不能当素材时长）。
+  `src/video-build.js` 的 `originalWindow()` 据此决定重下高清时下哪一段：切片素材按同一切口重下，
+  本地 0 秒仍等于素材 0 秒。
+- 进度文案会写「名场面切片 225s」或「切片 00:20–01:20」；单测在 `test/film-source.test.js`。
+
 ### 成片 review（成片和镜头表左右分栏，点时间跳转）
 
 - 面板宽度从固定 460 改成 `min(64%, 880px, calc(100% - 340px))`：草稿区至少留 340。

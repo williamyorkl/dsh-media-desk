@@ -141,6 +141,26 @@ export function shotSpan({ segmentNo, shotIndex, atMs, nextAtMs, segmentEndMs, p
   }
 }
 
+
+/**
+ * 重新下高清原片时该下哪一段：
+ * - 素材本身就是从长视频里截的一段（clip.section）→ 按同一切口重下，本地 0 秒仍然等于素材 0 秒；
+ * - 素材是整条原片 → 只下真正用到的那一段（前后各留 4 秒余量）；
+ * - 基本用满整条 → 下全片。
+ * @param {{clip?: object|null, range?: {start: number, end: number}}} input - range 用素材自己的时间轴（秒）。
+ * @returns {{section: {start: number, end: number}|null, baseMs: number}} baseMs = 本地文件 0 秒对应的素材时间
+ */
+export function originalWindow({ clip = null, range = { start: 0, end: 0 } } = {}) {
+  const own = clip?.section ?? null
+  const ownStart = own ? Math.max(0, Number(own.start) || 0) : 0
+  const fullDurSec = (clip?.video?.dur || 0) / 1000
+  const wantFull = !range.end || range.end <= range.start || (fullDurSec > 0 && range.end - range.start > fullDurSec * 0.75)
+  const section = own
+    ? { start: ownStart, end: Math.round((ownStart + Math.max(1, fullDurSec || 30)) * 10) / 10 }
+    : wantFull ? null : { start: Math.max(0, Math.floor(range.start - 4)), end: Math.ceil(range.end + 4) }
+  return { section, baseMs: own ? 0 : (section ? section.start * 1000 : 0) }
+}
+
 /**
  * 把一个镜头需求拆成 1 到多个不重复的连续画面切片（彻底告别同一素材从 0.0s 原地鬼畜循环！）：
  * - 如果镜头写了「快闪 0.5 秒」，精准裁出 flashMs 的高冲击快切；
@@ -377,9 +397,8 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         let fromOriginal = false
         if (highQuality && item?.clip?.sourceUrl) {
           const url = item.clip.sourceUrl
-          const fullDurSec = (item.clip?.video?.dur || 0) / 1000
-          const wantFull = !range.end || range.end <= range.start || (fullDurSec > 0 && range.end - range.start > fullDurSec * 0.75)
-          const section = wantFull ? null : { start: Math.max(0, Math.floor(range.start - 4)), end: Math.ceil(range.end + 4) }
+          // 素材可能是从长视频里截的切片（自动配片只下切片），切窗口时按同一切口对齐
+          const { section, baseMs: windowBaseMs } = originalWindow({ clip: item.clip, range })
           const key = `${url}#${section ? `${section.start}-${section.end}` : 'all'}`
           const cachePath = join(masters, `${createHash('sha1').update(key).digest('hex').slice(0, 20)}.mp4`)
           if (sourceCache.has(key)) {
@@ -388,7 +407,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
             fromOriginal = true
           } else if (existsSync(cachePath)) {
             local = cachePath
-            baseMs = section ? section.start * 1000 : 0
+            baseMs = windowBaseMs
             fromOriginal = true
             sourceCache.set(key, { path: local, baseMs })
           } else {
@@ -397,7 +416,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
             try {
               local = await downloadOriginal(url, sub, { cookiesFile: clipSettings?.cookiesFile ?? '', maxHeight: 1920, section })
               if (local) {
-                baseMs = section ? section.start * 1000 : 0
+                baseMs = windowBaseMs
                 fromOriginal = true
                 sourceCache.set(key, { path: local, baseMs })
                 await copyFile(local, cachePath).catch(() => {})
