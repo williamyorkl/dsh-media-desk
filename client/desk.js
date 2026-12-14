@@ -249,6 +249,31 @@ export function postVideoPlan(postId) {
   return request('video/plan', { postId })
 }
 
+/** 总编级审稿与润色：结合频道人设给出结构诊断与润色稿，不直接覆盖正文。 */
+export function postPolish(postId, instruction = '') {
+  return request('post/polish', { postId, instruction })
+}
+
+/** 基于已确认的核心视频稿，用 AI 生成规范剪辑卡与搜片清单。 */
+export function videoCardGen(postId) {
+  return request('video/card-gen', { postId })
+}
+
+/** 一键自动配片流水线：生成剪辑卡 → 搜片下载 → 视觉镜头语义索引 → 精准匹配。 */
+export function videoPrepare(postId, options = {}) {
+  return request('video/prepare', { postId, ...options })
+}
+
+/** 轮询自动配片与语义索引进度。 */
+export function videoPrepareJob(postId) {
+  return request('video/prepare-job', { postId })
+}
+
+/** 对单条电影素材执行或刷新视觉镜头语义索引。 */
+export function videoIndexItem(itemId, { postId = '', force = false } = {}) {
+  return request('video/index-item', { itemId, postId, force })
+}
+
 /** 把卡片里的《片名》手动绑到素材库的一条视频上（传空字符串取消）。 */
 export function videoBind(postId, title, itemId) {
   return request('video/bind', { postId, title, itemId })
@@ -259,14 +284,17 @@ export function videoBuild(postId) {
   return request('video/build', { postId })
 }
 
-/** 一条素材的镜头起点（本地切镜头 + 缩略图）。 */
-export function videoScenes(postId, itemId) {
-  return request('video/scenes', { postId, itemId })
+/** 一条素材的镜头起点（本地切镜头 + 视觉语义描述 + 缩略图）。 */
+export function videoScenes(postId, itemId, { force = false } = {}) {
+  return request('video/scenes', { postId, itemId, force })
 }
 
-/** 记下某个镜头从素材的第几秒开始（传 null 取消）。 */
-export function videoPick(postId, shotKey, seconds) {
-  return request('video/pick', { postId, shotKey, seconds })
+/** 记下某个镜头从素材的第几秒开始（支持数字秒数、结构化语义对象，传 null 取消）。 */
+export function videoPick(postId, shotKey, secondsOrPick) {
+  if (secondsOrPick && typeof secondsOrPick === 'object') {
+    return request('video/pick', { postId, shotKey, pick: secondsOrPick })
+  }
+  return request('video/pick', { postId, shotKey, seconds: secondsOrPick })
 }
 
 /** 重新导出：工程已经在（可能人在 ChatCut 里改过），只重跑导出。 */

@@ -5,6 +5,16 @@ import { Rail } from './rail.jsx'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
 
+const FILM_PRESET = {
+  positioning: '通过经典电影片段联想日常生活与职场中的哲学思考，以电影剪辑画面驱动观点表达。',
+  rules: '全片论据必须由电影名场面承载；凡是缺乏对应电影画面、纯现实地理/泛泛举例的段落（如单纯列举现实地名或抽象说教），应果断删减或替换为强视觉反差的电影意象（如《沙丘》海洋星与沙漠星的体感对照）。',
+  rhythm: '前 3 秒用强冲突/痛点钩子切入；中段按「痛点 → 电影名场面拆解 → 升维洞察」推进；每篇预留 1–2 处 1–2 秒电影原声名台词气口做情绪爆点；结尾用高燃意象收束升维。',
+  visual: '9:16 竖屏居中保留宽银幕电影感（横屏电影切片不暴力裁脸）；每 3–5 秒切换镜头保持呼吸感；按情绪曲线分段切换 BGM；核心金句与【高亮词】暖黄强调。',
+  avoid: '不做无画面支撑的纯说教；不插入没有片源的现实风景航拍；同一电影镜头不从头重复循环播放；不堆砌空洞套话。',
+}
+
+const EMPTY_PERSONA = { positioning: '', rules: '', rhythm: '', visual: '', avoid: '' }
+
 export function ProjectView() {
   const projects = useDesk(s => s.state?.projects) ?? []
   const posts = useDesk(s => s.state?.posts) ?? []
@@ -16,6 +26,14 @@ export function ProjectView() {
   const [titleDraft, setTitleDraft] = React.useState(null)
   const [query, setQuery] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  const [personaOpen, setPersonaOpen] = React.useState(false)
+  const [personaSaving, setPersonaSaving] = React.useState(false)
+  const [personaDraft, setPersonaDraft] = React.useState(() => ({ ...EMPTY_PERSONA, ...(project?.persona ?? {}) }))
+
+  React.useEffect(() => {
+    setPersonaDraft({ ...EMPTY_PERSONA, ...(project?.persona ?? {}) })
+    setPersonaOpen(false)
+  }, [project?.id])
 
   const list = React.useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -43,6 +61,20 @@ export function ProjectView() {
       await loadDesk()
     } catch (err) {
       toast(err.message, { error: true })
+    }
+  }
+
+  const savePersona = async (nextPersona = personaDraft) => {
+    setPersonaSaving(true)
+    try {
+      await projectUpdate(project.id, { persona: nextPersona })
+      await loadDesk()
+      setPersonaOpen(false)
+      toast(t('频道人设已保存，将自动注入审稿、搜片与剪辑'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setPersonaSaving(false)
     }
   }
 
@@ -89,6 +121,66 @@ export function ProjectView() {
           <button type="button" className="md-btn is-primary" disabled={busy} onClick={create}><Icon name="plus" size={14} />{t('新建帖子')}</button>
         </div>
       </header>
+
+      <section className={`md-persona-card ${personaOpen ? 'is-open' : ''}`}>
+        <div className="md-persona-bar">
+          <div className="md-persona-summary">
+            <span className="md-persona-badge">{t('频道人设')}</span>
+            {project.persona?.positioning ? (
+              <p>{project.persona.positioning}</p>
+            ) : (
+              <p className="is-empty">{t('尚未设定频道人设。设定后，AI 审稿润色、自动搜片和 ChatCut 剪辑会严格按你的频道定位把关。')}</p>
+            )}
+          </div>
+          <div className="md-persona-acts">
+            {!project.persona?.positioning && !personaOpen ? (
+              <button type="button" className="md-btn is-small" onClick={() => { setPersonaDraft({ ...FILM_PRESET }); setPersonaOpen(true) }}>
+                <Icon name="spark" size={12} />{t('套用电影哲思模板')}
+              </button>
+            ) : null}
+            <button type="button" className="md-btn is-small" onClick={() => {
+              if (!personaOpen) setPersonaDraft({ ...EMPTY_PERSONA, ...(project.persona ?? {}) })
+              setPersonaOpen(open => !open)
+            }}>
+              {personaOpen ? t('收起') : project.persona?.positioning ? t('编辑人设') : t('设定人设')}
+            </button>
+          </div>
+        </div>
+        {personaOpen ? (
+          <div className="md-persona-form">
+            <label>
+              <span>{t('频道核心定位')}</span>
+              <textarea rows={2} value={personaDraft.positioning} onChange={e => setPersonaDraft(p => ({ ...p, positioning: e.target.value }))} placeholder={t('例：通过经典电影片段联想日常生活中的哲学思考，以电影剪辑画面驱动表达。')} />
+            </label>
+            <label>
+              <span>{t('选材与剪裁边界（AI 审稿时该删什么、留什么）')}</span>
+              <textarea rows={2} value={personaDraft.rules} onChange={e => setPersonaDraft(p => ({ ...p, rules: e.target.value }))} placeholder={t('例：论据必须由电影名场面承载；删去无电影画面的纯现实地理举例，改用电影意象对照。')} />
+            </label>
+            <label>
+              <span>{t('叙事与爆点节奏')}</span>
+              <textarea rows={2} value={personaDraft.rhythm} onChange={e => setPersonaDraft(p => ({ ...p, rhythm: e.target.value }))} placeholder={t('例：3 秒强钩子 → 电影名场面拆解 → 1–2 处电影原声气口 → 高燃收尾。')} />
+            </label>
+            <label>
+              <span>{t('视听与画面规范')}</span>
+              <textarea rows={2} value={personaDraft.visual} onChange={e => setPersonaDraft(p => ({ ...p, visual: e.target.value }))} placeholder={t('例：9:16 竖屏保留宽银幕电影感；每 3–5 秒换镜；分段 BGM 情绪曲线；金句暖黄高亮。')} />
+            </label>
+            <label>
+              <span>{t('禁忌与红线')}</span>
+              <textarea rows={2} value={personaDraft.avoid} onChange={e => setPersonaDraft(p => ({ ...p, avoid: e.target.value }))} placeholder={t('例：不插入无片源的现实航拍；同一镜头不重复循环播放。')} />
+            </label>
+            <div className="md-persona-foot">
+              <button type="button" className="md-btn is-small" onClick={() => setPersonaDraft({ ...FILM_PRESET })}>
+                <Icon name="spark" size={12} />{t('填入电影哲思预设')}
+              </button>
+              <span className="md-grow" />
+              <button type="button" className="md-btn is-small" onClick={() => setPersonaOpen(false)}>{t('取消')}</button>
+              <button type="button" className="md-btn is-small is-primary" disabled={personaSaving} onClick={() => savePersona()}>
+                {personaSaving ? t('保存中…') : t('保存频道人设')}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </section>
 
       <div className="md-project-tools">
         <label className="md-project-search">

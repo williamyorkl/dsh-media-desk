@@ -10,6 +10,7 @@ import { asrStatus, transcribe } from './asr.js'
 import { ocrFiles, ocrStatus } from './ocr.js'
 import { isWechatArticle, wechatArticle } from './wechat.js'
 import { layoutProfileOf } from './layout.js'
+import { mediaEnv } from './scenes.js'
 
 const run = promisify(execFile)
 const XHS = join(homedir(), '.dsh', 'skills', 'media-collection', 'scripts', 'xhs_download.py')
@@ -65,7 +66,7 @@ export function lastJson(text) {
   return null
 }
 
-const exec = (cmd, args, options = {}) => run(cmd, args, { maxBuffer: 64 * 1024 * 1024, ...options })
+const exec = (cmd, args, options = {}) => run(cmd, args, { env: mediaEnv(), maxBuffer: 64 * 1024 * 1024, ...options })
 
 function topicsOf(text) {
   const tags = []

@@ -376,9 +376,9 @@ export function statusSummary(state) {
  * @param {{title?: string, draft?: string}} post - 帖子。
  * @returns {{system: string, user: string}} 提示词。
  */
-export function voiceScriptPrompts(post) {
-  const system = '你是中文口播稿编辑，擅长把书面稿改成可以直接朗读、停顿自然的播客口播稿。只输出口播稿正文，不要解释、不要代码块。'
-  const user = `<task>把下面这篇稿子改写成 ChatTTS 可直接朗读的口播稿：保留原文的意思、句子和数字，按语义分成 6 个小节，每节以「## 0N_小节名」开头（N 从 01 开始，小节名不超过 8 个字），小节之间空一行。</task>
+export function voiceScriptPrompts(post, channelContext = '') {
+  const system = '你是中文口播稿编辑，擅长把书面稿改成可以直接朗读、停顿自然、有情绪呼吸感的视频口播稿。只输出口播稿正文，不要解释、不要代码块。'
+  const user = `${channelContext ? `${channelContext}\n\n` : ''}<task>把下面这篇稿子改写成 ChatTTS 可直接朗读的口播稿：保留原文的意思、句子和数字，按语义分成 6 个小节，每节以「## 0N_小节名」开头（N 从 01 开始，小节名不超过 8 个字），小节之间空一行。</task>
 <rules>
 - 停顿用 [pause: X.Xs]：句号后 0.7s 左右，逗号后 0.4s 左右，段落或转折处 0.9s，结尾 1.2–1.5s；数值一位小数，范围 0.3–1.5
 - 句中要换气或强调的地方用 [uv_break]，段落切换、话题跳转用 [lbreak]

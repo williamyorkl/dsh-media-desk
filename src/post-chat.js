@@ -1,8 +1,9 @@
-// 帖子内的一次讨论：上下文只有这一段、整篇草稿、关联素材和这个会话自己的历史。
+// 帖子内的一次讨论：上下文带频道人设、这一段、整篇草稿、关联素材、片源概览和这个会话自己的历史。
 import { callModel, modelStatus } from './ai.js'
 import { digestText, tagNamesOf } from './draft.js'
 import { tr } from './i18n.js'
 import { newId } from './ops.js'
+import { channelContextBlock } from './persona.js'
 import { alignThread, ensureThreads, normalizeSection, normalizeThread, normalizeSelection, pruneThreads, pushMessages, threadId, threadOf, threadsOf } from './threads.js'
 
 const MAX_HISTORY = 12
@@ -36,12 +37,13 @@ export async function postChatTurn(ctx, store, { postId, message, threadId: want
 
   const draft = String(post.draft ?? '')
   const sectionText = sec ? draft.slice(Math.max(0, sec.start), Math.max(0, sec.end)).slice(0, 1200) : ''
+  const channelCtx = channelContextBlock(state, post, { includeFootage: true, includeStyle: true })
   const system = [
-    '你是作者这篇帖子的写作助手。',
-    '这次对话只讨论这一篇草稿里的一段话：能用整篇草稿和它关联的素材，但不要提到别的段落、别的讨论或别的帖子。',
-    '如果作者问的是别的事，简短回答，然后拉回到这一段。',
+    '你是作者这个频道的资深总编与写作助手。',
+    '这次对话只讨论这一篇草稿里的一段话，可以结合全篇结构、频道人设、参考素材与可用片源判断取舍，不要提到别的帖子。',
+    '如果提供了 <channel_persona>，必须严格按频道定位、选材边界与视听规则审视这一段：发现违背频道定位、缺乏画面载体（例如电影哲思频道里硬插的纯现实地名举证）或与前后段重复的内容，要敢于直接建议删减或替换为更契合的电影意象，不要一味顺从扩写。',
   ].join('')
-  const user = `<post>${String(post.title || '').slice(0, 80)}</post>
+  const user = `${channelCtx ? `${channelCtx}\n\n` : ''}<post>${String(post.title || '').slice(0, 80)}</post>
 <section>${sectionText || '（整篇）'}</section>
 <draft>${draft.slice(0, 5000)}</draft>
 <selected>${picked?.text || '（未选中）'}</selected>
@@ -49,17 +51,17 @@ export async function postChatTurn(ctx, store, { postId, message, threadId: want
 <history>${JSON.stringify(history.map(row => ({ role: row.role, text: String(row.text || '').slice(0, 800) })))}</history>
 <question>${text}</question>
 要求：
-- 中文，先给结论，再给 2–4 条可执行的拓展或引入点
-- 贴着这一段说：先说这一段能怎么改、怎么展开，再说别的
+- 中文，先给结论（保留 / 删减 / 替换 / 强化钩子），再给 2–4 条可执行的修改点
+- 贴着频道定位和这一段说：若这段偏离频道核心载体或缺少画面支撑，直接说明原因并给替换方向
 - 如果选中的句子能和某条素材建立引用关系，说明是哪条、哪个观点、为什么成立
-- 如果给出可直接替换这一段或选中句的改写，只给一版，并用 【改写】...【/改写】 包住；保持原意和语气，不要解释
+- 如果给出可直接替换这一段或选中句的改写，只给一版，并用 【改写】...【/改写】 包住；贴合频道语气，不要解释
 - 不要输出 JSON，不要客套`
 
   let reply = ''
   let model = ''
   let failed = false
   try {
-    const result = await callModel(ctx, { system, user, maxTokens: 1400, light: true, signal: AbortSignal.timeout(90_000) })
+    const result = await callModel(ctx, { system, user, maxTokens: 1800, light: false, signal: AbortSignal.timeout(120_000) })
     reply = String(result.text || '').trim()
     model = result.model
   } catch {
