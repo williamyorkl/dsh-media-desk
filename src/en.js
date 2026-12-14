@@ -257,6 +257,18 @@ export const EN = {
   '本机 Gemini App 调用失败：{detail}': 'The local Gemini App call failed: {detail}',
   '本机 Gemini App 没有返回结果': 'The local Gemini App returned no result',
   '本机 Gemini App 没有返回正文': 'The local Gemini App returned no text',
+  'Gemini（自动挑档）': 'Gemini (auto pick)',
+  '还没填 Gemini API Key': 'No Gemini API key yet',
+  '连不上 Gemini：{detail}': 'Could not reach Gemini: {detail}',
+  '这个 Gemini Key 没有这一档模型的配额（免费额度里 Pro 是 0）：{detail}': 'This Gemini key has no quota for that model (free tier gives Pro a limit of 0): {detail}',
+  'Gemini 模型不可用：{detail}': 'Gemini model is unavailable: {detail}',
+  'Gemini 这一档现在过载，稍后再试：{detail}': 'This Gemini tier is overloaded; try again later: {detail}',
+  'Gemini Key 无效或没有权限：{detail}': 'The Gemini key is invalid or lacks permission: {detail}',
+  'Gemini 调用失败（{status}）：{detail}': 'Gemini call failed ({status}): {detail}',
+  'Gemini 没有返回正文': 'Gemini returned no text',
+  'Gemini 这一档 {n} 秒没回话，换下一档': 'This Gemini tier did not answer in {n}s; trying the next one',
+  'Gemini 这一轮没有可用的模型': 'No Gemini model was available this time',
+  'Gemini 接口地址要以 http:// 或 https:// 开头': 'The Gemini endpoint must start with http:// or https://',
 
   // 口播音频（本机 ChatTTS）
   '还没有口播稿，先生成一份': 'No voice script yet. Generate one first.',

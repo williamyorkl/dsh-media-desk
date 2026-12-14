@@ -10,8 +10,12 @@ const DEFAULTS = {
   vision: { baseUrl: '', model: '', apiKey: '' },
   // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型
   assistant: { provider: '', model: '' },
-  // 初稿模型：空表示自动挑 Gemini（Harness 里接的优先，其次本机 Gemini App），思考开到最大
-  draft: { provider: '', model: '', effort: 'max', backend: 'auto', localModel: '' },
+  // 初稿模型：空表示自动挑 Gemini（Harness 路由 > 直连 Key > 本机 Gemini App），思考开到最大
+  draft: {
+    provider: '', model: '', effort: 'max', backend: 'auto', localModel: '',
+    // Gemini API 直连（AI Studio Key）：baseUrl 空用官方地址，model 空按可用性自动换档
+    gemini: { baseUrl: '', model: '', apiKey: '' },
+  },
   voice: '',
   // 口播音频（本机 ChatTTS）：音色、线程、默认停顿、以及换机器时要改的路径
   voiceAudio: {
@@ -62,7 +66,11 @@ export class Settings {
         image: { ...DEFAULTS.image, ...saved.image },
         vision: { ...DEFAULTS.vision, ...(saved.vision ?? {}) },
         assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) },
-        draft: { ...DEFAULTS.draft, ...(saved.draft ?? {}) },
+        draft: {
+          ...DEFAULTS.draft,
+          ...(saved.draft ?? {}),
+          gemini: { ...DEFAULTS.draft.gemini, ...(saved.draft?.gemini ?? {}) },
+        },
         voiceAudio: {
           ...DEFAULTS.voiceAudio,
           ...(saved.voiceAudio ?? {}),
@@ -160,9 +168,21 @@ export class Settings {
       if (Boolean(provider) !== Boolean(model)) throw Object.assign(new Error(tr('初稿模型的提供方和模型要一起填')), { status: 400 })
       const effort = typeof patch.draft.effort === 'string' ? patch.draft.effort.trim().slice(0, 20) : next.draft.effort
       const backend = typeof patch.draft.backend === 'string' ? patch.draft.backend.trim() : next.draft.backend
-      if (!['auto', 'harness', 'local'].includes(backend)) throw Object.assign(new Error(tr('初稿来源无效')), { status: 400 })
+      if (!['auto', 'harness', 'local', 'gemini'].includes(backend)) throw Object.assign(new Error(tr('初稿来源无效')), { status: 400 })
       const localModel = typeof patch.draft.localModel === 'string' ? patch.draft.localModel.trim().slice(0, 200) : next.draft.localModel
-      next.draft = { provider, model, effort: effort || 'max', backend, localModel }
+      const gemini = { ...next.draft.gemini }
+      if (patch.draft.gemini && typeof patch.draft.gemini === 'object') {
+        const incoming = patch.draft.gemini
+        if (typeof incoming.baseUrl === 'string') {
+          const url = incoming.baseUrl.trim().replace(/\/+$/, '')
+          if (url && !/^https?:\/\/[^\s]+$/i.test(url)) throw Object.assign(new Error(tr('Gemini 接口地址要以 http:// 或 https:// 开头')), { status: 400 })
+          gemini.baseUrl = url.slice(0, 300)
+        }
+        if (typeof incoming.model === 'string') gemini.model = incoming.model.trim().slice(0, 200)
+        if (typeof incoming.apiKey === 'string' && incoming.apiKey.trim()) gemini.apiKey = incoming.apiKey.trim()
+        if (incoming.clearKey === true) gemini.apiKey = ''
+      }
+      next.draft = { provider, model, effort: effort || 'max', backend, localModel, gemini }
     }
     if (patch.clip && typeof patch.clip === 'object') {
       const clip = patch.clip
@@ -274,8 +294,10 @@ export function publicSettings(settings, toolAvailable = false) {
   const { apiKey: visionKey, ...vision } = settings.vision ?? {}
   // 所有 key 都只回「有没有 + 末四位」，绝不把明文发给浏览器
   const { apiKey: qwenKey, ...qwen } = settings.voiceAudio?.qwen ?? {}
+  const { apiKey: geminiKey, ...gemini } = settings.draft?.gemini ?? {}
   return {
     ...settings,
+    draft: { ...settings.draft, gemini: { ...gemini, hasKey: Boolean(geminiKey), keyHint: geminiKey ? geminiKey.slice(-4) : '' } },
     image: { ...image, hasKey: Boolean(apiKey), keyHint: apiKey ? apiKey.slice(-4) : '' },
     vision: { ...vision, hasKey: Boolean(visionKey), keyHint: visionKey ? visionKey.slice(-4) : '' },
     voiceAudio: { ...settings.voiceAudio, qwen: { ...qwen, hasKey: Boolean(qwenKey), keyHint: qwenKey ? qwenKey.slice(-4) : '' } },

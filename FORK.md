@@ -295,8 +295,25 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
 - 坑：Google 按账号地区拦 Antigravity，本机实测登录报
   `Your current account is not eligible for Antigravity, because it is not currently available in your location`；
   国内账号这条多半走不通，主路还是第 1、2 条的 Harness 路由（Google 提供方 + API Key / 中转）
-- 设置：`settings.draft = {backend: 'auto'|'harness'|'local', provider, model, localModel, effort: 'max'}`
+- 设置：`settings.draft = {backend: 'auto'|'harness'|'local'|'gemini', provider, model, localModel, effort: 'max', gemini: {baseUrl, model, apiKey}}`
 - 单测在 `test/draft-gemini.test.js`（挑模型、思考档收敛、JSON 修复、agy 参数与信封解析、两条兜底）
+
+### 直连 Gemini API（AI Studio Key，2026-12-14 补）
+
+Harness 里没有 Google 路由时，插件自己直连 `generativelanguage.googleapis.com`（`src/gemini.js`）：
+
+- `settings.draft.gemini = {baseUrl, model, apiKey}`；`apiKey` 存 600 权限的 settings.json，`publicSettings`
+  只回 `hasKey` + 末四位；`model` 空表示按可用性自动换档
+- 换档顺序：`gemini-4-neon > gemini-3.1-pro-preview > gemini-pro-latest > gemini-3.8-flash > gemini-4-hydrogen > …`，
+  遇到 429/404/503 换下一档，失败过的模型 10 分钟内排到末尾；每个模型单独 90 秒上限，过载的档不会拖死整次生成
+- 思考档直接发 `thinkingConfig.thinkingLevel: "max"`（Gemini 3.8 Flash 实测收这个值）；某个模型回 400 说
+  thinking level 不支持时，自动退 `high` 再试同一个模型一次
+- 请求体固定 `responseMimeType: "application/json"`；正文在 `candidates[0].content.parts[].text`，
+  `thoughtSignature` 块要跳过
+- **免费额度的坑**：`generate_content_free_tier_requests` 对 Pro 档 `limit: 0`，所以 `gemini-4-neon` /
+  `gemini-3.1-pro-preview` 会 429；能用的最强档是 `gemini-4-hydrogen`（经常过载，慢到 2–3 分钟）和
+  `gemini-3.8-flash`（30–60 秒）。要真用 Pro 得在 AI Studio 给项目开通结算
+- 单测在 `test/gemini.test.js`（换档、思考档退 high、单模型超时、错误翻译）
 
 ## DSH 0.3 的路由准入（2026-12-14 踩过）
 

@@ -28,6 +28,7 @@ import { buildVideoPlan } from './video-card.js'
 import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
 import { agyBinary, agyDraft, agySignedIn, resetAgyStatusCache } from './agy.js'
+import { DEFAULT_GEMINI_BASE, geminiDraft, resetGeminiHealth } from './gemini.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
 import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingAgManifests, writeHandoff } from './ag-bridge.js'
@@ -569,12 +570,29 @@ async function generateVoiceScript(ctx, store, settings, id) {
  */
 async function resolveDraftBackend(ctx, settings) {
   const draft = settings?.draft ?? {}
-  const mode = ['auto', 'harness', 'local'].includes(draft.backend) ? draft.backend : 'auto'
-  if (mode !== 'local') {
+  const mode = ['auto', 'harness', 'local', 'gemini'].includes(draft.backend) ? draft.backend : 'auto'
+  // 1) Harness 里已经接好的 Gemini 路由（官方提供方 / 中转都算）
+  if (mode === 'auto' || mode === 'harness') {
     const route = await resolveDraftRoute(ctx, settings)
     if (route) return { kind: 'harness', ...route }
   }
-  if (mode !== 'harness' && agyBinary()) {
+  // 2) 插件里直连的 Gemini API Key（AI Studio）
+  const gemini = draft.gemini ?? {}
+  if ((mode === 'auto' || mode === 'gemini') && String(gemini.apiKey || '').trim()) {
+    const model = String(gemini.model || '').trim()
+    return {
+      kind: 'gemini',
+      provider: 'gemini',
+      model,
+      label: model ? `Gemini · ${model}` : tr('Gemini（自动挑档）'),
+      effort: String(draft.effort || 'max'),
+      source: 'gemini',
+      apiKey: String(gemini.apiKey).trim(),
+      baseUrl: String(gemini.baseUrl || '').trim() || DEFAULT_GEMINI_BASE,
+    }
+  }
+  // 3) 本机 Gemini App（agy）
+  if ((mode === 'auto' || mode === 'local') && agyBinary()) {
     if (await agySignedIn()) {
       const model = String(draft.localModel || '').trim()
       return {
@@ -595,6 +613,19 @@ async function draftAsk(ctx, backend, { system, user, signal, maxTokens = 12_000
   if (backend?.kind === 'agy') {
     const { text } = await agyDraft({ system, user, model: backend.model, effort: backend.effort, timeoutMs: 240_000 })
     return { text, model: backend.label, provider: 'gemini-app', modelId: backend.model || 'gemini-app', effort: backend.effort }
+  }
+  if (backend?.kind === 'gemini') {
+    const { text, model } = await geminiDraft({
+      apiKey: backend.apiKey,
+      baseUrl: backend.baseUrl,
+      pinned: backend.model,
+      system,
+      user,
+      thinking: backend.effort || 'max',
+      maxTokens: 16_000,
+      signal,
+    })
+    return { text, model, provider: 'gemini', modelId: model, effort: backend.effort || 'max' }
   }
   return callModel(ctx, { system, user, maxTokens, light: false, signal, route: backend ?? undefined, effort: backend?.effort })
 }
@@ -1934,6 +1965,7 @@ async function route(ctx, store, desk, req, res) {
           configured: settings.draft ?? null,
           route: draft ? { backend: draft.kind, provider: draft.provider, model: draft.model, label: draft.label, effort: draft.effort, source: draft.source } : null,
           local: agy ? { available: true, signedIn: await agySignedIn(agy) } : { available: false, signedIn: false },
+          gemini: { hasKey: Boolean(String(settings.draft?.gemini?.apiKey || '').trim()), model: String(settings.draft?.gemini?.model || '') },
           fallback: assistant ? { provider: assistant.provider, model: assistant.model, label: assistant.label } : null,
         },
       })
@@ -2019,6 +2051,7 @@ async function route(ctx, store, desk, req, res) {
       // 初稿模型可能换过，模型目录和本机 Gemini 的登录状态都重新看一次
       resetModelRouteCache()
       resetAgyStatusCache()
+      resetGeminiHealth()
       const after = modelInfo(ctx)
       // 换了模型，上一个模型的失败状态不再算数
       if (before?.provider !== after?.provider || before?.model !== after?.model) Object.assign(modelStatus, { ok: null, error: null })
