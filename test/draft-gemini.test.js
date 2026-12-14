@@ -184,6 +184,51 @@ test('没接 Gemini 时初稿回落到助手模型，不硬报错', async () => 
   })
 })
 
+test('初稿可以固定用 DeepSeek-V4.1-Flash（1214），不会被自动 Gemini 覆盖', async () => {
+  resetModelRouteCache()
+  const llm = fakeLlm({
+    models: [
+      { provider: 'google', id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+      {
+        provider: 'deepseek-account',
+        id: 'deepseek-flash',
+        name: 'DeepSeek-V4.1-Flash',
+        badge: { text: { zh: '1214', en: '1214' }, tone: 'info' },
+      },
+    ],
+    replies: ['{"title":"","blocks":[{"text":"DeepSeek 写的初稿。","quotes":[]}]}'],
+    efforts: ['low', 'high', 'max'],
+  })
+  await withTempHome(async () => {
+    const call = makeApp(llm)
+    const { postId } = await seedPost(call)
+    // 相当于在模型选择器里点「DeepSeek-V4.1-Flash 1214」作为初稿模型
+    const saved = await call('POST', 'settings', {
+      draft: { backend: 'harness', provider: 'deepseek-account', model: 'deepseek-flash' },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.draftEffective.provider, 'deepseek-account')
+    assert.equal(saved.body.draftEffective.model, 'deepseek-flash')
+    assert.equal(saved.body.draftEffective.effort, 'max')
+
+    // 选择器能拿到模型角标，界面上显示为 DeepSeek-V4.1-Flash 1214
+    const models = await call('GET', 'models')
+    const deepseek = models.body.providers.find(p => p.provider === 'deepseek-account')
+    assert.equal(deepseek.models.find(m => m.id === 'deepseek-flash').badge, '1214')
+
+    const out = await call('POST', 'draft', { id: postId })
+    assert.equal(out.status, 200)
+    assert.equal(out.body.route.provider, 'deepseek-account')
+    assert.equal(out.body.route.model, 'deepseek-flash')
+    assert.equal(out.body.route.source, 'settings')
+    // 即使 Harness 里同时接着 Gemini，也按固定下来的 DeepSeek 发请求
+    assert.equal(llm.calls[0].provider, 'deepseek-account')
+    assert.equal(llm.calls[0].model, 'deepseek-flash')
+    assert.equal(llm.calls[0].reasoningEffort, 'max')
+    assert.match(out.body.post.draft, /DeepSeek 写的初稿/)
+  })
+})
+
 // ── 本机 Gemini App（agy CLI）这条路径 ──────────────────────────────────────
 
 test('agy 参数：prompt 挂在 --print= 上，带 max 思考档和 JSON Schema', () => {

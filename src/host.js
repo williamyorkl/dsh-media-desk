@@ -92,6 +92,17 @@ async function readJson(req) {
   }
 }
 
+/** 模型列表下发的角标（如 DeepSeek 的 1214）按当前界面语言取文案。 */
+function modelBadgeText(badge) {
+  const text = badge?.text
+  if (typeof text === 'string') return text
+  if (text && typeof text === 'object') {
+    const value = text[currentLang()] ?? text.en ?? Object.values(text).find(row => typeof row === 'string')
+    return typeof value === 'string' ? value : ''
+  }
+  return ''
+}
+
 /** 支持 Range，视频才能正常拖动和循环。 */
 async function sendFile(req, res, file) {
   const type = MIME[extname(file).toLowerCase()]
@@ -1977,13 +1988,16 @@ async function route(ctx, store, desk, req, res) {
         resetModelRouteCache()
         resetAgyStatusCache()
       }
-      // 列出 Harness 里已接的提供方和它们公布的模型，给工作台的助手模型选择器用
+      // 列出 Harness 里已接的提供方和它们公布的模型，给工作台的助手 / 初稿模型选择器用
       const llm = ctx.get('llm')
       const providers = llm ? await llm.listProviders() : []
       const settings = await desk.settings.read()
       const settled = await Promise.allSettled(providers.map(async p => ({
         provider: p.id, name: p.name,
-        models: (await llm.listModels(p.id)).map(m => ({ id: m.id, name: m.name || m.id })),
+        models: (await llm.listModels(p.id)).map(m => {
+          const badge = modelBadgeText(m.badge)
+          return { id: m.id, name: m.name || m.id, ...(badge ? { badge } : {}) }
+        }),
       })))
       // 初稿现在会用哪个模型：设置里点名的 > 自动挑的 Gemini > 本机 Antigravity (agy) > 直连 Gemini API > 助手默认
       const draft = await resolveDraftBackend(ctx, settings)

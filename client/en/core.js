@@ -67,6 +67,7 @@ export const CORE = {
   '这次初稿会用本机 Gemini App · 思考 {level}': 'This draft will use the local Gemini App · thinking {level}',
   '本机 Gemini App 还没登录：在终端运行一次 agy login，初稿就会自动用它。': 'The local Gemini App is not signed in. Run agy login once in Terminal and drafts will use it automatically.',
   '还没接入 Gemini，初稿先用助手模型。到「设置 → 模型」接入 Google 后自动生效。': 'Gemini is not connected yet, so the draft uses the assistant model. Connect Google under Settings → Models and this switches automatically.',
+  '也可以在下面固定一个模型（含 DeepSeek），指定后优先于自动选择。': 'You can also pin any model below (including DeepSeek); a pinned model takes priority over Auto.',
   '初稿改用 {model}': 'Draft model set to {model}',
   '初稿走自动：{model} · 思考 {level}': 'Draft uses auto: {model} · thinking {level}',
   '初稿走自动：还没接入 Gemini，先用助手模型': 'Draft uses auto: Gemini is not connected yet, so the assistant model is used',

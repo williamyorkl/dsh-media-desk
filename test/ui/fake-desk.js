@@ -107,13 +107,67 @@ export async function postVideoPlan(id) {
 
 const stub = async () => ({})
 
+/** 模型选择器用的假目录：DeepSeek（带 1214 角标）+ Gemini。 */
+const MODEL_PROVIDERS = [
+  {
+    provider: 'deepseek-account',
+    name: 'DeepSeek',
+    models: [{ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', badge: '1214' }],
+  },
+  {
+    provider: 'google',
+    name: 'Google',
+    models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+  },
+]
+
+function draftRouteOf() {
+  const draft = snapshot.settings?.draft ?? {}
+  if (!draft.provider || !draft.model) return null
+  const model = MODEL_PROVIDERS.flatMap(p => p.models).find(m => m.id === draft.model)
+  return {
+    backend: 'harness',
+    provider: draft.provider,
+    model: draft.model,
+    label: model?.name ?? draft.model,
+    effort: draft.effort || 'max',
+    source: 'settings',
+  }
+}
+
+export async function fetchModels() {
+  return {
+    providers: MODEL_PROVIDERS,
+    default: { provider: 'deepseek-account', model: 'deepseek-flash' },
+    current: snapshot.settings?.assistant?.provider && snapshot.settings?.assistant?.model
+      ? snapshot.settings.assistant
+      : null,
+    draft: {
+      configured: snapshot.settings?.draft ?? null,
+      route: draftRouteOf(),
+      local: { available: false, signedIn: false, bin: '', models: [] },
+      gemini: { hasKey: false, model: '' },
+      fallback: { provider: 'deepseek-account', model: 'deepseek-flash', label: 'DeepSeek-V4.1-Flash' },
+    },
+  }
+}
+
+export async function saveDraftModel(draft) {
+  const settings = {
+    ...snapshot.settings,
+    draft: { ...(snapshot.settings?.draft ?? {}), ...draft },
+  }
+  setDesk({ settings })
+  return true
+}
+
 export const analyzeItem = stub
 export const cancelProduce = stub
 export const clearChat = stub
 export const exportSkills = stub
 export const extractStyle = stub
+export const draftHandoff = stub
 export const fetchInsights = stub
-export const fetchModels = stub
 export const importAccount = stub
 export const learnSkills = stub
 export const monidStatus = stub
@@ -125,6 +179,7 @@ export const runProduce = stub
 export const saveAssistant = stub
 export const saveLayout = stub
 export const saveProduced = stub
+export const postPolish = stub
 export const sendChat = stub
 export const tagAdd = stub
 export const tagRemove = stub
@@ -147,6 +202,11 @@ export const watchProduction = stub
 
 // 出片：测试里不碰 ChatCut，直接返回一个假的完成状态
 export async function videoBuild() { return { started: true } }
+export const videoCardGen = stub
+export const videoHandoff = stub
+export const videoPrepare = stub
+export const videoPrepareJob = stub
+export const videoSegment = stub
 export async function videoJob() {
   return { job: { stage: 'done', detail: '成片好了', result: { file: '', shotCount: 2, captionCount: 3 } } }
 }
