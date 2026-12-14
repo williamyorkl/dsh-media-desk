@@ -211,7 +211,11 @@ export function parseShots(picture) {
   }
   if (lead) pieces.push(lead)
   return pieces.map((piece, index) => {
-    const material = (piece.match(/《([^》]+)》/) ?? piece.match(/@([^\s|，,。；;]+)/) ?? [])[1] ?? ''
+    const imgHit = piece.match(/[【[]\s*(?:生图|空镜图|插画|静帧)\s*[:：]\s*([^】\]]+?)\s*[】\]]/)
+    const motionHit = piece.match(/[【[]\s*(?:SVG动画|SVG动效|动画|动效|MG)\s*[:：]\s*([^】\]]+?)\s*[】\]]/i)
+    const kind = motionHit ? 'motion' : imgHit ? 'image' : 'clip'
+    const prompt = (motionHit?.[1] ?? imgHit?.[1] ?? '').trim()
+    const material = kind === 'clip' ? ((piece.match(/《([^》]+)》/) ?? piece.match(/@([^\s|，,。；;]+)/) ?? [])[1] ?? '') : ''
     const trigger = (piece.match(/念到[“"「]([^”"」]+)[”"」]/) ?? piece.match(/念到(.+?)(?:时|的时候)/) ?? [])[1] ?? ''
     const seconds = Number((piece.match(/([\d.]+)\s*秒/) ?? [])[1]) || 0
     const effect = [
@@ -221,9 +225,11 @@ export function parseShots(picture) {
       /分屏/.test(piece) ? '分屏' : '',
       /硬切/.test(piece) ? '硬切' : '',
     ].filter(Boolean).join('·')
-    const keepAudio = /(\[原声\]|保留.*原声|原片台词|原声气口|原声留白)/.test(piece) && !/(无原声|去原声|不要原声)/.test(piece)
+    const keepAudio = kind === 'clip' && /(\[原声\]|保留.*原声|原片台词|原声气口|原声留白)/.test(piece) && !/(无原声|去原声|不要原声)/.test(piece)
     return {
       index,
+      kind,
+      prompt,
       text: piece,
       material,
       trigger: trigger.trim(),
@@ -480,7 +486,7 @@ export function materialResolver(items, bindings = {}) {
  * @param {{raw: string, draft: string, items: object[]}} input - 卡片原文、正文、素材。
  * @returns {object} plan（含 warnings）。
  */
-export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {} }) {
+export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {}, visualAssets = {} }) {
   const card = parseCard(raw)
   const warnings = [...card.warnings]
   const aligned = alignSegments(draft, card.segments)
@@ -491,9 +497,10 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
 
   const retimed = retimeSegments(segments, draft, marks)
   const bound = retimed.map((segment) => {
-    // 同一段里后面的镜头没写片名时，跟着前面那条走（「使用《教父》素材——A；念到 X 时，B」里的 B 也是教父）
+    // 同一段里后面的电影镜头没写片名时，跟着前面那条走；生图/SVG动画镜头不继承电影片名
     let carried = ''
     const shots = parseShots(segment.picture).map((shot, i) => {
+      if (shot.kind !== 'clip') return { ...shot, material: '', inherited: false }
       const material = shot.material || (i > 0 ? carried : '')
       if (shot.material) carried = shot.material
       return { ...shot, material, inherited: !shot.material && Boolean(material) }
@@ -511,11 +518,11 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
     return { ...segment, shots: spreadShots(shots, segment.startMs, segment.endMs) }
   })
 
-  // 素材：卡片里提到的片名 → 素材库里的标题
+  // 素材：卡片里提到的片名 → 素材库里的标题（只收集电影切片）
   const refs = new Map()
   for (const segment of bound) {
     for (const shot of segment.shots) {
-      if (!shot.material) continue
+      if (shot.kind !== 'clip' || !shot.material) continue
       const entry = refs.get(shot.material) ?? { title: shot.material, count: 0, itemId: null, itemTitle: '' }
       entry.count += 1
       refs.set(shot.material, entry)
@@ -535,15 +542,36 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
   }
 
   const total = marks?.length ? Math.max(...marks.map(mark => mark.endMs)) : totalMs
-  // 把素材 id 落到每个镜头上，构建时按 id 找视频
+  // 把素材 id 落到每个电影镜头上，同时把已生成的生图/SVG动画资产挂到对应镜头
   const resolve = materialResolver(items, bindings)
+  const visualNeeds = []
   for (const segment of bound) {
     let previous = null
-    for (const shot of segment.shots) {
-      const hit = resolve(shot, previous)
-      if (hit) {
-        shot.materialItemId = hit.id
-        previous = hit
+    for (let i = 0; i < segment.shots.length; i += 1) {
+      const shot = segment.shots[i]
+      const key = `${segment.no}-${shot.index}`
+      const asset = visualAssets?.[key] ?? null
+      if (asset?.file) shot.visualAsset = asset
+      if (shot.kind === 'clip') {
+        const hit = resolve(shot, previous)
+        if (hit) {
+          shot.materialItemId = hit.id
+          previous = hit
+        }
+      } else {
+        const nextAt = segment.shots[i + 1]?.atMs ?? segment.endMs
+        visualNeeds.push({
+          key,
+          kind: shot.kind,
+          segmentNo: segment.no,
+          segmentTitle: segment.title,
+          voice: String(segment.voice || '').slice(0, 180),
+          prompt: shot.prompt || shot.text,
+          atMs: shot.atMs,
+          durationMs: Math.max(1500, nextAt - shot.atMs),
+          ready: Boolean(asset?.file),
+          asset,
+        })
       }
     }
   }
@@ -557,6 +585,7 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
     totalMs: total,
     segments: bound,
     refs: [...refs.values()],
+    visualNeeds,
     warnings,
   }
 }

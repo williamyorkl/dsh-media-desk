@@ -1584,3 +1584,20 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-scene-strip small { padding: 2px 4px 0; }
 .md-scene-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0 4px 4px; font-size: 10px; line-height: 13px; color: var(--ink2); }
 .md-scene-actions { flex: none; display: flex; flex-direction: column; gap: 4px; justify-content: center; }
+
+
+/* Antigravity Pro 视觉任务包与生图/SVG动画镜头标签 */
+.md-ag-handoff { padding: 8px 10px; border-radius: 9px; border: .5px solid color-mix(in srgb, var(--primary) 38%, transparent); background: color-mix(in srgb, var(--primary) 6%, var(--card)); display: flex; flex-direction: column; gap: 6px; }
+.md-ag-handoff-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-ag-handoff-head b { font-size: 12px; color: var(--primary); }
+.md-ag-handoff-head small { font-size: 11px; color: var(--ink3); }
+.md-ag-handoff code { display: block; padding: 6px 8px; border-radius: 6px; background: var(--card); border: .5px solid var(--line); font-size: 11.5px; line-height: 17px; color: var(--ink2); white-space: pre-wrap; word-break: break-all; user-select: all; }
+.md-shot-kind { flex: none; padding: 0 6px; height: 18px; line-height: 18px; border-radius: 999px; font-size: 10px; font-weight: 600; }
+.md-shot-kind.is-img { background: color-mix(in srgb, #2fa36c 16%, transparent); color: #2fa36c; }
+.md-shot-kind.is-motion { background: color-mix(in srgb, #8a5fe0 16%, transparent); color: #8a5fe0; }
+.md-shot-pending { flex: none; padding: 0 6px; height: 20px; line-height: 20px; border-radius: 999px; border: .5px dashed color-mix(in srgb, #d39a2c 55%, transparent); color: #b9821f; font-size: 10px; }
+.md-shot-vasset { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 3px; border-radius: 6px; background: color-mix(in srgb, #2fa36c 12%, transparent); border: .5px solid color-mix(in srgb, #2fa36c 30%, transparent); }
+.md-shot-vasset img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; display: block; }
+.md-shot-vasset small { font-size: 10px !important; color: #2fa36c !important; }
+.md-shot-vasset button { border: 0; background: none; color: var(--ink3); font-size: 12px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.md-shot-vasset button:hover { color: #d9534f; }
