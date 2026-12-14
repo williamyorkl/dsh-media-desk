@@ -274,6 +274,16 @@ export function videoIndexItem(itemId, { postId = '', force = false } = {}) {
   return request('video/index-item', { itemId, postId, force })
 }
 
+/** 打包当前帖子的 Antigravity Pro（Gemini）视觉任务包，供生图与 SVG 动画导演 Skill 读取。 */
+export function videoHandoff(postId) {
+  return request('video/handoff', { postId })
+}
+
+/** 给某个镜头挂载或清除已生成的图片 / SVG 动效资产。 */
+export function videoVisualAsset(postId, shotKey, asset) {
+  return request('video/visual-asset', { postId, shotKey, asset })
+}
+
 /** 把卡片里的《片名》手动绑到素材库的一条视频上（传空字符串取消）。 */
 export function videoBind(postId, title, itemId) {
   return request('video/bind', { postId, title, itemId })

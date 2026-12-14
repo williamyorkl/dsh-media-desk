@@ -20,6 +20,23 @@ export const BUILD_FPS = 30
 /** 字幕卡最多几个字。 */
 const CAPTION_MAX = 18
 
+/** 根据视觉资产文件后缀判断 ChatCut 对应的资产类型。 */
+export function assetTypeForFile(filePath) {
+  const ext = extname(String(filePath || '')).toLowerCase()
+  if (['.html', '.htm', '.jsx', '.tsx'].includes(ext)) return 'motion-graphic'
+  if (['.mp4', '.mov', '.webm', '.m4v'].includes(ext)) return 'video'
+  if (ext === '.svg') return 'svg'
+  return 'image'
+}
+
+/** 把 media-desk/files/... 或绝对路径解析成本机可读文件路径。 */
+function resolveAssetPath(file, filesDir) {
+  const raw = String(file || '').trim()
+  if (!raw) return ''
+  if (raw.startsWith('media-desk/files/') && filesDir) return join(filesDir, raw.slice('media-desk/files/'.length))
+  return raw
+}
+
 /** 画幅 → 画布尺寸。 */
 export function canvasOf(aspect) {
   return String(aspect ?? '').includes('16:9') ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 }
@@ -309,7 +326,7 @@ export async function exportProject(client, projectId, { resolution = '1080p' } 
  * @param {object} options - 构建参数。
  * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
  */
-export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], picks = {}, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
+export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], picks = {}, visualAssets = null, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
   if (!voicePath) throw new Error('还没有配音音频，先生成口播')
   const stage = (name, detail = '') => onProgress({ stage: name, detail, at: new Date().toISOString() })
 
@@ -475,6 +492,47 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
       }
     }
 
+    // 导入 Antigravity / Nano Banana 3 生成的空镜静帧与 SVG/HTML 动态动画
+    const visMap = visualAssets ?? post?.visualAssets ?? {}
+    const pushedVisuals = new Map()
+    for (const segment of plan.segments ?? []) {
+      const shots = segment.shots ?? []
+      for (let i = 0; i < shots.length; i += 1) {
+        const shot = shots[i]
+        const key = `${segment.no}-${shot.index}`
+        const vAsset = shot.visualAsset ?? visMap[key]
+        if (!vAsset?.file) continue
+        const localFile = resolveAssetPath(vAsset.file, filesDir)
+        if (!localFile || !existsSync(localFile)) continue
+        const nextAt = shots[i + 1]?.atMs ?? segment.endMs
+        const durMs = Math.max(1500, Number(vAsset.durationMs) || (nextAt - shot.atMs))
+        const assetType = assetTypeForFile(localFile)
+        try {
+          stage('assets', `导入视觉资产 ${key}（${assetType === 'motion-graphic' ? 'SVG 动画' : assetType === 'image' ? '生图' : assetType}）`)
+          const pushArgs = {
+            projectId,
+            filePath: localFile,
+            name: `${assetType === 'motion-graphic' ? '动画' : '视觉'}_${key}`,
+          }
+          if (assetType === 'motion-graphic') {
+            pushArgs.type = 'motion-graphic'
+            pushArgs.width = canvas.width
+            pushArgs.height = canvas.height
+            pushArgs.duration = Math.max(1_000_000, Math.round(durMs * 1000))
+          } else if (assetType === 'svg') {
+            pushArgs.type = 'svg'
+          } else if (assetType === 'video') {
+            pushArgs.skipTranscription = true
+          }
+          const pushed = await client.call('push_asset', pushArgs)
+          const assetId = pushed.results?.[0]?.assetId
+          if (assetId) pushedVisuals.set(key, { assetId, type: assetType, source: vAsset.source || 'antigravity' })
+        } catch (err) {
+          stage('assets', `视觉资产 ${key} 跳过：${err.message}`)
+        }
+      }
+    }
+
     stage('shots', '排画面与电影节奏')
     const adds = []
     const clipMeta = [] // 记录每条落轨片段对应的段号和特效意图，供后续加转场/慢推
@@ -484,12 +542,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
       const shots = segment.shots ?? []
       for (let i = 0; i < shots.length; i += 1) {
         const shot = shots[i]
-        if (!shot.materialItemId) continue
-        const asset = assets.get(shot.materialItemId)
-        if (!asset) continue
-        const item = byId.get(shot.materialItemId)
         const key = `${segment.no}-${shot.index}`
-        const meta = pickMeta(picks, key)
         const segEnd = toFrame(segment.endMs)
         let startFrame = toFrame(shot.atMs)
         if (startFrame < cursorFrame) startFrame = cursorFrame
@@ -497,6 +550,35 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         const nextAt = shots[i + 1]?.atMs ?? segment.endMs
         const endFrame = Math.min(segEnd, Math.max(startFrame + 15, toFrame(nextAt)))
         const wantFrames = Math.max(1, endFrame - startFrame)
+
+        // 优先放置已生成的空镜图片 / SVG+GSAP 动画资产
+        const vEntry = pushedVisuals.get(key)
+        if (vEntry) {
+          const entry = {
+            type: vEntry.type,
+            assetId: vEntry.assetId,
+            trackId: videoTrackId,
+            startFrame,
+            durationFrames: wantFrames,
+          }
+          if (vEntry.type === 'image') entry.fit = 'cover'
+          else if (vEntry.type === 'svg') entry.fit = 'contain'
+          else if (vEntry.type === 'video') {
+            entry.fit = 'cover'
+            entry.media = 'video'
+            entry.sourceIn = 0
+          }
+          adds.push(entry)
+          clipMeta.push({ segNo: segment.no, effect: shot.effect || (vEntry.type === 'image' ? '慢推' : ''), useAudio: false, isImage: vEntry.type === 'image' })
+          cursorFrame = Math.max(cursorFrame, startFrame + wantFrames)
+          continue
+        }
+
+        if (!shot.materialItemId) continue
+        const asset = assets.get(shot.materialItemId)
+        if (!asset) continue
+        const item = byId.get(shot.materialItemId)
+        const meta = pickMeta(picks, key)
         const usedSet = usedScenesByItem.get(shot.materialItemId) ?? new Set()
         usedScenesByItem.set(shot.materialItemId, usedSet)
 
@@ -532,13 +614,30 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
         const returned = res?.adds ?? []
         for (let k = 0; k < batch.length; k += 1) placedIds.push(returned[k]?.id ?? null)
       } catch {
-        // 如果某个片段带了原声/定格在当前 ChatCut 版本被拒，降级为纯画面重试，绝不让整片失败
-        const safeBatch = batch.map(({ freezeAtFrame: _f, ...rest }) => ({ ...rest, media: 'video' }))
+        // 如果某个片段带了原声/定格在当前 ChatCut 版本被拒，降级安全重试，绝不让整片失败
+        const safeBatch = batch.map(({ freezeAtFrame: _f, ...rest }) => (rest.type === 'video' ? { ...rest, media: 'video' } : rest))
         const res = await client.call('edit_item', { projectId, adds: safeBatch })
         const returned = res?.adds ?? []
         for (let k = 0; k < safeBatch.length; k += 1) placedIds.push(returned[k]?.id ?? null)
       }
     }
+
+    // 静态生图空镜自动加电影感 Ken Burns 缓慢推镜（失败不阻塞主流程）
+    try {
+      const zoomAdds = []
+      for (let i = 0; i < placedIds.length; i += 1) {
+        if (!placedIds[i] || !clipMeta[i]?.isImage) continue
+        zoomAdds.push({
+          type: 'pixel-effect',
+          assetId: 'builtin:effect-zoom',
+          targetItemId: placedIds[i],
+          propertyOverrides: { scaleFrom: 1.0, scaleTo: 1.08 },
+        })
+      }
+      if (zoomAdds.length) {
+        await client.call('edit_item', { projectId, adds: zoomAdds.slice(0, 12) }).catch(() => {})
+      }
+    } catch {}
 
     // 段落衔接处加柔和电影叠化转场 + 慢推镜头加轻柔推进（失败不阻塞主流程）
     try {

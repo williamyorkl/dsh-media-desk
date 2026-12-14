@@ -1,6 +1,6 @@
 // 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影切片（只下名场面，不下整片）、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
-import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes } from './desk.js'
+import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoVisualAsset } from './desk.js'
 import { t } from './i18n.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon } from './ui.jsx'
@@ -65,6 +65,8 @@ export function VideoPanel({ post }) {
   const [cardGenBusy, setCardGenBusy] = React.useState(false)
   const [prepare, setPrepare] = React.useState(null)
   const [build, setBuild] = React.useState(null)
+  const [handoff, setHandoff] = React.useState(null)
+  const [handoffBusy, setHandoffBusy] = React.useState(false)
   const [picks, setPicks] = React.useState(post.videoPicks ?? {})
   const videos = useDesk(s => s.state?.items) ?? []
   const videoItems = React.useMemo(() => videos.filter(item => item?.clip?.video?.src || item?.kind === 'video'), [videos])
@@ -230,6 +232,36 @@ export function VideoPanel({ post }) {
     }
   }
 
+  /** 把当前视觉任务（生图/SVG动画/视觉审美）打包交给 Antigravity Pro（Gemini）。 */
+  const sendToAntigravity = async () => {
+    if (handoffBusy) return
+    if (dirty && !(await save())) return
+    setHandoffBusy(true)
+    try {
+      const data = await videoHandoff(post.id)
+      setHandoff(data)
+      if (data?.promptText && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(data.promptText).catch(() => {})
+      }
+      toast(t('已写入 Antigravity 视觉任务包并复制指令，切到 Antigravity 粘贴发送即可'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setHandoffBusy(false)
+    }
+  }
+
+  /** 清除某个镜头挂载的生图/SVG动画资产。 */
+  const clearVisualAsset = async (shotKey) => {
+    try {
+      const data = await videoVisualAsset(post.id, shotKey, null)
+      if (data?.plan) setPlan(data.plan)
+      await loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    }
+  }
+
   /** 把《片名》绑到某条视频上，绑完重新解析一遍。 */
   const bind = async (title, itemId) => {
     try {
@@ -325,6 +357,12 @@ export function VideoPanel({ post }) {
           onExport={reExport}
           onOpen={openProject}
           onReindex={() => runPrepare({ regenerateCard: false, forceIndex: true })}
+          onHandoff={sendToAntigravity}
+          handoff={handoff}
+          handoffBusy={handoffBusy}
+          onSyncAg={async () => { await loadDesk().catch(() => {}); await parse() }}
+          visualAssets={post.visualAssets ?? {}}
+          onClearVisual={clearVisualAsset}
           preparing={preparing}
           videos={videoItems}
           onBind={bind}
@@ -355,7 +393,7 @@ const STAGE_LABEL = {
 }
 
 /** 解析结果：左边成片、右边镜头表；点镜头表上的时间，成片跳到那儿。 */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, onSyncAg, visualAssets = {}, onClearVisual, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
   const [sceneLoading, setSceneLoading] = React.useState(false)
@@ -430,6 +468,17 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         ) : null}
         <span className="md-grow" />
         {stale ? <button type="button" className="md-btn is-small" disabled={parsing} onClick={onParse}>{t('卡片改过了，重新解析')}</button> : null}
+        {onHandoff ? (
+          <button
+            type="button"
+            className="md-btn is-small"
+            disabled={handoffBusy || busy}
+            title={t('导出任务包给 Antigravity Pro（Gemini），负责空镜生图、Nano Banana 3 与 SVG 过渡动画')}
+            onClick={onHandoff}
+          >
+            <Icon name="spark" size={11} />{handoffBusy ? t('打包中…') : t('Antigravity 生图/动画')}
+          </button>
+        ) : null}
         {onReindex ? (
           <button type="button" className="md-btn is-small" disabled={busy || preparing} title={t('重新做视觉镜头语义索引并匹配')} onClick={onReindex}>
             <Icon name="refresh" size={11} />{t('重算视觉匹配')}
@@ -447,6 +496,29 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
             : build.stage === 'done'
               ? <b>{t('成片好了')}</b>
               : <b>{t('正在出片：{stage}', { stage: STAGE_LABEL[build.stage] ?? build.detail ?? build.stage })}</b>}
+        </div>
+      ) : null}
+
+      {handoff?.promptText ? (
+        <div className="md-ag-handoff">
+          <div className="md-ag-handoff-head">
+            <b>{t('已交给 Antigravity Pro（Gemini 视觉导演）')}</b>
+            <small>
+              {t('待生图 {a} 张 · 待 SVG 动画 {b} 段 · 电影切片 {c} 条', {
+                a: handoff.handoff?.counts?.pendingImages ?? 0,
+                b: handoff.handoff?.counts?.pendingMotions ?? 0,
+                c: handoff.handoff?.counts?.movieClips ?? 0,
+              })}
+            </small>
+            <span className="md-grow" />
+            <button type="button" className="md-btn is-small" onClick={() => { navigator.clipboard?.writeText(handoff.promptText).catch(() => {}); toast(t('已复制指令')) }}>
+              {t('复制指令')}
+            </button>
+            <button type="button" className="md-btn is-small" onClick={onSyncAg}>
+              <Icon name="refresh" size={11} />{t('同步 Antigravity 产物')}
+            </button>
+          </div>
+          <code>{handoff.promptText}</code>
         </div>
       ) : null}
 
@@ -532,6 +604,8 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                     const pick = pickSec(rawPick)
                     const pickObj = rawPick && typeof rawPick === 'object' ? rawPick : null
                     const keepAudio = Boolean(pickObj?.keepAudio ?? shot.keepAudio)
+                    const vAsset = shot.visualAsset ?? visualAssets[key] ?? null
+                    const isVisual = shot.kind === 'image' || shot.kind === 'motion'
                     const open = sceneFor === key
                     const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
                     return (
@@ -545,13 +619,28 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                         >
                           {clock(shot.atMs)}
                         </button>
+                        {shot.kind === 'image' ? <span className="md-shot-kind is-img">{t('生图')}</span> : null}
+                        {shot.kind === 'motion' ? <span className="md-shot-kind is-motion">{t('SVG动画')}</span> : null}
                         <span>
                           {shot.material ? <em>《{shot.material}》</em> : null}
                           {shot.text}
                           {pickObj?.reason ? <b className="md-shot-reason"> · {pickObj.reason}</b> : null}
                         </span>
                         {shot.effect ? <small>{shot.effect}</small> : null}
-                        {shot.materialItemId ? (
+                        {vAsset?.file ? (
+                          <span className="md-shot-vasset">
+                            {/\.(png|jpe?g|webp|gif|svg)$/i.test(vAsset.file) ? (
+                              <img src={mediaSrc(vAsset.file, vAsset.at)} alt="" />
+                            ) : null}
+                            <small>{vAsset.model || vAsset.source || (vAsset.kind === 'motion' ? 'SVG 动效' : '已生成')}</small>
+                            {onClearVisual ? (
+                              <button type="button" aria-label={t('移除视觉资产')} onClick={() => onClearVisual(key)}>×</button>
+                            ) : null}
+                          </span>
+                        ) : isVisual ? (
+                          <span className="md-shot-pending">{t('待 Antigravity 生成')}</span>
+                        ) : null}
+                        {shot.kind === 'clip' && shot.materialItemId ? (
                           <button
                             type="button"
                             className={`md-shot-audio ${keepAudio ? 'is-on' : ''}`}

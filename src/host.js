@@ -29,6 +29,7 @@ import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
+import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingAgManifests, writeHandoff } from './ag-bridge.js'
 import { channelContextBlock, normalizePersona } from './persona.js'
 import { normalizePolishResult, polishPrompts } from './polish.js'
 import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
@@ -54,7 +55,7 @@ const MAX_UPLOAD = 250_000_000
 // 桌面端页面用 ?t= 令牌直接取媒体文件（相对地址会被 dsh-app:// 转发成不可拖动的流）
 const mediaToken = createMediaToken()
 
-const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
+const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
 // 上传只收图片和视频：音频（.mp3/.wav）是口播功能自己产生的，不让用户上传，免得 kind 判错
 const UPLOAD_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'])
 const UPLOAD_EXT = Object.fromEntries(Object.entries(MIME).filter(([, type]) => UPLOAD_MIME.has(type)).map(([ext, type]) => [type, ext]))
@@ -620,6 +621,39 @@ async function polishPost(ctx, store, body) {
   return { polish, post: (next.posts ?? []).find(row => row.id === postId), state: next }
 }
 
+/** 自动拉取 Antigravity Pro 写入的生图/SVG动效/视觉选点清单（无更新时零写入）。 */
+async function syncAgIfNeeded(store) {
+  const state = await store.read()
+  const { changed, patches } = await readPendingAgManifests(store.root, state)
+  if (!changed) return state
+  return store.mutate(tr('同步 Antigravity 视觉资产'), draft => applyAgPatches(draft, patches), { undoable: false })
+}
+
+/** 打包当前帖子的 Antigravity 视觉导演任务包并写入 ~/.dsh/media-desk/ag-handoff.json。 */
+async function createVideoHandoff(store, desk, postId) {
+  let state = await syncAgIfNeeded(store)
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  let plan = post.videoPlan
+  if (post.videoCard?.raw?.trim()) {
+    let marks = []
+    try {
+      if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
+    } catch {}
+    plan = buildVideoPlan({
+      raw: post.videoCard.raw,
+      draft: post.draft ?? '',
+      items: state.items ?? [],
+      marks,
+      bindings: post.videoRefs ?? {},
+      visualAssets: post.visualAssets ?? {},
+    })
+  }
+  const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir })
+  const path = await writeHandoff(store.root, handoff)
+  return { handoff, path, promptText: handoff.promptText, state }
+}
+
 /**
  * 根据用户 Review 确认的核心视频稿，生成规范剪辑执行卡与待搜电影切片清单。
  */
@@ -638,7 +672,7 @@ async function generateVideoCard(ctx, store, desk, postId) {
   try {
     if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
   } catch {}
-  const plan = buildVideoPlan({ raw: card, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {} })
+  const plan = buildVideoPlan({ raw: card, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {} })
   const filmSpecs = normalizeFilmSpecs(parsed?.filmSpecs, plan.refs)
   const next = await store.mutate(tr('生成视频剪辑卡'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
@@ -736,7 +770,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
 
       // 阶段 1：检查或生成规范剪辑执行卡
       let cardRaw = String(post?.videoCard?.raw || '').trim()
-      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {} }) : null
+      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {} }) : null
       if (regenerateCard || !cardRaw || !parsedPlan?.segments?.length) {
         step('card', '根据确认视频稿与频道人设生成剪辑卡…')
         const generated = await generateVideoCard(ctx, store, desk, postId)
@@ -860,7 +894,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
       try {
         if (post.voiceScript) marks = (await voiceCutAudio(store, settings, postId)).marks
       } catch {}
-      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs })
+      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs, visualAssets: post.visualAssets ?? {} })
 
       // 阶段 3：对本帖用到的每条电影片源执行视觉镜头语义索引
       const usedItemIds = [...new Set(plan.segments.flatMap(s => s.shots.map(sh => sh.materialItemId)).filter(Boolean))]
@@ -1074,7 +1108,7 @@ async function startVideoBuild(store, desk, postId) {
       job.stage = 'voice'
       job.detail = '合成配音'
       const voice = await voiceCutAudio(store, settings, postId)
-      const latestState = await store.read()
+      const latestState = await syncAgIfNeeded(store)
       const latestPost = (latestState.posts ?? []).find(row => row.id === postId) ?? post
       // 总是用真实配音时间戳重新对齐一次镜头表，防止用旧的估算时间轴剪片
       const plan = buildVideoPlan({
@@ -1083,6 +1117,7 @@ async function startVideoBuild(store, desk, postId) {
         items: latestState.items ?? [],
         marks: voice.marks,
         bindings: latestPost.videoRefs ?? {},
+        visualAssets: latestPost.visualAssets ?? {},
       })
       client = new ChatCutClient()
       const onProgress = (patch) => {
@@ -1100,6 +1135,7 @@ async function startVideoBuild(store, desk, postId) {
         filesDir: store.filesDir,
         items: latestState.items ?? [],
         picks: latestPost.videoPicks ?? {},
+        visualAssets: latestPost.visualAssets ?? {},
         clipSettings: settings.clip ?? {},
         onProgress,
       })
@@ -1138,7 +1174,7 @@ async function startVideoBuild(store, desk, postId) {
  * @returns {Promise<{plan: object, state: object}>} 解出来的计划和新状态。
  */
 async function buildPostVideoPlan(store, desk, postId) {
-  const state = await store.read()
+  const state = await syncAgIfNeeded(store)
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
   if (!post.videoCard?.raw?.trim()) throw Object.assign(new Error(tr('先贴一张剪辑卡，再解析')), { status: 400 })
@@ -1147,7 +1183,7 @@ async function buildPostVideoPlan(store, desk, postId) {
   try {
     if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
   } catch {}
-  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {} })
+  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {} })
   const next = await store.mutate(tr('解析视频稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (row) row.videoPlan = plan
@@ -1722,7 +1758,7 @@ async function route(ctx, store, desk, req, res) {
   if (method === 'GET') {
     if (path === 'state') {
       if (!desk.settled) { desk.settled = true; await desk.producer.settleAll().catch(() => {}) }
-      let state = await store.read()
+      let state = await syncAgIfNeeded(store)
       // 自定义标签没初始化过就补上默认几类
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
@@ -1871,6 +1907,22 @@ async function route(ctx, store, desk, req, res) {
       const settings = await desk.settings.read()
       const resData = await indexItemVisual(store, settings, String(body.itemId || ''), { postId: String(body.postId || ''), force: body.force === true })
       return json(res, 200, resData)
+    }
+    case 'video/handoff': return json(res, 200, await createVideoHandoff(store, desk, String(body.postId || '')))
+    case 'video/visual-asset': {
+      const postId = String(body.postId || '')
+      const shotKey = String(body.shotKey || '').slice(0, 60)
+      const asset = body.asset ? normalizeVisualAsset(body.asset) : null
+      await store.mutate(tr('更新视觉资产'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (!row) return draft
+        const map = { ...(row.visualAssets ?? {}) }
+        if (asset) map[shotKey] = asset
+        else delete map[shotKey]
+        row.visualAssets = map
+        return draft
+      }, { undoable: false })
+      return json(res, 200, await buildPostVideoPlan(store, desk, postId))
     }
     case 'video/plan': return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
     case 'video/bind': {
