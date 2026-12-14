@@ -9,9 +9,71 @@ import { SPEAK_RATE, spokenLength } from './duration.js'
 const SEGMENT_HEAD = /^\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*(\d+)\s*[｜|]\s*([^】\]]*?)\s*[】\]]?\s*$/
 // 「- 口播：」「口播：」两种写法都认
 const FIELD = /^\s*[-*]?\s*(口播|画面|字幕[/／]?音效|字幕|音效)\s*[:：]\s*([\s\S]*)$/
+// 行内混排写法：「[画面：...]」或「【画面：...】」后紧跟口播正文
+const INLINE_PICTURE = /^\s*[【[]\s*画面\s*[:：]\s*([\s\S]+?)\s*[】\]]\s*$/
+
+/** 提取字幕/音效栏里用【...】标出的高亮关键词。 */
+export function extractHighlights(text) {
+  const out = []
+  for (const match of String(text ?? '').matchAll(/【([^】]{1,24})】/g)) {
+    const word = match[1].trim()
+    if (word && !out.includes(word)) out.push(word)
+  }
+  return out
+}
+
+/** 提取音效提示词（用于自动配对 ChatCut 免费音效库）。 */
+export function extractSfxCues(text) {
+  const s = String(text ?? '')
+  const cues = []
+  if (/boom|撞击|重低音|低频冲击/i.test(s)) cues.push('boom')
+  if (/whoosh|划过|嗖|转场音/i.test(s)) cues.push('whoosh')
+  if (/滴答|时钟|tick/i.test(s)) cues.push('tick')
+  if (/鼓点|重鼓|drum/i.test(s)) cues.push('drum')
+  if (/打字机|定音|typewriter/i.test(s)) cues.push('typewriter')
+  return cues
+}
+
+/** 兼容数字秒数（老格式）与结构化语义匹配对象（新格式）。 */
+export function pickStartSec(pick) {
+  if (pick === null || pick === undefined) return 0
+  if (typeof pick === 'object') return Math.max(0, Number(pick.start ?? pick.t ?? 0) || 0)
+  return Math.max(0, Number(pick) || 0)
+}
+
+/** 把行内「[画面：...] + 正文」格式转成标准片段列表。 */
+function parseInlineBlocks(lines) {
+  const blocks = []
+  let current = null
+  for (const line of lines) {
+    const hit = INLINE_PICTURE.exec(line)
+    if (hit) {
+      if (current) blocks.push(current)
+      const picture = hit[1].trim()
+      const firstTitle = picture.replace(/《([^》]+)》/g, '$1').slice(0, 14)
+      current = { no: blocks.length + 1, title: firstTitle || `片段 ${blocks.length + 1}`, picture, voiceLines: [] }
+      continue
+    }
+    if (current) current.voiceLines.push(line)
+  }
+  if (current) blocks.push(current)
+  return blocks
+    .map(b => ({
+      no: b.no,
+      title: b.title,
+      voice: b.voiceLines.join('\n').trim(),
+      picture: b.picture,
+      caption: '',
+      sfx: '',
+      highlights: [],
+      sfxCues: extractSfxCues(b.picture),
+    }))
+    .filter(b => b.picture || b.voice)
+}
 
 /**
  * 把卡片原文拆成全局设定 + 片段。
+ * 支持标准「[片段 01｜标题]」格式，也兼容行内「[画面：...] + 口播正文」格式。
  * @param {string} raw - 粘贴进来的卡片原文。
  * @returns {{title: string, global: object, segments: object[], warnings: string[]}} 解析结果。
  */
@@ -26,21 +88,38 @@ export function parseCard(raw) {
     const hit = SEGMENT_HEAD.exec(line)
     if (hit) heads.push({ index, no: Number(hit[1]), title: hit[2].trim() })
   })
-  if (!heads.length) warnings.push('没有找到「[片段 01｜标题]」这样的片段头')
 
-  const globalBlock = lines.slice(0, heads[0]?.index ?? lines.length).join('\n')
-  const segments = heads.map((head, i) => {
-    const block = lines.slice(head.index + 1, heads[i + 1]?.index ?? lines.length).join('\n')
-    const fields = readFields(block)
-    return {
-      no: head.no,
-      title: head.title,
-      voice: (fields.口播 ?? '').trim(),
-      picture: (fields.画面 ?? '').trim(),
-      caption: (fields['字幕/音效'] ?? fields.字幕 ?? '').trim(),
-      sfx: (fields.音效 ?? '').trim(),
+  let segments = []
+  let globalBlock = ''
+  if (heads.length) {
+    globalBlock = lines.slice(0, heads[0].index).join('\n')
+    segments = heads.map((head, i) => {
+      const block = lines.slice(head.index + 1, heads[i + 1]?.index ?? lines.length).join('\n')
+      const fields = readFields(block)
+      const caption = (fields['字幕/音效'] ?? fields.字幕 ?? '').trim()
+      const sfx = (fields.音效 ?? '').trim()
+      return {
+        no: head.no,
+        title: head.title,
+        voice: (fields.口播 ?? '').trim(),
+        picture: (fields.画面 ?? '').trim(),
+        caption,
+        sfx,
+        highlights: extractHighlights(caption),
+        sfxCues: extractSfxCues(`${caption} ${sfx}`),
+      }
+    })
+  } else {
+    const inline = parseInlineBlocks(lines)
+    if (inline.length) {
+      segments = inline
+      const firstIdx = lines.findIndex(line => INLINE_PICTURE.test(line))
+      globalBlock = firstIdx > 0 ? lines.slice(0, firstIdx).join('\n') : ''
+    } else {
+      warnings.push('没有找到「[片段 01｜标题]」这样的片段头')
+      globalBlock = text
     }
-  })
+  }
 
   for (const segment of segments) {
     if (!segment.voice) warnings.push(`片段 ${pad(segment.no)} 没有口播`)
@@ -142,6 +221,7 @@ export function parseShots(picture) {
       /分屏/.test(piece) ? '分屏' : '',
       /硬切/.test(piece) ? '硬切' : '',
     ].filter(Boolean).join('·')
+    const keepAudio = /(\[原声\]|保留.*原声|原片台词|原声气口|原声留白)/.test(piece) && !/(无原声|去原声|不要原声)/.test(piece)
     return {
       index,
       text: piece,
@@ -150,6 +230,7 @@ export function parseShots(picture) {
       flashMs: /快闪/.test(piece) && seconds ? Math.round(seconds * 1000) : 0,
       durationMs: seconds ? Math.round(seconds * 1000) : 0,
       effect,
+      keepAudio,
     }
   })
 }

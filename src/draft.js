@@ -130,9 +130,9 @@ export function draftSourcesOf(materials, { promptChars = 0, model = '', at = ne
   }
 }
 
-export function draftPrompt(post, materials) {
-  const system = '你是中文内容编辑。把多条素材里的事实、观点和金句重新组织成一篇能直接开写的初稿，并标注每段引用了哪条素材的哪个时间段。只返回 JSON。'
-  const user = `<task>围绕一个中心主题，写一篇 800–1200 字的初稿，口语化演讲稿风格，一段一个意思。</task>
+export function draftPrompt(post, materials, channelContext = '') {
+  const system = '你是中文内容编辑与导演编剧。严格遵循频道人设（若有），把多条素材里的事实、观点和金句重新组织成一篇能直接开写的初稿，并标注每段引用了哪条素材的哪个时间段。只返回 JSON。'
+  const user = `${channelContext ? `${channelContext}\n\n` : ''}<task>围绕一个中心主题，写一篇 800–1200 字的初稿，口语化演讲稿风格，一段一个意思。${channelContext ? '严格对齐 <channel_persona> 的定位、选材边界与节奏，不要引入违背频道定位或无画面载体的段落。' : ''}</task>
 <subject>${post.title && !/^未命名/.test(post.title) ? post.title : '自己提炼一个中心主题'}</subject>
 <materials>${JSON.stringify(materials.map((material, index) => ({
     m: index + 1,
@@ -369,19 +369,19 @@ export function paragraphBounds(text, start, end) {
   return { start: pStart, end: pEnd, text: body.slice(pStart, pEnd) }
 }
 
-/** 段落级重写：把改写建议揉进整段，保证篇幅完整、衔接流畅。 */
-export function applyRewritePrompt({ paragraph, selected, replacement, prev = '', next = '' }) {
-  const system = '你是中文写作编辑。把一句改写建议自然融入所在的段落，重写整段。只返回 JSON。'
-  const user = `<paragraph>${paragraph}</paragraph>
+/** 段落级重写：把改写建议揉进整段，保证篇幅完整、衔接流畅并贴合频道人设。 */
+export function applyRewritePrompt({ paragraph, selected, replacement, prev = '', next = '', channelContext = '' }) {
+  const system = '你是中文写作编辑。把改写建议自然融入所在的段落并对齐频道定位，重写整段。只返回 JSON。'
+  const user = `${channelContext ? `${channelContext}\n\n` : ''}<paragraph>${paragraph}</paragraph>
 <selected>${selected}</selected>
 <replacement>${replacement}</replacement>
 <prev>${prev}</prev>
 <next>${next}</next>
 要求：
 - 以段落为单位重写：把 replacement 的意思融进去，不要原样粘贴在句子里
-- 保持原意、语气和叙述人称；不要改变段落主题，不要扩写成多段
-- 保证这一段读起来完整：有起句、有落点，句与句衔接自然；篇幅和原段落接近（±30%）
-- 不要加入素材之外的具体事实、数字、人名
+- 贴合 <channel_persona>（若有）和上下文叙述人称；如果 replacement 明确要求删减冗余举例或替换为电影意象，坚决执行，不要硬留旧例
+- 保证这一段读起来完整：有起句、有落点，句与句衔接自然，承接 <prev> 并引出 <next>
+- 不要加入无依据的具体数字或虚构事实
 - 只返回 {"paragraph":"重写后的整段"}`
   return { system, user }
 }

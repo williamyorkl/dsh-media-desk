@@ -6,6 +6,8 @@ import { clampLayoutValue, DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, LAYOUT
 
 const DEFAULTS = {
   image: { source: 'http', protocol: 'openai', baseUrl: '', model: '', apiKey: '', size: '1536x1024', quality: '', toolSize: '1536x1024', toolQuality: '', extra: '' },
+  // 视觉语义索引模型：留空时若生图配置了智谱密钥，会自动复用 glm-4v-flash
+  vision: { baseUrl: '', model: '', apiKey: '' },
   // 助手文字模型：空对象表示跟随 DeepSeek Harness 默认模型
   assistant: { provider: '', model: '' },
   voice: '',
@@ -56,6 +58,7 @@ export class Settings {
         ...DEFAULTS,
         ...saved,
         image: { ...DEFAULTS.image, ...saved.image },
+        vision: { ...DEFAULTS.vision, ...(saved.vision ?? {}) },
         assistant: { ...DEFAULTS.assistant, ...(saved.assistant ?? {}) },
         voiceAudio: {
           ...DEFAULTS.voiceAudio,
@@ -133,6 +136,13 @@ export class Settings {
     }
     if (typeof image.apiKey === 'string' && image.apiKey.trim()) next.image.apiKey = image.apiKey.trim()
     if (image.clearKey === true) next.image.apiKey = ''
+    if (patch.vision && typeof patch.vision === 'object') {
+      const vision = patch.vision
+      if (typeof vision.baseUrl === 'string') next.vision.baseUrl = vision.baseUrl.trim().replace(/\/+$/, '').slice(0, 300)
+      if (typeof vision.model === 'string') next.vision.model = vision.model.trim().slice(0, 200)
+      if (typeof vision.apiKey === 'string' && vision.apiKey.trim()) next.vision.apiKey = vision.apiKey.trim()
+      if (vision.clearKey === true) next.vision.apiKey = ''
+    }
     if (patch.assistant && typeof patch.assistant === 'object') {
       const provider = typeof patch.assistant.provider === 'string' ? patch.assistant.provider.trim().slice(0, 200) : ''
       const model = typeof patch.assistant.model === 'string' ? patch.assistant.model.trim().slice(0, 200) : ''
@@ -247,11 +257,13 @@ export function imageReady(settings, toolAvailable = false) {
 /** 发给浏览器的版本：只告诉它有没有密钥和末四位。 */
 export function publicSettings(settings, toolAvailable = false) {
   const { apiKey, ...image } = settings.image
-  // 两个 key 都只回「有没有 + 末四位」，绝不把明文发给浏览器
+  const { apiKey: visionKey, ...vision } = settings.vision ?? {}
+  // 所有 key 都只回「有没有 + 末四位」，绝不把明文发给浏览器
   const { apiKey: qwenKey, ...qwen } = settings.voiceAudio?.qwen ?? {}
   return {
     ...settings,
     image: { ...image, hasKey: Boolean(apiKey), keyHint: apiKey ? apiKey.slice(-4) : '' },
+    vision: { ...vision, hasKey: Boolean(visionKey), keyHint: visionKey ? visionKey.slice(-4) : '' },
     voiceAudio: { ...settings.voiceAudio, qwen: { ...qwen, hasKey: Boolean(qwenKey), keyHint: qwenKey ? qwenKey.slice(-4) : '' } },
     imageToolAvailable: toolAvailable,
     imageReady: imageReady(settings, toolAvailable),

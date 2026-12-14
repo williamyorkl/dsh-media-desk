@@ -29,6 +29,10 @@ import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
 import { detectSceneCuts, extractFrame } from './scenes.js'
 import { buildVideoChatCut, exportProject } from './video-build.js'
+import { channelContextBlock, normalizePersona } from './persona.js'
+import { normalizePolishResult, polishPrompts } from './polish.js'
+import { cardGenPrompts, findExistingFilmItem, normalizeFilmSpecs, searchYoutubeClips } from './film-fetch.js'
+import { fallbackMatchShots, hasVisualIndex, indexVideoScenes, matchShotsPrompts, normalizeShotMatches, visionConfig } from './visual-index.js'
 import { applyRevision, Producer } from './produce.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
@@ -437,8 +441,9 @@ async function applyRewriteTurn(ctx, store, desk, { postId, start, end, selected
       replacement: String(replacement || '').slice(0, 1200),
       prev: prevBounds.text.slice(0, 400),
       next: nextBounds.text.slice(0, 400),
+      channelContext: channelContextBlock(state, post),
     })
-    const result = await callModel(ctx, { system, user, maxTokens: 1600, light: true, signal: AbortSignal.timeout(120_000) })
+    const result = await callModel(ctx, { system, user, maxTokens: 1600, light: false, signal: AbortSignal.timeout(120_000) })
     model = result.model
     const rewritten = normalizeParagraph(extractJson(result.text))
     if (rewritten) paragraph = rewritten
@@ -524,7 +529,7 @@ async function generateVoiceScript(ctx, store, settings, id) {
   const post = (state.posts ?? []).find(row => row.id === id)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
   if (!String(post.draft || '').trim()) throw Object.assign(new Error(tr('先写点正文，再生成口播稿')), { status: 400 })
-  const { system, user } = voiceScriptPrompts(post)
+  const { system, user } = voiceScriptPrompts(post, channelContextBlock(state, post, { includeFootage: false }))
   const result = await callModel(ctx, { system, user, maxTokens: 3000, light: true, signal: AbortSignal.timeout(180_000) })
   const text = cleanVoiceScript(result.text)
   if (!text) throw Object.assign(new Error(tr('模型没有返回口播稿，请重试')), { status: 502 })
@@ -566,9 +571,9 @@ async function generateDraft(ctx, store, desk, id) {
   let model = ''
   let promptChars = 0
   try {
-    const { system, user } = draftPrompt(post, materials)
+    const { system, user } = draftPrompt(post, materials, channelContextBlock(state, post))
     promptChars = user.length
-    const result = await callModel(ctx, { system, user, maxTokens: 3200, light: true, signal: AbortSignal.timeout(180_000) })
+    const result = await callModel(ctx, { system, user, maxTokens: 3200, light: false, signal: AbortSignal.timeout(180_000) })
     model = result.model
     parsed = extractJson(result.text)
   } catch (err) {
@@ -591,43 +596,392 @@ async function generateDraft(ctx, store, desk, id) {
 }
 
 /**
- * 一条素材的镜头起点：本地切镜头 + 抽缩略图，结果缓存在 post.videoScenes 里。
+ * 核心视频稿总编级审稿与润色：结合频道人设、参考素材和片源名录做结构级审校。
+ * 结果存进 post.lastPolish，绝不直接覆盖草稿，由用户 Review 确认后再决定是否采用。
+ */
+async function polishPost(ctx, store, body) {
+  const postId = String(body.postId || body.id || '')
+  const instruction = String(body.instruction || '').trim()
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!String(post.draft || '').trim()) throw Object.assign(new Error(tr('先写下核心思想或草稿，再让 AI 审稿润色')), { status: 400 })
+  const { system, user } = polishPrompts({ state, post, instruction })
+  const result = await callModel(ctx, { system, user, maxTokens: 6000, light: false, signal: AbortSignal.timeout(180_000) })
+  const parsed = extractJson(result.text)
+  const normalized = normalizePolishResult(parsed, post)
+  if (!normalized.revisedDraft) throw Object.assign(new Error(tr('模型没有返回润色后的稿子，请重试')), { status: 502 })
+  const polish = { ...normalized, instruction, model: result.model, at: new Date().toISOString() }
+  const next = await store.mutate(tr('AI 审稿润色'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (row) row.lastPolish = polish
+    return draft
+  }, { undoable: false })
+  return { polish, post: (next.posts ?? []).find(row => row.id === postId), state: next }
+}
+
+/**
+ * 根据用户 Review 确认的核心视频稿，生成规范剪辑执行卡与待搜电影切片清单。
+ */
+async function generateVideoCard(ctx, store, desk, postId) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!String(post.draft || '').trim()) throw Object.assign(new Error(tr('先确认核心视频稿，再生成剪辑卡')), { status: 400 })
+  const { system, user } = cardGenPrompts({ state, post })
+  const result = await callModel(ctx, { system, user, maxTokens: 6000, light: false, signal: AbortSignal.timeout(180_000) })
+  const parsed = extractJson(result.text)
+  const card = String(parsed?.card ?? '').trim()
+  if (!card) throw Object.assign(new Error(tr('模型没有返回剪辑卡内容，请重试')), { status: 502 })
+  const now = new Date().toISOString()
+  let marks = []
+  try {
+    if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
+  } catch {}
+  const plan = buildVideoPlan({ raw: card, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {} })
+  const filmSpecs = normalizeFilmSpecs(parsed?.filmSpecs, plan.refs)
+  const next = await store.mutate(tr('生成视频剪辑卡'), (draft) => {
+    const row = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return draft
+    if (row.videoCard?.raw) row.videoCardPrev = row.videoCard
+    row.videoCard = { raw: card, at: now, model: result.model }
+    row.filmSpecs = filmSpecs
+    row.videoPlan = plan
+    row.updatedAt = now
+    return draft
+  })
+  return { card, filmSpecs, plan, post: (next.posts ?? []).find(row => row.id === postId), state: next }
+}
+
+/** 把一条视频素材下载或定位到本机可读文件，供视觉切镜和语义索引使用。 */
+async function resolveLocalVideo(item, filesDir, dir) {
+  const src = item?.clip?.video?.src ?? item?.media?.src ?? ''
+  if (!src) throw new Error(tr('这条素材没有视频'))
+  if (/^https?:/i.test(src)) {
+    const res = await fetch(src, { signal: AbortSignal.timeout(120_000) })
+    if (!res.ok) throw new Error(tr('下载素材失败（{status}）', { status: res.status }))
+    const local = join(dir, `${String(item.id).replace(/[^\w-]/g, '')}.mp4`)
+    await writeFile(local, Buffer.from(await res.arrayBuffer()))
+    return local
+  }
+  if (src.startsWith('media-desk/files/')) {
+    return join(filesDir, src.slice('media-desk/files/'.length))
+  }
+  throw new Error(tr('这条素材没有可读的视频文件'))
+}
+
+/**
+ * 给单条素材做视觉镜头语义索引（切镜头 + 中点帧 + 多模态打标），结果同时落到 item.visualIndex（跨帖复用）。
+ */
+async function indexItemVisual(store, settings, itemId, { postId = '', force = false, onProgress = () => {} } = {}) {
+  const state = await store.read()
+  const item = (state.items ?? []).find(row => row.id === itemId)
+  if (!item) throw Object.assign(new Error(tr('找不到这条素材')), { status: 404 })
+  if (!force && hasVisualIndex(item)) return { visualIndex: item.visualIndex, reused: true }
+  const dir = await mkdtemp(join(tmpdir(), 'desk-vindex-'))
+  try {
+    const local = await resolveLocalVideo(item, store.filesDir, dir)
+    const visualIndex = await indexVideoScenes({ item, localFile: local, filesDir: store.filesDir, settings, onProgress })
+    await store.mutate(tr('视觉镜头索引'), (draft) => {
+      const target = (draft.items ?? []).find(entry => entry.id === itemId)
+      if (target) target.visualIndex = visualIndex
+      if (postId) {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (row) row.videoScenes = { ...(row.videoScenes ?? {}), [itemId]: visualIndex.scenes }
+      }
+      return draft
+    }, { undoable: false })
+    return { visualIndex, reused: false }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/**
+ * 一键自动物料流水线（作者 Review 确认核心视频稿之后点击）：
+ * 1) 生成/校验规范剪辑卡与电影搜片清单
+ * 2) 自动匹配已有片源（含归入 footage 池）；缺失的自动用 yt-dlp 检索 YouTube 并下载入库
+ * 3) 对全部用到的电影片源执行视觉镜头语义索引（切镜头 + 视觉模型打标，缓存在 item.visualIndex）
+ * 4) 把剪辑卡每一镜与视觉索引精准语义匹配，写入 post.videoPicks（彻底告别全员 0.0s 与原地循环）
+ */
+async function startVideoPrepare(ctx, store, desk, body) {
+  const postId = String(body.postId || '')
+  if (!postId) throw Object.assign(new Error(tr('缺少帖子')), { status: 400 })
+  if (desk.prepareJobs.has(postId)) return { running: true }
+  const initialState = await store.read()
+  const initialPost = (initialState.posts ?? []).find(row => row.id === postId)
+  if (!initialPost) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!String(initialPost.draft || '').trim() && !String(initialPost.videoCard?.raw || '').trim()) {
+    throw Object.assign(new Error(tr('请先确认核心视频稿或贴入剪辑卡')), { status: 400 })
+  }
+
+  const regenerateCard = body.regenerateCard === true
+  const forceIndex = body.forceIndex === true
+  const autoFetch = body.autoFetch !== false
+
+  const job = { stage: 'starting', detail: '准备自动配片流水线', startedAt: new Date().toISOString(), log: [], summary: null }
+  desk.prepareJobs.set(postId, job)
+  const step = (stage, detail) => {
+    job.stage = stage
+    job.detail = detail
+    job.log.push(`${new Date().toISOString()} [${stage}] ${detail}`)
+    if (job.log.length > 80) job.log.shift()
+  }
+
+  ;(async () => {
+    try {
+      const settings = await desk.settings.read()
+      let state = await store.read()
+      let post = (state.posts ?? []).find(row => row.id === postId)
+
+      // 阶段 1：检查或生成规范剪辑执行卡
+      let cardRaw = String(post?.videoCard?.raw || '').trim()
+      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {} }) : null
+      if (regenerateCard || !cardRaw || !parsedPlan?.segments?.length) {
+        step('card', '根据确认视频稿与频道人设生成剪辑卡…')
+        const generated = await generateVideoCard(ctx, store, desk, postId)
+        state = generated.state
+        post = generated.post
+        cardRaw = generated.card
+        parsedPlan = generated.plan
+        step('card', `已生成 ${parsedPlan.segments.length} 个片段，识别 ${generated.filmSpecs.length} 条电影切片需求`)
+      } else {
+        step('card', `沿用当前剪辑卡（${parsedPlan.segments.length} 个片段）`)
+      }
+
+      // 阶段 2：核对已有片源 & 自动搜片下载缺失电影片段
+      const specs = normalizeFilmSpecs(post?.filmSpecs, parsedPlan.refs)
+      const fetched = []
+      const reused = []
+      const failedFetch = []
+      const boundRefs = { ...(post?.videoRefs ?? {}) }
+      const footageSet = new Set(post?.footageIds ?? [])
+
+      for (let i = 0; i < specs.length; i += 1) {
+        const spec = specs[i]
+        state = await store.read()
+        const existing = findExistingFilmItem(state.items ?? [], spec)
+        if (existing) {
+          reused.push(spec.alias)
+          boundRefs[spec.alias] = existing.id
+          footageSet.add(existing.id)
+          // 如果这条电影之前只在 idea 池或还没写 alias，顺手补齐并归入片源池
+          const pools = Array.isArray(existing.pools) && existing.pools.length ? [...new Set([...existing.pools, 'footage'])] : ['idea', 'footage']
+          if (!existing.alias || !(existing.pools ?? []).includes('footage')) {
+            await store.mutate(tr('归入片源'), (draft) => {
+              const target = (draft.items ?? []).find(entry => entry.id === existing.id)
+              if (target) {
+                if (!target.alias) target.alias = spec.alias
+                target.pools = pools
+                if (post.projectId && !(target.projectIds ?? []).includes(post.projectId)) {
+                  target.projectIds = [...(target.projectIds ?? []), post.projectId]
+                }
+              }
+              return draft
+            }, { undoable: false })
+          }
+          step('fetch', `(${i + 1}/${specs.length}) 复用已有素材：《${spec.alias}》`)
+          continue
+        }
+
+        if (!autoFetch) {
+          failedFetch.push({ alias: spec.alias, reason: '已跳过自动下载' })
+          continue
+        }
+
+        step('fetch', `(${i + 1}/${specs.length}) 搜索电影片段：《${spec.alias}》…`)
+        try {
+          const cookiesFile = settings.clip?.cookiesFile ?? ''
+          let candidates = []
+          if (spec.queryEn) {
+            candidates = await searchYoutubeClips(spec.queryEn, { cookiesFile, limit: 6, spec }).catch(() => [])
+          }
+          if (!candidates.length && spec.queryZh) {
+            candidates = await searchYoutubeClips(spec.queryZh, { cookiesFile, limit: 6, spec }).catch(() => [])
+          }
+          const picked = candidates.find(c => c.score > -20) ?? candidates[0]
+          if (!picked) {
+            failedFetch.push({ alias: spec.alias, reason: '未检索到合适视频' })
+            step('fetch', `未找到《${spec.alias}》的合适视频，跳过`)
+            continue
+          }
+          step('fetch', `(${i + 1}/${specs.length}) 下载《${spec.alias}》：${picked.title.slice(0, 36)}`)
+          const itemId = newId('it')
+          const clip = await buildClip({
+            url: picked.url,
+            itemId,
+            filesDir: store.filesDir,
+            settings,
+            fallbackTitle: spec.alias,
+            purpose: 'footage',
+          })
+          const now = new Date().toISOString()
+          const newItem = {
+            id: itemId,
+            kind: 'video',
+            title: clip.title || picked.title || spec.alias,
+            alias: spec.alias,
+            body: spec.scene || '',
+            url: picked.url,
+            source: 'auto-fetch',
+            tags: spec.tags?.length ? spec.tags : [spec.movie].filter(Boolean),
+            pools: ['footage'],
+            projectIds: post.projectId ? [post.projectId] : [],
+            status: 'idea',
+            clip,
+            createdAt: now,
+          }
+          await store.mutate(tr('自动下载电影片源'), (draft) => {
+            draft.items.unshift(newItem)
+            return draft
+          }, { undoable: false })
+          boundRefs[spec.alias] = itemId
+          footageSet.add(itemId)
+          fetched.push({ alias: spec.alias, itemId, title: newItem.title, url: picked.url })
+          step('fetch', `已入库《${spec.alias}》`)
+        } catch (err) {
+          failedFetch.push({ alias: spec.alias, reason: err.message })
+          step('fetch', `下载《${spec.alias}》失败：${err.message.slice(0, 80)}`)
+        }
+      }
+
+      // 落库片源关联与手动绑定表，再重算镜头表
+      state = await store.mutate(tr('绑定电影片源'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (!row) return draft
+        row.videoRefs = boundRefs
+        row.footageIds = [...footageSet]
+        row.filmSpecs = specs
+        return draft
+      }, { undoable: false })
+      post = (state.posts ?? []).find(row => row.id === postId)
+
+      let marks = []
+      try {
+        if (post.voiceScript) marks = (await voiceCutAudio(store, settings, postId)).marks
+      } catch {}
+      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs })
+
+      // 阶段 3：对本帖用到的每条电影片源执行视觉镜头语义索引
+      const usedItemIds = [...new Set(plan.segments.flatMap(s => s.shots.map(sh => sh.materialItemId)).filter(Boolean))]
+      const vConf = visionConfig(settings)
+      const indexed = []
+      for (let i = 0; i < usedItemIds.length; i += 1) {
+        const itemId = usedItemIds[i]
+        const item = (state.items ?? []).find(entry => entry.id === itemId)
+        const label = String(item?.alias || item?.title || itemId).slice(0, 24)
+        step('index', `(${i + 1}/${usedItemIds.length}) 视觉语义索引：《${label}》${vConf.ok ? `（${vConf.model}）` : '（仅切点）'}`)
+        try {
+          const res = await indexItemVisual(store, settings, itemId, {
+            postId,
+            force: forceIndex,
+            onProgress: ({ done, total }) => {
+              job.detail = `视觉索引《${label}》 ${done}/${total} 镜`
+            },
+          })
+          indexed.push({ itemId, alias: label, scenes: res.visualIndex.scenes.length, reused: res.reused })
+        } catch (err) {
+          step('index', `索引《${label}》跳过：${err.message.slice(0, 80)}`)
+        }
+      }
+
+      // 阶段 4：镜头级精准语义匹配（LLM 选 sceneIndex + 防相邻重复 + 确定性兜底）
+      state = await store.read()
+      post = (state.posts ?? []).find(row => row.id === postId)
+      step('match', '正在按视觉语义为每个镜头匹配精确入点与原声气口…')
+      let picks = {}
+      const promptPack = matchShotsPrompts({
+        plan,
+        items: state.items ?? [],
+        channelContext: channelContextBlock(state, post, { includeFootage: false, includeStyle: false }),
+      })
+      if (promptPack.shotCount > 0) {
+        try {
+          const matchedRes = await callModel(ctx, {
+            system: promptPack.system,
+            user: promptPack.user,
+            maxTokens: 4000,
+            light: false,
+            signal: AbortSignal.timeout(120_000),
+          })
+          picks = normalizeShotMatches(extractJson(matchedRes.text), plan, state.items ?? [])
+        } catch {
+          picks = fallbackMatchShots(plan, state.items ?? [])
+        }
+      }
+
+      const now = new Date().toISOString()
+      await store.mutate(tr('完成自动配片与语义索引'), (draft) => {
+        const row = (draft.posts ?? []).find(entry => entry.id === postId)
+        if (!row) return draft
+        row.videoPlan = plan
+        row.videoPicks = { ...(row.videoPicks ?? {}), ...picks }
+        row.videoPrepareAt = now
+        return draft
+      }, { undoable: false })
+
+      const summary = {
+        segments: plan.segments.length,
+        fetched,
+        reusedCount: reused.length,
+        failedFetch,
+        indexedCount: indexed.length,
+        matchedCount: Object.keys(picks).length,
+        visionModel: vConf.ok ? vConf.model : 'cuts-only',
+        warnings: plan.warnings ?? [],
+        at: now,
+      }
+      job.stage = 'done'
+      job.detail = `完成：新增 ${fetched.length} 条片源 · 复用 ${reused.length} 条 · 索引 ${indexed.length} 条 · 精准匹配 ${Object.keys(picks).length} 镜`
+      job.summary = summary
+    } catch (err) {
+      job.stage = 'failed'
+      job.error = err.message
+      job.detail = err.message
+    } finally {
+      setTimeout(() => desk.prepareJobs.delete(postId), 180_000).unref?.()
+    }
+  })()
+
+  return { started: true }
+}
+
+/**
+ * 一条素材的镜头起点：优先返回已有的视觉语义索引（带画面描述），否则本地切镜头 + 视觉打标。
  * @param {object} store - 文档层。
  * @param {{postId: string, itemId: string, force?: boolean}} body - 请求。
- * @returns {Promise<{scenes: {t: number, thumb: string}[]}>} 每个场景的起点和缩略图。
+ * @returns {Promise<{scenes: object[]}>} 每个场景的起点、缩略图和画面语义描述。
  */
-async function videoScenes(store, body) {
+async function videoScenes(store, desk, body) {
   const postId = String(body.postId || '')
   const itemId = String(body.itemId || '')
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === postId)
   const item = (state.items ?? []).find(row => row.id === itemId)
   if (!item) throw Object.assign(new Error(tr('找不到这条素材')), { status: 404 })
+  if (!body.force && hasVisualIndex(item)) {
+    return { scenes: item.visualIndex.scenes, model: item.visualIndex.model }
+  }
   const cached = post?.videoScenes?.[itemId]
-  if (!body.force && cached?.length && Date.now() - Date.parse(cached[0]?.at ?? 0) < 7 * 24 * 3600 * 1000) {
+  if (!body.force && !body.semantic && cached?.length && Date.now() - Date.parse(cached[0]?.at ?? 0) < 7 * 24 * 3600 * 1000) {
     return { scenes: cached }
   }
-  const src = item.clip?.video?.src ?? item.media?.src ?? ''
-  if (!src) throw Object.assign(new Error(tr('这条素材没有视频')), { status: 400 })
+  const settings = await desk.settings.read()
+  // 有视觉模型（如智谱 glm-4v-flash）或显式要求 semantic 时直接走完整视觉语义索引
+  if (body.semantic !== false && visionConfig(settings).ok) {
+    const { visualIndex } = await indexItemVisual(store, settings, itemId, { postId, force: body.force === true })
+    return { scenes: visualIndex.scenes, model: visualIndex.model }
+  }
   const dir = await mkdtemp(join(tmpdir(), 'desk-scene-'))
   try {
-    let local = ''
-    if (/^https?:/i.test(src)) {
-      const res = await fetch(src)
-      if (!res.ok) throw new Error(tr('下载素材失败（{status}）', { status: res.status }))
-      local = join(dir, 'scene.mp4')
-      await writeFile(local, Buffer.from(await res.arrayBuffer()))
-    } else if (src.startsWith('media-desk/files/')) {
-      local = join(store.filesDir, src.slice('media-desk/files/'.length))
-    }
-    if (!local) throw new Error(tr('这条素材没有可读的视频文件'))
-    const { starts } = await detectSceneCuts(local)
+    const local = await resolveLocalVideo(item, store.filesDir, dir)
+    const { ranges } = await detectSceneCuts(local)
     const short = String(itemId).replace(/[^\w-]/g, '').slice(-8)
     const scenes = []
-    for (const [index, t] of starts.entries()) {
-      const name = `scene_${short}_${index}.jpg`
-      const ok = await extractFrame(local, t, join(store.filesDir, name))
-      scenes.push({ t: Math.round(t * 10) / 10, thumb: ok ? `media-desk/files/${name}` : '', at: new Date().toISOString() })
+    for (const range of ranges) {
+      const name = `scene_${short}_${range.index}.jpg`
+      const ok = await extractFrame(local, range.mid, join(store.filesDir, name))
+      scenes.push({ index: range.index, t: range.start, start: range.start, end: range.end, mid: range.mid, thumb: ok ? `media-desk/files/${name}` : '', at: new Date().toISOString() })
     }
     await store.mutate(tr('切镜头'), (draft) => {
       const row = (draft.posts ?? []).find(entry => entry.id === postId)
@@ -720,9 +1074,16 @@ async function startVideoBuild(store, desk, postId) {
       job.stage = 'voice'
       job.detail = '合成配音'
       const voice = await voiceCutAudio(store, settings, postId)
-      const plan = post.videoPlan?.segments?.length
-        ? post.videoPlan
-        : buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks: voice.marks })
+      const latestState = await store.read()
+      const latestPost = (latestState.posts ?? []).find(row => row.id === postId) ?? post
+      // 总是用真实配音时间戳重新对齐一次镜头表，防止用旧的估算时间轴剪片
+      const plan = buildVideoPlan({
+        raw: latestPost.videoCard.raw,
+        draft: latestPost.draft ?? '',
+        items: latestState.items ?? [],
+        marks: voice.marks,
+        bindings: latestPost.videoRefs ?? {},
+      })
       client = new ChatCutClient()
       const onProgress = (patch) => {
         job.stage = patch.stage
@@ -732,13 +1093,13 @@ async function startVideoBuild(store, desk, postId) {
       }
       const result = await buildVideoChatCut({
         client,
-        post,
+        post: latestPost,
         plan,
         marks: voice.marks,
         voicePath: voice.path,
         filesDir: store.filesDir,
-        items: state.items ?? [],
-        picks: post.videoPicks ?? {},
+        items: latestState.items ?? [],
+        picks: latestPost.videoPicks ?? {},
         clipSettings: settings.clip ?? {},
         onProgress,
       })
@@ -1499,6 +1860,18 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, { src: `media-desk/files/${name}` })
     }
     case 'capture-url': return json(res, 200, await addFromUrl(ctx, store, desk, body))
+    case 'post/polish': return json(res, 200, await polishPost(ctx, store, body))
+    case 'video/card-gen': return json(res, 200, await generateVideoCard(ctx, store, desk, String(body.postId || '')))
+    case 'video/prepare': return json(res, 200, await startVideoPrepare(ctx, store, desk, body))
+    case 'video/prepare-job': {
+      const job = desk.prepareJobs.get(String(body.postId || ''))
+      return json(res, 200, { job: job ? { stage: job.stage, detail: job.detail, error: job.error ?? null, log: job.log ?? [], summary: job.summary ?? null } : null })
+    }
+    case 'video/index-item': {
+      const settings = await desk.settings.read()
+      const resData = await indexItemVisual(store, settings, String(body.itemId || ''), { postId: String(body.postId || ''), force: body.force === true })
+      return json(res, 200, resData)
+    }
     case 'video/plan': return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
     case 'video/bind': {
       const title = String(body.title || '').trim().slice(0, 60)
@@ -1515,17 +1888,33 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, await buildPostVideoPlan(store, desk, String(body.postId || '')))
     }
     case 'video/build': return json(res, 200, await startVideoBuild(store, desk, String(body.postId || '')))
-    case 'video/scenes': return json(res, 200, await videoScenes(store, body))
+    case 'video/scenes': return json(res, 200, await videoScenes(store, desk, body))
     case 'video/pick': {
       const shotKey = String(body.shotKey || '').slice(0, 60)
-      const seconds = Number(body.seconds)
+      const hasRich = body.pick && typeof body.pick === 'object'
+      const rawSec = hasRich ? body.pick.start : body.seconds
+      const seconds = rawSec === null || rawSec === undefined ? NaN : Number(rawSec)
       let picks = {}
       await store.mutate(tr('调整镜头起点'), (draft) => {
         const row = (draft.posts ?? []).find(entry => entry.id === String(body.postId || ''))
         if (!row) return draft
         const map = { ...(row.videoPicks ?? {}) }
-        if (Number.isFinite(seconds) && seconds >= 0) map[shotKey] = seconds
-        else delete map[shotKey]
+        if (hasRich && Number.isFinite(seconds) && seconds >= 0) {
+          map[shotKey] = {
+            start: seconds,
+            end: Number.isFinite(Number(body.pick.end)) ? Number(body.pick.end) : 0,
+            sceneIndex: Number.isInteger(Number(body.pick.sceneIndex)) ? Number(body.pick.sceneIndex) : -1,
+            keepAudio: Boolean(body.pick.keepAudio),
+            reason: String(body.pick.reason || '').slice(0, 80),
+          }
+        } else if (Number.isFinite(seconds) && seconds >= 0) {
+          const prev = map[shotKey]
+          map[shotKey] = prev && typeof prev === 'object'
+            ? { ...prev, start: seconds, ...(typeof body.keepAudio === 'boolean' ? { keepAudio: body.keepAudio } : {}) }
+            : (typeof body.keepAudio === 'boolean' ? { start: seconds, keepAudio: body.keepAudio } : seconds)
+        } else {
+          delete map[shotKey]
+        }
         row.videoPicks = map
         picks = map
         return draft
@@ -1651,13 +2040,19 @@ async function route(ctx, store, desk, req, res) {
         const action = String(body.action || '')
         if (action === 'add') {
           const name = String(body.name || '').trim().slice(0, 40)
-          if (name) draft.projects.push({ id: newId('pj'), name, note: String(body.note || '').trim().slice(0, 120), createdAt: new Date().toISOString() })
+          const persona = normalizePersona(body.persona)
+          if (name) draft.projects.push({ id: newId('pj'), name, note: String(body.note || '').trim().slice(0, 800), ...(persona ? { persona } : {}), createdAt: new Date().toISOString() })
         }
         if (action === 'update') {
           const project = draft.projects.find(row => row.id === String(body.id || ''))
           if (project) {
             if (typeof body.name === 'string' && body.name.trim()) project.name = body.name.trim().slice(0, 40)
-            if (typeof body.note === 'string') project.note = body.note.trim().slice(0, 120)
+            if (typeof body.note === 'string') project.note = body.note.trim().slice(0, 800)
+            if (body.persona !== undefined) {
+              const nextPersona = normalizePersona(body.persona)
+              if (nextPersona) project.persona = nextPersona
+              else delete project.persona
+            }
           }
         }
         if (action === 'remove') {
@@ -1857,8 +2252,8 @@ export default {
     const monid = createMonidRunner()
     const desk = {
       settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map(),
-      // 口播音频：常驻 worker（懒建）、后台补齐任务、最近的 worker 日志
-      voice: null, voiceJobs: new Map(), voiceLog: [], videoJobs: new Map(),
+      // 口播音频：常驻 worker（懒建）、后台补齐任务、最近的 worker 日志；以及自动配片/剪辑任务
+      voice: null, voiceJobs: new Map(), voiceLog: [], videoJobs: new Map(), prepareJobs: new Map(),
     }
     // 启动时恢复用户在工作台里选过的助手模型
     settings.read().then(saved => setAssistantModel(saved.assistant)).catch(() => {})

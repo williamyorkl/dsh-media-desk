@@ -10,6 +10,7 @@ import { DurationMeter } from './duration.jsx'
 import { t } from './i18n.js'
 import { createTipLinger, REF_LINGER_MS, TIP_LINGER_MS } from './tip.js'
 import { Icon } from './ui.jsx'
+import { PolishPanel } from './polish.jsx'
 import { VideoPanel } from './video.jsx'
 import { VoicePanel } from './voice.jsx'
 
@@ -52,6 +53,8 @@ export function PostView() {
   const [voiceOpen, setVoiceOpen] = React.useState(false)
   // 视频稿：右侧栏换成 ChatCut 的剪辑执行卡
   const [videoOpen, setVideoOpen] = React.useState(false)
+  // AI 审稿润色：右侧栏换成总编级 Review 面板
+  const [polishOpen, setPolishOpen] = React.useState(false)
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
   const [menuSource, setMenuSource] = React.useState(null)
@@ -553,10 +556,13 @@ export function PostView() {
             <span className={`md-post-save ${dirty ? 'is-dirty' : ''}`}>
               {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存 {time}', { time: new Date(savedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : ''}
             </span>
-            <button type="button" className={`md-btn is-small ${voiceOpen ? 'is-on' : ''}`} onClick={() => { setVideoOpen(false); setVoiceOpen(open => !open) }}>
+            <button type="button" className={`md-btn is-small ${polishOpen ? 'is-on' : ''}`} onClick={() => { setVoiceOpen(false); setVideoOpen(false); setPolishOpen(open => !open) }}>
+              <Icon name="spark" size={12} />{t('审稿润色')}
+            </button>
+            <button type="button" className={`md-btn is-small ${voiceOpen ? 'is-on' : ''}`} onClick={() => { setVideoOpen(false); setPolishOpen(false); setVoiceOpen(open => !open) }}>
               <Icon name="play" size={12} />{t('口播稿')}
             </button>
-            <button type="button" className={`md-btn is-small ${videoOpen ? 'is-on' : ''}`} onClick={() => { setVoiceOpen(false); setVideoOpen(open => !open) }}>
+            <button type="button" className={`md-btn is-small ${videoOpen ? 'is-on' : ''}`} onClick={() => { setVoiceOpen(false); setPolishOpen(false); setVideoOpen(open => !open) }}>
               <Icon name="film" size={12} />{t('视频稿')}
             </button>
             <button type="button" className="md-btn is-small" onClick={flush} disabled={saving}>{saving ? t('保存中…') : t('保存')}</button>
@@ -701,10 +707,34 @@ export function PostView() {
               </div>
             ) : null}
 
-            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''} ${videoOpen ? 'is-video' : ''}`}>
+            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''} ${videoOpen ? 'is-video' : ''} ${polishOpen ? 'is-polish' : ''}`}>
+              {polishOpen ? (
+                <PolishPanel
+                  key={post.id}
+                  post={post}
+                  project={project}
+                  hasDraft={Boolean(draft.trim())}
+                  onBeforeRun={async () => {
+                    clearTimeout(timer.current)
+                    await persist({ ...latest.current }).catch(() => {})
+                  }}
+                  onApply={async ({ title: nextTitle, draft: nextDraft }) => {
+                    clearTimeout(timer.current)
+                    const resolvedTitle = nextTitle || title
+                    setTitle(resolvedTitle)
+                    setDraft(nextDraft)
+                    setCites([])
+                    setAiMarks([])
+                    await persist({ title: resolvedTitle, draft: nextDraft, citations: [], aiMarks: [] })
+                    await loadDesk()
+                    toast(t('已采用润色稿！接下来可以点「视频稿 → 一键配片并索引」'))
+                  }}
+                  onGoVideo={() => { setPolishOpen(false); setVideoOpen(true) }}
+                />
+              ) : null}
               {voiceOpen ? <VoicePanel key={post.id} post={post} /> : null}
               {videoOpen ? <VideoPanel key={post.id} post={post} /> : null}
-              <div className="md-post-tabs" style={voiceOpen || videoOpen ? { display: 'none' } : undefined}>
+              <div className="md-post-tabs" style={voiceOpen || videoOpen || polishOpen ? { display: 'none' } : undefined}>
                 <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('参考')} <b>{ideaRefs.length}</b></button>
                 <button type="button" className={tab === 'footage' ? 'is-on' : ''} onClick={() => setTab('footage')}>{t('片源')} <b>{footageRefs.length}</b></button>
                 <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length + aiMarks.length}</b></button>

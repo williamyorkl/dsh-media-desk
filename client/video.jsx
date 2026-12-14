@@ -1,16 +1,16 @@
-// 视频稿：把 ChatCut 的剪辑执行卡（Chat Card）贴在这里，跟着帖子存。
-// 「解析」是纯本地拆卡：片段对到稿子的字符区间、按字数估时间、拆镜头、绑定素材。
-// 排时间轴、调 ChatCut 还在后面的步骤。
+// 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影素材、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
-import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoExport, videoJob, videoOpen, videoPick, videoScenes } from './desk.js'
+import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes } from './desk.js'
 import { t } from './i18n.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon } from './ui.jsx'
 
-/** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」这些写法。 */
+/** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」「[画面：…]」这些写法。 */
 export function countSegments(text) {
   const hits = String(text ?? '').match(/(?:^|\n)\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*\d+\s*[｜|]/g)
-  return hits ? hits.length : 0
+  if (hits?.length) return hits.length
+  const inline = String(text ?? '').match(/(?:^|\n)\s*[【[]\s*画面\s*[:：]/g)
+  return inline ? inline.length : 0
 }
 
 /** 毫秒 → 3:05。 */
@@ -20,18 +20,40 @@ export function clock(ms) {
   return `${Math.floor(second / 60)}:${String(second % 60).padStart(2, '0')}`
 }
 
+/** 从 pick（兼容数字秒数或结构化语义对象）提取起点秒数。 */
+function pickSec(pick) {
+  if (pick === null || pick === undefined) return undefined
+  if (typeof pick === 'object') {
+    const n = Number(pick.start ?? pick.t)
+    return Number.isFinite(n) ? n : undefined
+  }
+  const n = Number(pick)
+  return Number.isFinite(n) ? n : undefined
+}
+
 const PLACEHOLDER = `# 【剪辑卡】标题
 
-## 全局
-风格: 电影感认知解说
-画幅: 9:16
-节奏: 每 2-4 秒切一个景别
-BGM: 01-02=低沉大提琴 | 03-05=低频脉冲
+一、全局剪辑设定
+- 视频风格：电影感认知解说 / 深度口播
+- 画幅设置：9:16 竖屏（电影切片居中保留宽银幕电影感，上下留黑边）
+- 剪辑节奏：每 3-5 秒切一个景别
+- BGM 情绪曲线：
+  1. [片段 01-02]：低沉悬疑大提琴
+  2. [片段 03-04]：史诗交响高燃鼓点
 
 [片段 01｜开篇]
 - 口播：你有没有经历过这种瞬间？
-- 画面：使用《教父》素材——葬礼上泰西欧笑着走近迈克尔；念到“狠狠捅了你一刀”时，硬切迈克尔眼神变冷的特写，快闪 0.5 秒。
+- 画面：使用《教父_葬礼搭肩与眼神》——葬礼上泰西欧笑着走近迈克尔；念到“狠狠捅了你一刀”时，硬切迈克尔眼神变冷的特写，快闪 0.5 秒。
 - 字幕/音效：高亮【KPI】；切镜头处加 Boom。`
+
+const PREPARE_STAGE_LABEL = {
+  starting: '准备中',
+  card: '生成剪辑卡',
+  fetch: '搜片下载电影素材',
+  index: '视觉镜头语义索引',
+  match: '语义匹配镜头入点',
+  done: '配片与索引完成',
+}
 
 export function VideoPanel({ post }) {
   const [raw, setRaw] = React.useState(post.videoCard?.raw ?? '')
@@ -40,6 +62,8 @@ export function VideoPanel({ post }) {
   const [savedAt, setSavedAt] = React.useState(post.videoCard?.at ?? null)
   const [plan, setPlan] = React.useState(post.videoPlan ?? null)
   const [parsing, setParsing] = React.useState(false)
+  const [cardGenBusy, setCardGenBusy] = React.useState(false)
+  const [prepare, setPrepare] = React.useState(null)
   const [build, setBuild] = React.useState(null)
   const [picks, setPicks] = React.useState(post.videoPicks ?? {})
   const videos = useDesk(s => s.state?.items) ?? []
@@ -47,6 +71,16 @@ export function VideoPanel({ post }) {
   const [view, setView] = React.useState(post.videoPlan ? 'plan' : 'raw')
   const latest = React.useRef(raw)
   latest.current = raw
+
+  // 后台自动配片完成后，store 刷新会带回最新的 videoCard / videoPlan / videoPicks
+  React.useEffect(() => {
+    if (!dirty && post.videoCard?.raw !== undefined && post.videoCard?.raw !== raw) {
+      setRaw(post.videoCard?.raw ?? '')
+      setSavedAt(post.videoCard?.at ?? null)
+    }
+    if (post.videoPlan) setPlan(post.videoPlan)
+    if (post.videoPicks) setPicks(post.videoPicks)
+  }, [post.videoCard?.at, post.videoPlan?.at, post.videoPrepareAt])
 
   /** 保存原文；返回是否成功。 */
   const save = async () => {
@@ -78,6 +112,65 @@ export function VideoPanel({ post }) {
       toast(err.message, { error: true })
     } finally {
       setParsing(false)
+    }
+  }
+
+  /** 根据已确认的核心视频稿，用 AI 生成规范剪辑卡。 */
+  const genCard = async () => {
+    if (cardGenBusy) return
+    setCardGenBusy(true)
+    try {
+      const data = await videoCardGen(post.id)
+      if (data?.card) {
+        setRaw(data.card)
+        setDirty(false)
+        setSavedAt(new Date().toISOString())
+      }
+      if (data?.plan) {
+        setPlan(data.plan)
+        setView('plan')
+      }
+      await loadDesk().catch(() => {})
+      toast(t('剪辑卡已生成，可点「一键配片并索引」自动下载与视觉匹配'))
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setCardGenBusy(false)
+    }
+  }
+
+  /** 一键自动配片流水线：生成剪辑卡 → 搜片下载 → 视觉镜头语义索引 → 语义匹配精确入点。 */
+  const runPrepare = async (options = {}) => {
+    if (prepare && !['done', 'failed'].includes(prepare.stage)) return
+    if (dirty && !(await save())) return
+    setPrepare({ stage: 'starting', detail: '启动自动配片与视觉索引…', log: [] })
+    try {
+      await videoPrepare(post.id, options)
+    } catch (err) {
+      toast(err.message, { error: true })
+      setPrepare({ stage: 'failed', error: err.message })
+      return
+    }
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      let data = null
+      try {
+        data = await videoPrepareJob(post.id)
+      } catch {
+        continue
+      }
+      const job = data?.job ?? null
+      setPrepare(job ?? { stage: 'starting', detail: '处理中…' })
+      if (job && ['done', 'failed'].includes(job.stage)) {
+        await loadDesk().catch(() => {})
+        if (job.stage === 'done') {
+          setView('plan')
+          toast(job.detail || t('自动配片与视觉索引完成'))
+        } else {
+          toast(job.error || t('自动配片失败'), { error: true })
+        }
+        break
+      }
     }
   }
 
@@ -121,16 +214,16 @@ export function VideoPanel({ post }) {
     }
   }
 
-  /** 取一条素材的镜头起点（带缩略图）。 */
-  const loadScenes = async (itemId) => {
-    const data = await videoScenes(post.id, itemId)
+  /** 取一条素材的视觉镜头语义索引（带缩略图与画面描述）。 */
+  const loadScenes = async (itemId, { force = false } = {}) => {
+    const data = await videoScenes(post.id, itemId, { force })
     return data?.scenes ?? []
   }
 
-  /** 记下这一镜从素材的第几秒开始。 */
-  const pickScene = async (shotKey, seconds) => {
+  /** 记下这一镜从素材的第几秒开始（支持完整视觉对象或数字秒数）。 */
+  const pickScene = async (shotKey, secondsOrPick) => {
     try {
-      const data = await videoPick(post.id, shotKey, seconds)
+      const data = await videoPick(post.id, shotKey, secondsOrPick)
       setPicks(data?.picks ?? {})
     } catch (err) {
       toast(err.message, { error: true })
@@ -151,27 +244,60 @@ export function VideoPanel({ post }) {
   const segments = countSegments(raw)
   const chars = raw.trim().length
   const render = post.videoRender ?? null
-  const aligned = plan ? plan.segments.filter(segment => segment.start !== null).length : 0
+  const preparing = Boolean(prepare && !['done', 'failed'].includes(prepare.stage))
 
   return (
     <div className="md-video-panel">
       <header className="md-video-head">
         <b>{t('视频稿')}</b>
         <small>
-          {segments ? t('{n} 个片段', { n: segments }) : t('还没粘卡片')}
+          {segments ? t('{n} 个片段', { n: segments }) : t('待生成剪辑卡')}
           {chars ? ` · ${t('{n} 字', { n: chars })}` : ''}
         </small>
         <span className="md-grow" />
         <span className={`md-video-save ${dirty ? 'is-dirty' : ''}`}>
           {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存') : ''}
         </span>
+        <button
+          type="button"
+          className="md-btn is-small is-primary"
+          disabled={preparing || cardGenBusy || (!post.draft?.trim() && !raw.trim())}
+          title={t('基于确认好的视频稿：自动生成剪辑卡 → 检索下载缺失电影切片 → 多模态视觉语义索引 → 精准匹配每一镜入点')}
+          onClick={() => runPrepare({ regenerateCard: false })}
+        >
+          <Icon name="spark" size={12} />{preparing ? t('配片索引中…') : t('一键配片并索引')}
+        </button>
+        <button
+          type="button"
+          className="md-btn is-small"
+          disabled={cardGenBusy || preparing || !post.draft?.trim()}
+          title={t('按当前确认正文重新生成一份规范剪辑卡')}
+          onClick={genCard}
+        >
+          {cardGenBusy ? t('生成卡…') : t('重生剪辑卡')}
+        </button>
         <button type="button" className="md-btn is-small" disabled={!dirty || saving} onClick={save}>
           <Icon name="save" size={12} />{t('保存')}
         </button>
-        <button type="button" className="md-btn is-small is-primary" disabled={!raw.trim() || parsing} onClick={parse}>
-          <Icon name="spark" size={12} />{parsing ? t('解析中…') : plan ? t('重新解析') : t('解析')}
+        <button type="button" className="md-btn is-small" disabled={!raw.trim() || parsing} onClick={parse}>
+          {parsing ? t('解析中…') : t('解析')}
         </button>
       </header>
+
+      {prepare ? (
+        <div className={`md-video-build md-video-prepare ${prepare.stage === 'failed' ? 'is-error' : ''}`}>
+          {prepare.stage === 'failed' ? (
+            <b>{t('自动配片失败：{error}', { error: prepare.error || prepare.detail || '未知错误' })}</b>
+          ) : prepare.stage === 'done' ? (
+            <b>{prepare.detail || t('配片与视觉索引完成')}</b>
+          ) : (
+            <b>{t('{stage}：{detail}', { stage: PREPARE_STAGE_LABEL[prepare.stage] ?? prepare.stage, detail: prepare.detail || '' })}</b>
+          )}
+          {prepare.summary?.failedFetch?.length ? (
+            <small>{t('未自动找到 {n} 条：{names}', { n: prepare.summary.failedFetch.length, names: prepare.summary.failedFetch.map(f => `《${f.alias}》`).join('、') })}</small>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="md-video-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={view === 'raw'} className={view === 'raw' ? 'is-on' : ''} onClick={() => setView('raw')}>{t('原文')}</button>
@@ -198,6 +324,8 @@ export function VideoPanel({ post }) {
           onBuild={startBuild}
           onExport={reExport}
           onOpen={openProject}
+          onReindex={() => runPrepare({ regenerateCard: false, forceIndex: true })}
+          preparing={preparing}
           videos={videoItems}
           onBind={bind}
           picks={picks}
@@ -207,10 +335,7 @@ export function VideoPanel({ post }) {
       )}
 
       <footer className="md-video-foot">
-        <p>{t('先原样存着。解析成镜头表是本地做的；排时间轴、调 ChatCut 剪辑是下一步。')}</p>
-        <p className="md-video-tip">
-          {t('写法：片段按稿子的自然段分，每段的「口播」直接抄正文；画面用 @片名 | 画面描述 | 触发=念到“…” | 效果。')}
-        </p>
+        <p>{t('流程：左侧 Review 确认核心视频稿 → 点「一键配片并索引」自动搜片下载与视觉打标 → 点「在 ChatCut 里剪」出片。')}</p>
       </footer>
     </div>
   )
@@ -224,15 +349,16 @@ const STAGE_LABEL = {
   assets: '导入素材',
   shots: '排画面',
   captions: '上字幕',
-  music: '铺 BGM',
+  music: '铺分段 BGM 与音效',
   export: '导出成片',
   done: '完成',
 }
 
 /** 解析结果：左边成片、右边镜头表；点镜头表上的时间，成片跳到那儿。 */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, videos = [], onBind, picks = {}, onScenes, onPick }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
+  const [sceneLoading, setSceneLoading] = React.useState(false)
   const [now, setNow] = React.useState(-1)
   const [stuck, setStuck] = React.useState(false)
   const player = React.useRef(null)
@@ -264,29 +390,33 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
     if (!bad) wanted.current = -1
   }
 
-  /** 点「场景」：展开这一条素材的镜头缩略图；再点一次收起。 */
-  const toggleScenes = async (segment, shot) => {
+  /** 点「场景」：展开这一条素材的视觉镜头索引缩略图与画面描述；再点一次收起。 */
+  const toggleScenes = async (segment, shot, force = false) => {
     const key = `${segment.no}-${shot.index}`
-    if (sceneFor === key) {
+    if (!force && sceneFor === key) {
       setSceneFor(null)
       return
     }
     setSceneFor(key)
     const itemId = shot.materialItemId
-    if (!itemId || sceneCache[itemId]) return
+    if (!itemId || (!force && sceneCache[itemId])) return
+    setSceneLoading(true)
     try {
-      const scenes = await onScenes?.(itemId)
+      const scenes = await onScenes?.(itemId, { force })
       setSceneCache(current => ({ ...current, [itemId]: scenes ?? [] }))
     } catch {
       setSceneCache(current => ({ ...current, [itemId]: [] }))
+    } finally {
+      setSceneLoading(false)
     }
   }
+
   const aligned = plan.segments.filter(segment => segment.start !== null).length
   const missing = plan.refs.filter(ref => !ref.itemId)
-  // 解析比出片新：成片是按旧稿剪的，时间可能对不上，先提示一声
   const planAt = Date.parse(plan.at ?? '')
   const filmAt = Date.parse(render?.at ?? '')
   const staleFilm = film && Number.isFinite(planAt) && Number.isFinite(filmAt) && planAt > filmAt + 1000
+  const matchedShots = Object.keys(picks ?? {}).length
   return (
     <div className="md-video-plan">
       <div className="md-video-plan-head">
@@ -294,12 +424,18 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         <small className={aligned === plan.segments.length ? 'is-ok' : 'is-warn'}>
           {t('{a}/{b} 段对上稿子', { a: aligned, b: plan.segments.length })}
         </small>
+        {matchedShots ? <small className="is-ok">{t('已索引匹配 {n} 镜', { n: matchedShots })}</small> : null}
         {plan.timing === 'estimated' ? (
-          <small className="md-video-timing" title={t('还没合成配音，时间是按字数估的，跟成片会有偏差。')}>{t('时间按字数估')}</small>
+          <small className="md-video-timing" title={t('还没合成配音，时间是按字数估的，出片时会自动按真实配音对齐。')}>{t('时间按字数估')}</small>
         ) : null}
         <span className="md-grow" />
         {stale ? <button type="button" className="md-btn is-small" disabled={parsing} onClick={onParse}>{t('卡片改过了，重新解析')}</button> : null}
-        <button type="button" className="md-btn is-small is-primary" disabled={busy} onClick={onBuild}>
+        {onReindex ? (
+          <button type="button" className="md-btn is-small" disabled={busy || preparing} title={t('重新做视觉镜头语义索引并匹配')} onClick={onReindex}>
+            <Icon name="refresh" size={11} />{t('重算视觉匹配')}
+          </button>
+        ) : null}
+        <button type="button" className="md-btn is-small is-primary" disabled={busy || preparing} onClick={onBuild}>
           <Icon name="film" size={12} />{busy ? t('剪着…') : t('在 ChatCut 里剪')}
         </button>
       </div>
@@ -344,7 +480,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           ) : (
             <div className="md-video-stage-empty">
               <b>{t('成片还没出来')}</b>
-              <p>{t('点「在 ChatCut 里剪」出一版；成片会放在这里，点稿子上的时间就能跳过去对画面。')}</p>
+              <p>{t('先点上方「一键配片并索引」完成电影下载与视觉定位，再点「在 ChatCut 里剪」生成成片。')}</p>
             </div>
           )}
         </div>
@@ -392,7 +528,10 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                 <ul>
                   {segment.shots.map((shot, index) => {
                     const key = `${segment.no}-${shot.index}`
-                    const pick = picks[key]
+                    const rawPick = picks[key]
+                    const pick = pickSec(rawPick)
+                    const pickObj = rawPick && typeof rawPick === 'object' ? rawPick : null
+                    const keepAudio = Boolean(pickObj?.keepAudio ?? shot.keepAudio)
                     const open = sceneFor === key
                     const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
                     return (
@@ -409,8 +548,25 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                         <span>
                           {shot.material ? <em>《{shot.material}》</em> : null}
                           {shot.text}
+                          {pickObj?.reason ? <b className="md-shot-reason"> · {pickObj.reason}</b> : null}
                         </span>
                         {shot.effect ? <small>{shot.effect}</small> : null}
+                        {shot.materialItemId ? (
+                          <button
+                            type="button"
+                            className={`md-shot-audio ${keepAudio ? 'is-on' : ''}`}
+                            title={keepAudio ? t('本镜保留电影原声（点击关闭）') : t('点击开启本镜电影原声气口')}
+                            onClick={() => onPick?.(key, {
+                              start: pick ?? 0,
+                              end: pickObj?.end ?? 0,
+                              sceneIndex: pickObj?.sceneIndex ?? -1,
+                              keepAudio: !keepAudio,
+                              reason: pickObj?.reason ?? '',
+                            })}
+                          >
+                            {t('原声')}
+                          </button>
+                        ) : null}
                         {shot.materialItemId ? (
                           <button type="button" className={`md-shot-scene ${pick !== undefined ? 'is-on' : ''}`} onClick={() => toggleScenes(segment, shot)}>
                             {pick !== undefined ? t('从 {time} 起', { time: clock(pick * 1000) }) : t('场景')}
@@ -418,20 +574,35 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                         ) : null}
                         {open ? (
                           <div className="md-scene-strip">
-                            {!scenes ? <span className="md-scene-loading">{t('切镜头中…')}</span> : null}
-                            {scenes?.length ? scenes.map((scene, i) => (
-                              <button
-                                type="button"
-                                key={i}
-                                className={pick !== undefined && Math.abs(pick - scene.t) < 0.2 ? 'is-on' : ''}
-                                title={t('从 {time} 起', { time: clock(scene.t * 1000) })}
-                                onClick={() => onPick?.(key, scene.t)}
-                              >
-                                {scene.thumb ? <img src={scene.thumb} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
-                                <small>{clock(scene.t * 1000)}</small>
-                              </button>
-                            )) : null}
-                            {scenes?.length ? <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button> : null}
+                            {sceneLoading || !scenes ? <span className="md-scene-loading">{t('视觉索引加载中…')}</span> : null}
+                            {scenes?.length ? scenes.map((scene, i) => {
+                              const tSec = Number(scene.start ?? scene.t ?? 0)
+                              return (
+                                <button
+                                  type="button"
+                                  key={i}
+                                  className={pick !== undefined && Math.abs(pick - tSec) < 0.3 ? 'is-on' : ''}
+                                  title={[`${clock(tSec * 1000)}`, scene.shotType, scene.desc || scene.action, scene.dialogue ? `台词：${scene.dialogue}` : ''].filter(Boolean).join(' · ')}
+                                  onClick={() => onPick?.(key, {
+                                    start: tSec,
+                                    end: Number(scene.end ?? 0) || 0,
+                                    sceneIndex: Number.isInteger(scene.index) ? scene.index : i,
+                                    keepAudio,
+                                    reason: scene.desc || scene.action || '',
+                                  })}
+                                >
+                                  {scene.thumb ? <img src={mediaSrc(scene.thumb)} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
+                                  <small>{clock(tSec * 1000)}{scene.shotType ? ` ${scene.shotType}` : ''}</small>
+                                  {scene.desc ? <span className="md-scene-desc">{scene.desc}</span> : null}
+                                </button>
+                              )
+                            }) : null}
+                            {scenes?.length ? (
+                              <div className="md-scene-actions">
+                                <button type="button" className="md-scene-reset" onClick={() => toggleScenes(segment, shot, true)}>{t('重跑视觉索引')}</button>
+                                <button type="button" className="md-scene-reset" onClick={() => onPick?.(key, null)}>{t('从头')}</button>
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
                       </li>
@@ -448,7 +619,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
               <ul>{plan.warnings.slice(0, 8).map((text, index) => <li key={index}>{text}</li>)}</ul>
             </div>
           ) : null}
-          {missing.length ? <p className="md-video-hint">{t('缺的素材先去「素材」里收藏，标题带上片名（比如“教父”），解析就能自动绑上。')}</p> : null}
+          {missing.length ? <p className="md-video-hint">{t('缺的素材可直接点顶部「一键配片并索引」自动从 YouTube 检索下载并打视觉标签。')}</p> : null}
         </div>
       </div>
     </div>
