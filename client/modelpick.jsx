@@ -97,6 +97,7 @@ export function ModelPicker() {
     <Dialog title={t('模型')} onClose={close} width={540}>
       <div className="md-form">
         <div className="md-field">
+          <span>{t('助手模型')}</span>
           <div className="md-presets">
             <button type="button" disabled={busy} className={!override?.model ? 'is-on' : ''} onClick={() => pick('', '')}>
               {t('跟随默认')}{data?.default?.model ? `（${data.default.model}）` : ''}
@@ -157,7 +158,6 @@ export function ModelPicker() {
           <small>
             {draftHint}
           </small>
-          <small>{t('也可以在下面固定一个模型（含 DeepSeek），指定后优先于自动选择。')}</small>
         </div>
 
         {showLocalOptions ? (
@@ -205,6 +205,10 @@ export function ModelPicker() {
           </>
         ) : null}
 
+        <div className="md-field">
+          <span>{t('指定初稿模型（Harness）')}</span>
+          <small>{t('点下面任意模型固定；Gemini 和 DeepSeek 都可以，优先于上面的自动选择。')}</small>
+        </div>
         {draftProviders.map(p => (
           <div className="md-field" key={`draft-${p.provider}`}>
             <span>{p.name}</span>
