@@ -317,6 +317,9 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
 - 「同步产物」按钮补了反馈 toast；实际重新解析仍走 `video/plan`，所以先刷新页面再点一次，旧 plan 会被重建
 - 视觉资产的「预览」按钮：静帧/静图看大图，SVG/HTML 动效在 sandbox iframe 里播放，mp4 用 video；
   弹窗支持前后切换、Esc/点遮罩关闭、打开原文件；`test/ui/click-test.mjs` 覆盖静帧和动效两种弹窗
+- **iframe 黑屏坑**：动效 HTML 自己把 `?t=<秒数>` 当「定格渲染」参数，而桌面端媒体令牌正好也叫 `t`；
+  直接把 `mediaSrc()` 塞给 iframe 会变成第 0 秒定格（黑）。预览 iframe 改用 `mediaFrameSrc()` /
+  `mediaFrameUrl()` 把令牌挪到 `mt`，`media-token.js` 的媒体文件准入同时接受 `t` 或 `mt`
 - 单测：`test/video-card.test.js`（标签/分割线/段落级资产），`test/ag-visual-assets.test.js`（段落 key 同步）
 
 ## 初稿模型：Gemini 优先 + 最高思考档（2026-12-14）

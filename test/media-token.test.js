@@ -10,6 +10,8 @@ test('令牌放行自己文件名下的 GET/HEAD，别的都还得鉴权', () =>
   const { token, allows } = createMediaToken()
   assert.equal(allows(req(), url(`/media-desk/files/a.mp4?t=${token}`)), true)
   assert.equal(allows(req('HEAD'), url(`/media-desk/files/a.mp4?t=${token}`)), true)
+  // iframe 预览 HTML 动效用 mt 传令牌，避免和动效自己的 ?t=<秒数> 冲突
+  assert.equal(allows(req(), url(`/media-desk/files/motion.html?mt=${token}`)), true)
   // 令牌不对、没有令牌、别的接口、别的请求方法
   assert.equal(allows(req(), url('/media-desk/files/a.mp4?t=nope')), false)
   assert.equal(allows(req(), url('/media-desk/files/a.mp4')), false)

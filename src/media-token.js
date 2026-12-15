@@ -23,7 +23,8 @@ export function createMediaToken() {
     allows(req, url) {
       if (req?.method !== 'GET' && req?.method !== 'HEAD') return false
       if (!FILES.test(url?.pathname ?? '')) return false
-      const given = url.searchParams.get('t') ?? ''
+      // `t` 是普通媒体令牌；iframe 里的 HTML 动效自己把 ?t= 当动画时间，改用 mt
+      const given = url.searchParams.get('t') ?? url.searchParams.get('mt') ?? ''
       if (given.length !== token.length) return false
       try {
         return timingSafeEqual(Buffer.from(given), Buffer.from(token))

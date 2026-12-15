@@ -2,7 +2,7 @@
 import React from 'react'
 import { coverDataUrl } from './cover.js'
 import { lang, plural, setLanguagePreference, t } from './i18n.js'
-import { mediaUrl } from './media.js'
+import { mediaFrameUrl, mediaUrl } from './media.js'
 
 const BASE = 'media-desk/'
 
@@ -72,6 +72,12 @@ export async function loadDesk() {
 export function mediaSrc(file, version) {
   const protocol = typeof location === 'undefined' ? 'http:' : location.protocol
   return mediaUrl(file, snapshot.media, { protocol, version })
+}
+
+/** iframe 预览 HTML 动效用：令牌改挂 mt，避免把 ?t= 当成动画时间。 */
+export function mediaFrameSrc(file, version) {
+  const protocol = typeof location === 'undefined' ? 'http:' : location.protocol
+  return mediaFrameUrl(file, snapshot.media, { protocol, version })
 }
 
 export async function dispatchOps(ops, { label = t('操作'), undoable = true, silent = false } = {}) {

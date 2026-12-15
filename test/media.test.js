@@ -1,7 +1,7 @@
 // 桌面端页面（dsh-app://）里的媒体要换成宿主绝对地址 + 令牌，否则拖动/跳时间都不行。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mediaUrl } from '../client/media.js'
+import { mediaFrameUrl, mediaUrl } from '../client/media.js'
 
 const file = 'media-desk/files/cut_abc.mp4'
 const media = { base: 'http://127.0.0.1:61297/media-desk/files/', token: 'abc123' }
@@ -26,4 +26,15 @@ test('mediaUrl：桌面端没拿到令牌时退回相对地址，不把外链和
   assert.equal(mediaUrl('https://cdn.example.com/a.mp4', media, { protocol: 'dsh-app:' }), 'https://cdn.example.com/a.mp4')
   assert.equal(mediaUrl('data:image/png;base64,AAA', media, { protocol: 'dsh-app:', version: 'v1' }), 'data:image/png;base64,AAA')
   assert.equal(mediaUrl('', media), '')
+})
+
+test('mediaFrameUrl：桌面端把令牌挪到 mt，避免 HTML 动效把 t 当成动画时间', () => {
+  assert.equal(
+    mediaFrameUrl('media-desk/files/seg.html', media, { protocol: 'dsh-app:', version: 'v1' }),
+    'http://127.0.0.1:61297/media-desk/files/seg.html?v=v1&mt=abc123',
+  )
+  // 浏览器/相对地址没有令牌，保持原样
+  assert.equal(mediaFrameUrl('media-desk/files/seg.html', media, { protocol: 'http:', version: 'v1' }), 'media-desk/files/seg.html?v=v1')
+  // 外链不带令牌
+  assert.equal(mediaFrameUrl('https://cdn.example.com/a.html', media, { protocol: 'dsh-app:' }), 'https://cdn.example.com/a.html')
 })
