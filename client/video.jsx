@@ -3,7 +3,7 @@ import React from 'react'
 import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
 import { t } from './i18n.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
-import { Icon } from './ui.jsx'
+import { Icon, IconButton } from './ui.jsx'
 
 /** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」「[画面：…]」这些写法。 */
 export function countSegments(text) {
@@ -18,6 +18,88 @@ export function clock(ms) {
   const total = Math.max(0, Math.round(Number(ms) || 0))
   const second = Math.round(total / 1000)
   return `${Math.floor(second / 60)}:${String(second % 60).padStart(2, '0')}`
+}
+
+function assetPreviewMode(asset) {
+  const file = String(asset?.file ?? '').toLowerCase()
+  if (/\.(html?|jsx|tsx)$/.test(file)) return 'frame'
+  if (/\.(mp4|webm|mov|m4v)$/.test(file)) return 'video'
+  return 'image'
+}
+
+/** 整段或单镜视觉资产的预览弹窗：图片看大图，HTML 动效直接用 iframe 播。 */
+function VisualPreview({ rows, index, onIndex, onClose }) {
+  const current = rows[index]
+  React.useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+        return
+      }
+      if (event.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
+      if (event.key === 'ArrowRight' && index < rows.length - 1) onIndex(index + 1)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [index, rows.length, onIndex, onClose])
+  if (!current) return null
+  const { asset, segment, shot } = current
+  const src = mediaSrc(asset.file, asset.at)
+  const mode = assetPreviewMode(asset)
+  const ratio = asset.width && asset.height ? `${asset.width} / ${asset.height}` : '9 / 16'
+  const typeText = mode === 'frame' ? t('SVG 动效') : mode === 'video' ? t('视频') : t('静帧')
+  const segmentText = t('片段 {no}｜{title}', { no: segment.no, title: segment.title })
+  return (
+    <div
+      className="md-vasset-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('视觉资产预览')}
+      onClick={event => { if (event.target === event.currentTarget) onClose() }}
+    >
+      <div className="md-vasset-card">
+        <div className="md-vasset-head">
+          <div>
+            <b>{segmentText}</b>
+            <small>{shot.segmentWide ? t('整段视觉') : t('第 {n} 镜', { n: (shot.index ?? 0) + 1 })} · {typeText}</small>
+          </div>
+          <IconButton icon="close" label={t('关闭')} onClick={onClose} />
+        </div>
+        <div className="md-vasset-stage">
+          {mode === 'frame' ? (
+            <iframe
+              key={src}
+              className="md-vasset-frame"
+              style={{ aspectRatio: ratio }}
+              src={src}
+              title={segmentText}
+              sandbox="allow-scripts"
+            />
+          ) : null}
+          {mode === 'video' ? <video key={src} src={src} controls autoPlay loop playsInline /> : null}
+          {mode === 'image' ? <img key={src} src={src} alt={asset.prompt || segmentText} /> : null}
+        </div>
+        <div className="md-vasset-foot">
+          <div className="md-vasset-info">
+            <b>{asset.prompt || segment.title}</b>
+            <small>{[asset.model, asset.source, asset.file].filter(Boolean).join(' · ')}</small>
+          </div>
+          <div className="md-vasset-acts">
+            {rows.length > 1 ? (
+              <>
+                <IconButton icon="chevL" label={t('上一张')} disabled={index === 0} onClick={() => onIndex(index - 1)} />
+                <span className="md-vasset-count">{index + 1} / {rows.length}</span>
+                <IconButton icon="chevR" label={t('下一张')} disabled={index === rows.length - 1} onClick={() => onIndex(index + 1)} />
+              </>
+            ) : null}
+            <a className="md-pill" href={src} target="_blank" rel="noreferrer">{t('打开原文件')}</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /** 从 pick（兼容数字秒数或结构化语义对象）提取起点秒数。 */
@@ -444,12 +526,22 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
   const [now, setNow] = React.useState(-1)
   const [stuck, setStuck] = React.useState(false)
   const [segDraft, setSegDraft] = React.useState({})
+  const [previewAt, setPreviewAt] = React.useState(null)
   const player = React.useRef(null)
   const wanted = React.useRef(-1)
   const film = Boolean(render?.file)
   const busy = Boolean(build && !['done', 'failed'].includes(build.stage))
   // 播放头在哪一段、哪一镜：亮起来，review 时一眼知道成片走到稿子哪儿了
   const where = film ? locate(plan.segments, now) : { seg: -1, shot: -1 }
+  const previewRows = React.useMemo(() => plan.segments.flatMap(segment => (
+    (segment.shots ?? [])
+      .filter(shot => shot.visualAsset?.file)
+      .map(shot => ({ segment, shot, asset: shot.visualAsset }))
+  )), [plan])
+  const openPreview = (segment, shot) => {
+    const at = previewRows.findIndex(row => row.segment.visualKey === segment.visualKey && row.shot.index === shot.index)
+    if (at >= 0) setPreviewAt(at)
+  }
 
   /** 点时间节点：成片跳到那儿（顺带播起来）；还没成片就只记下位置。 */
   const jump = (ms) => {
@@ -674,6 +766,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                       const pickObj = rawPick && typeof rawPick === 'object' ? rawPick : null
                       const keepAudio = Boolean(pickObj?.keepAudio ?? shot.keepAudio)
                       const vAsset = shot.visualAsset ?? null
+                      const isImageAsset = /\.(png|jpe?g|webp|gif|svg)$/i.test(vAsset?.file ?? '')
                       const isVisual = shot.kind === 'image' || shot.kind === 'motion'
                       const open = sceneFor === key
                       const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
@@ -715,12 +808,22 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                           {shot.kind === 'clip' && !shot.material ? <span className="md-shot-note">{t('缺片名')}</span> : null}
                           {vAsset?.file ? (
                             <span className="md-shot-vasset">
-                              {/\.(png|jpe?g|webp|gif|svg)$/i.test(vAsset.file) ? (
-                                <img src={mediaSrc(vAsset.file, vAsset.at)} alt="" />
-                              ) : null}
-                              <small>{vAsset.model || vAsset.source || (vAsset.kind === 'motion' ? 'SVG 动效' : '已生成')}</small>
+                              <button
+                                type="button"
+                                className="md-vasset-open"
+                                title={[t('预览视觉资产'), vAsset.model].filter(Boolean).join(' · ')}
+                                aria-label={t('预览视觉资产')}
+                                onClick={() => openPreview(segment, shot)}
+                              >
+                                {isImageAsset ? (
+                                  <img src={mediaSrc(vAsset.file, vAsset.at)} alt="" />
+                                ) : (
+                                  <Icon name="play" size={11} />
+                                )}
+                                <small>{t('预览')}</small>
+                              </button>
                               {onClearVisual ? (
-                                <button type="button" aria-label={t('移除视觉资产')} onClick={() => onClearVisual(segKey, index)}>×</button>
+                                <button type="button" className="md-vasset-remove" aria-label={t('移除视觉资产')} onClick={() => onClearVisual(segKey, index)}>×</button>
                               ) : null}
                             </span>
                           ) : isVisual ? (
@@ -821,6 +924,14 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           {missing.length ? <p className="md-video-hint">{t('缺的素材可直接点顶部「一键配片并索引」自动从 YouTube 检索下载并打视觉标签。')}</p> : null}
         </div>
       </div>
+      {previewAt !== null && previewRows[previewAt] ? (
+        <VisualPreview
+          rows={previewRows}
+          index={previewAt}
+          onIndex={setPreviewAt}
+          onClose={() => setPreviewAt(null)}
+        />
+      ) : null}
     </div>
   )
 }

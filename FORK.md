@@ -315,6 +315,8 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
   synth 成一镜（`segmentWide: true`）盖住整段，UI 标「整段视觉」并显示缩略图/资产徽标；
   清掉这份资产后自动回到原卡片的分镜；`groupSegments` 与任务包也识别整段资产，不再重复算待生成
 - 「同步产物」按钮补了反馈 toast；实际重新解析仍走 `video/plan`，所以先刷新页面再点一次，旧 plan 会被重建
+- 视觉资产的「预览」按钮：静帧/静图看大图，SVG/HTML 动效在 sandbox iframe 里播放，mp4 用 video；
+  弹窗支持前后切换、Esc/点遮罩关闭、打开原文件；`test/ui/click-test.mjs` 覆盖静帧和动效两种弹窗
 - 单测：`test/video-card.test.js`（标签/分割线/段落级资产），`test/ag-visual-assets.test.js`（段落 key 同步）
 
 ## 初稿模型：Gemini 优先 + 最高思考档（2026-12-14）

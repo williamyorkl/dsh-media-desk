@@ -1619,8 +1619,28 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-shot-vasset { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 3px; border-radius: 6px; background: color-mix(in srgb, #2fa36c 12%, transparent); border: .5px solid color-mix(in srgb, #2fa36c 30%, transparent); }
 .md-shot-vasset img { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; display: block; }
 .md-shot-vasset small { font-size: 10px !important; color: #2fa36c !important; }
-.md-shot-vasset button { border: 0; background: none; color: var(--ink3); font-size: 12px; line-height: 1; padding: 0 2px; cursor: pointer; }
-.md-shot-vasset button:hover { color: #d9534f; }
+.md-shot-vasset .md-vasset-open { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: #2fa36c; font: inherit; line-height: 1; padding: 0; cursor: pointer; }
+.md-shot-vasset .md-vasset-open:hover { color: #1f7a4f; }
+.md-shot-vasset .md-vasset-open:hover small { text-decoration: underline; }
+.md-shot-vasset .md-vasset-remove { border: 0; background: none; color: var(--ink3); font-size: 12px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.md-shot-vasset .md-vasset-remove:hover { color: #d9534f; }
+
+/* 视觉资产预览弹窗：静帧看大图，SVG/HTML 动效在 iframe 里直接播 */
+.md-vasset-modal { position: fixed; inset: 0; z-index: 85; display: flex; align-items: center; justify-content: center; padding: 3vh 3vw; background: color-mix(in srgb, #000 64%, transparent); backdrop-filter: blur(16px) saturate(140%); animation: md-fade .18s both; }
+.md-vasset-card { display: flex; flex-direction: column; width: min(900px, 94vw); height: min(88vh, 900px); max-width: 100%; max-height: 100%; overflow: hidden; border-radius: var(--r-panel); background: var(--card); border: .5px solid var(--line-strong); box-shadow: var(--dsw-elevation-prominent); }
+.md-vasset-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-bottom: .5px solid var(--line); }
+.md-vasset-head > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.md-vasset-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.md-vasset-head small { color: var(--ink3); font-size: 11px; }
+.md-vasset-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 14px; overflow: hidden; background: #08090d; }
+.md-vasset-stage img, .md-vasset-stage video { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; background: #000; }
+.md-vasset-frame { display: block; height: 100%; max-width: 100%; border: 0; border-radius: 10px; background: #090b10; }
+.md-vasset-foot { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px 10px 16px; border-top: .5px solid var(--line); }
+.md-vasset-info { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.md-vasset-info b { font-size: 12px; font-weight: 500; color: var(--ink); line-height: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.md-vasset-info small { color: var(--ink3); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-vasset-acts { display: flex; align-items: center; gap: 4px; flex: none; }
+.md-vasset-count { color: var(--ink3); font-size: 11px; font-variant-numeric: tabular-nums; padding: 0 2px; }
 
 /* 段落级视觉卡：一段一张卡，段内每一镜选「电影 / 生图 / 动效」 */
 .md-shot-list > li > header { flex-wrap: wrap; }
