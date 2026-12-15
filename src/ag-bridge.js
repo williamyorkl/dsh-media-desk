@@ -4,6 +4,7 @@
 //    无需重启 DeepSeek Harness、无 SQLite 锁冲突，刷新页面或出片时立刻生效。
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { projectOf } from './persona.js'
 import { canvasOf } from './video-build.js'
 import { buildVideoPlan } from './video-card.js'
@@ -196,7 +197,7 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
     ? '并必须回传 captionSpec（字幕样式、位置、视觉安全区），这是成片审美的一部分。格式见 SKILL.md 的电影/动效之后的「captionSpec」小节，用 desk_bridge.py caption 写入。'
     : ''
   const reviewRule = review
-    ? `本轮是成片审片返工，不是补缺：先读 reviewFeedback.notes 和 reviewFrames 里的成片样张（共 ${reviewFrames.length} 张，每段多个时间点，用 read_file 逐张看），不要把 visualNeeds.ready=true 当成不需要改。按反馈重做有问题的图片/动效；电影段如果没被点名就保留。每段要一屏一主体、9:16 不塞多列观点、动效必须持续运动到段落结束、素材避开 captionSpec.safeArea。`
+    ? `本轮是成片审片返工，不是补缺：先读 reviewFeedback.notes 和 reviewFrames 里的成片样张（共 ${reviewFrames.length} 张，每段多个时间点，用 read_file 逐张看），不要把 visualNeeds.ready=true 当成不需要改。按反馈重做有问题的图片/动效；电影段如果没被点名就保留。每段要一屏一主体、9:16 不塞多列观点、动效必须持续运动到段落结束、素材避开 captionSpec.safeArea。完成后用 desk_bridge.py reply --post ${post?.id || ''} --notes "..." 把修改说明写回 manifest（哪些段替换、每段改了什么、captionSpec 为何这样定、哪些保留），工作台会一键导入并显示。`
     : ''
   const filmDirective = review
     ? '电影/影视裁定沿用 existingFilmSpecs，除非审片反馈点名电影段；不要无端改判或重做电影。'
@@ -271,6 +272,14 @@ export async function readPendingAgManifests(root, state) {
       if (updatedAt && post.agSyncAt && Date.parse(updatedAt) <= Date.parse(post.agSyncAt)) continue
       const filmSpecs = normalizeFilmSpecs(data?.filmSpecs, [])
       const captionSpec = normalizeCaptionSpec(data?.captionSpec)
+      const rawReply = data?.reviewReply
+      const replyNotes = typeof rawReply === 'string'
+        ? rawReply.trim()
+        : String(rawReply?.notes ?? rawReply?.text ?? '').trim()
+      const replyAt = rawReply && typeof rawReply === 'object' ? rawReply.at : ''
+      const reviewReply = replyNotes
+        ? { notes: replyNotes.slice(0, 4000), at: String(replyAt || updatedAt || new Date().toISOString()) }
+        : null
       const assets = {}
       for (const [k, v] of Object.entries(data?.visualAssets ?? {})) {
         const norm = normalizeVisualAsset(v)
@@ -303,8 +312,8 @@ export async function readPendingAgManifests(root, state) {
       }
       const picks = data?.videoPicks && typeof data.videoPicks === 'object' ? data.videoPicks : {}
       const visualIndexes = data?.visualIndexes && typeof data.visualIndexes === 'object' ? data.visualIndexes : {}
-      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length && !filmSpecs.length && !captionSpec) continue
-      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes, filmSpecs, captionSpec })
+      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length && !filmSpecs.length && !captionSpec && !reviewReply) continue
+      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes, filmSpecs, captionSpec, reviewReply })
     } catch {}
   }
   return { changed: patches.length > 0, patches }
@@ -319,6 +328,11 @@ export function applyAgPatches(draftState, patches) {
     }
     const post = (draftState.posts ?? []).find(row => row.id === patch.postId)
     if (!post) continue
+    const visualStateBefore = {
+      visualAssets: post.visualAssets,
+      segmentVisuals: post.segmentVisuals,
+      filmSpecs: post.filmSpecs,
+    }
     if (Array.isArray(patch.filmSpecs) && patch.filmSpecs.length) {
       // 视觉导演可以原段改判（换版本、换桥段或换 alias）。同一段同一时间只能有一个决定，
       // 否则后续搜片/排镜头会同时保留新旧两个 filmSpec，旧决定还可能先匹配到这一段。
@@ -347,13 +361,17 @@ export function applyAgPatches(draftState, patches) {
     if (patch.captionSpec) {
       post.captionSpec = patch.captionSpec
     }
-    // 只有在视觉资产/电影裁定真的变了时才重排镜头；captionSpec、选点或索引更新不应该把
-    // 按真实配音排好的 plan 重建成“按字数估算”，否则界面会误报“成片是改稿前剪的”。
-    const visualsChanged = Boolean(
-      Object.keys(patch.assets ?? {}).length
-      || Object.keys(patch.segmentVisuals ?? {}).length
-      || (patch.filmSpecs ?? []).length,
-    )
+    if (patch.reviewReply) {
+      // Antigravity 这轮到底改了什么，跟着审片反馈一起落库；用户重新保存审片意见时会换掉整张
+      // videoReview，旧回执自然清除，避免下一轮把上一轮的修改说明误当成新回复。
+      post.videoReview = { ...(post.videoReview ?? {}), reply: patch.reviewReply }
+    }
+    // 只有在视觉资产/电影裁定真的变了时才重排镜头；captionSpec、审片回执、选点或索引更新
+    // 不应该把按真实配音排好的 plan 重建成“按字数估算”，否则界面会误报“成片是改稿前剪的”。
+    // manifest 每次都会带上全部 visualAssets，必须比较前后内容，而不是看 patch 里有没有。
+    const visualsChanged = !isDeepStrictEqual(visualStateBefore.visualAssets, post.visualAssets)
+      || !isDeepStrictEqual(visualStateBefore.segmentVisuals, post.segmentVisuals)
+      || !isDeepStrictEqual(visualStateBefore.filmSpecs, post.filmSpecs)
     if (visualsChanged && post.videoCard?.raw) {
       post.videoPlan = buildVideoPlan({
         raw: post.videoCard.raw,

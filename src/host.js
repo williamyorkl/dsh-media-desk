@@ -24,7 +24,7 @@ import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDra
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
 import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
-import { buildVideoPlan } from './video-card.js'
+import { buildVideoPlan, sameVideoPlan } from './video-card.js'
 import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
 import { agyBinary, agyDraft, agyModels, agySignedIn, resetAgyStatusCache } from './agy.js'
@@ -1716,6 +1716,9 @@ async function buildPostVideoPlan(store, desk, postId) {
     if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
   } catch {}
   const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {}, filmSpecs: post.filmSpecs ?? [] })
+  // 内容没变就保留原计划及其生成时间：同步修改说明、只回传 captionSpec 或重复点“解析”
+  // 都不该把基于旧时间表的成片误标成改稿前剪的。真正改了画面/配音时计划内容会不同，正常刷新。
+  if (sameVideoPlan(plan, post.videoPlan)) return { plan: post.videoPlan, state }
   const next = await store.mutate(tr('解析视频稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (row) row.videoPlan = plan

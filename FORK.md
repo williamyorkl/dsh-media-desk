@@ -462,3 +462,11 @@ Antigravity 视觉导演会话读取 `reviewFrames` 并用 `read_file` 看完，
 顺带修掉实测暴露的一个同期 bug：`applyAgPatches` 以前只要 manifest 更新就重建 `videoPlan`，哪怕只改了 captionSpec，也会把按真实配音排好的时间轴打回“字数估算”，界面误报“成片是改稿前剪的”。现在只有视觉资产或电影裁定变化才重排，并把 `voiceMarks(post.voiceScript)` 带进重排；单测覆盖。`npm test` **420** 项全绿。
 
 目标帖最终成片在 ChatCut 自动项目 `70cd396e-1a08-4f60-ba4b-cc7589c5d0de`，工作台 `videoRender` 指向它；导出文件复制在 `media-desk/files/cut_wlpi33xg.mp4`。
+
+### 审片回执：Antigravity 修改说明也能一键导回（2026-12-15 晚续）
+
+审片返工完成后，Antigravity 现在用 `desk_bridge.py reply --post <postId> --notes "..."` 把修改说明写进 manifest 的 `reviewReply`（哪些段替换、每段改了什么、captionSpec 怎么定、哪些保留）。`readPendingAgManifests` / `applyAgPatches` 会把它同步进 `post.videoReview.reply`；审片区新增「Antigravity 修改说明」区块，并在发出审片后出现「导入 Antigravity 修改」按钮——点它走既有 `loadDesk + parse`，一次把视觉资产、captionSpec 和文字说明都导回工作台。Antigravity Skill 的审片返工步骤已把 `reply` 写成必做项。
+
+同时修掉一审片回执就会复发的误报：manifest 每次都会带全量 `visualAssets`，以前 `applyAgPatches` 看到资产对象非空就重排 `videoPlan`，导致只回传修改说明/captionSpec 也会把配音时间表重建、界面误报「改稿前剪的」。现在比较同步前后的视觉状态，只有资产/段落视觉/电影裁定真的变了才重排；`buildPostVideoPlan` 也用 `sameVideoPlan`（只看内容不看 `at`），重复解析不会刷新计划时间。`npm test` **422** 项全绿。
+
+本次实际回写：Antigravity 的修改说明已把最终有效的 captionSpec（weight 600、`#0A0C12` 描边、top 1540、safe 1440–1740）和 5 段动效、第 6 段书桌图更新写清；目标帖 `videoReview.reply` 已落库。

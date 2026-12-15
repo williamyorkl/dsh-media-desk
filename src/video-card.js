@@ -5,6 +5,7 @@
 // 时间只是估算（按字数 ÷ 语速），等口播音频生成后换成真实时长（marks）。
 import { SPEAK_RATE, spokenLength } from './duration.js'
 import { assetFor, recordFor, segmentKey, segmentPrompt, slotKey, withKindOverrides } from './segment-visual.js'
+import { isDeepStrictEqual } from 'node:util'
 
 /** 卡片里的分隔写法：全角竖线、半角竖线都认。 */
 const SEGMENT_HEAD = /^\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*(\d+)\s*[｜|]\s*([^】\]]*?)\s*[】\]]?\s*$/
@@ -785,4 +786,14 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
 /** 片段号补零：1 → 01。 */
 function pad(n) {
   return String(n).padStart(2, '0')
+}
+
+/** 只有计划生成时间不同就算同一份计划；反复解析/同步不应让干净的成片变成“改稿前剪的”。 */
+export function sameVideoPlan(a, b) {
+  if (!a || !b) return false
+  const content = (plan) => {
+    const { at, ...rest } = plan
+    return rest
+  }
+  return isDeepStrictEqual(content(a), content(b))
 }
