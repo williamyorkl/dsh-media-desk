@@ -408,8 +408,8 @@ export function PostView() {
         copied = true
       } catch {}
       toast(copied
-        ? t('已写入 {path}，Prompt 已复制；到 Antigravity 粘贴即可', { path: result.promptPath })
-        : t('已写入 {path}，打开 Prompt 文件复制即可', { path: result.promptPath }))
+        ? t('已写入 {path}，Prompt 已复制；到 Antigravity 粘贴，生成后点「导入 AntiGravity 成果」', { path: result.promptPath })
+        : t('已写入 {path}，打开 Prompt 文件复制；生成后点「导入 AntiGravity 成果」', { path: result.promptPath }))
     } catch (err) {
       toast(err.message, { error: true })
     } finally {
@@ -417,14 +417,10 @@ export function PostView() {
     }
   }
 
-  // 打开导入面板：先把这篇帖子导出目录里的 Markdown 列出来
-  const toggleImport = async () => {
-    if (importOpen) {
-      setImportOpen(false)
-      return
-    }
+  // 自动导入没找到成果时，才把手动选择作为兜底展开
+  const openImportFallback = async (message) => {
+    setImportError(message || '')
     setImportOpen(true)
-    setImportError('')
     setImportPicked(null)
     setImportFiles([])
     setImportLoading(true)
@@ -433,7 +429,7 @@ export function PostView() {
       setImportFiles(Array.isArray(data.files) ? data.files : [])
       setImportDir(data.dir ?? '')
     } catch (err) {
-      setImportError(err.message)
+      if (!message) setImportError(err.message)
     } finally {
       setImportLoading(false)
     }
@@ -456,6 +452,54 @@ export function PostView() {
     }
   }
 
+  const finishImport = async (result, auto = false) => {
+    const applied = result?.applied ?? {}
+    if (applied.draft) {
+      setTitle(result.post?.title ?? result.title ?? '')
+      setDraft(result.post?.draft ?? result.draft ?? '')
+      setCites(result.post?.citations ?? [])
+      setAiMarks(result.post?.aiMarks ?? [])
+    }
+    setDirty(false)
+    setSavedAt(result.post?.updatedAt ?? new Date().toISOString())
+    await loadDesk()
+    if (applied.storyboard) {
+      setVideoOpen(true)
+      setVoiceOpen(false)
+      setPolishOpen(false)
+      setImportOpen(false)
+      setImportPicked(null)
+    }
+    if (applied.draft && applied.storyboard) toast(t(auto ? '已自动导入视频稿和分镜稿' : '视频稿和分镜稿已导入'))
+    else if (applied.draft) toast(t(auto ? '已自动导入视频稿，正文和标题已更新' : '视频稿已导入，正文和标题已更新'))
+    else if (applied.storyboard) toast(t(auto ? '已自动导入口播分镜稿' : '分镜稿已导入「视频稿」面板'))
+    else toast(t('没有可导入的内容'), { error: true })
+    if (result?.warnings?.length) toast(result.warnings.join(' '), { error: true })
+  }
+
+  // 点一下自动读完导出目录：按指引文件识别视频稿和口播稿（分镜稿），不用选文件
+  const runAutoImport = async () => {
+    if (importBusy) return
+    setImportBusy('auto')
+    setImportError('')
+    setImportOpen(false)
+    setImportPicked(null)
+    clearTimeout(timer.current)
+    try {
+      // 有没落库的正文改动先存下；自动导入只导到口播稿时，不能把这部分丢掉
+      if (dirty) {
+        await postUpdate(post.id, { ...latest.current }).catch(() => {})
+        setDirty(false)
+      }
+      const result = await draftImport(post.id, { target: 'auto' })
+      await finishImport(result, true)
+    } catch (err) {
+      await openImportFallback(err.message)
+    } finally {
+      setImportBusy('')
+    }
+  }
+
   const runImport = async (target, source) => {
     if (!source || importBusy) return
     const key = `${target}:${source.path || source.name}`
@@ -473,28 +517,7 @@ export function PostView() {
         ? { target, text: source.text, filename: source.name }
         : { target, path: source.path }
       const result = await draftImport(post.id, payload)
-      const applied = result?.applied ?? {}
-      if (applied.draft) {
-        setTitle(result.post?.title ?? result.title ?? '')
-        setDraft(result.post?.draft ?? result.draft ?? '')
-        setCites(result.post?.citations ?? [])
-        setAiMarks(result.post?.aiMarks ?? [])
-      }
-      setDirty(false)
-      setSavedAt(result.post?.updatedAt ?? new Date().toISOString())
-      await loadDesk()
-      if (applied.storyboard) {
-        setVideoOpen(true)
-        setVoiceOpen(false)
-        setPolishOpen(false)
-        setImportOpen(false)
-        setImportPicked(null)
-      }
-      if (applied.draft && applied.storyboard) toast(t('视频稿和分镜稿已导入'))
-      else if (applied.draft) toast(t('视频稿已导入，正文和标题已更新'))
-      else if (applied.storyboard) toast(t('分镜稿已导入「视频稿」面板'))
-      else toast(t('没有可导入的内容'), { error: true })
-      if (result?.warnings?.length) toast(result.warnings.join(' '), { error: true })
+      await finishImport(result, false)
     } catch (err) {
       setImportError(err.message)
     } finally {
@@ -896,18 +919,18 @@ export function PostView() {
                     <button type="button" className="md-btn is-small" disabled={!ideaRefs.length || handoffBusy} title={t('把材料背景和写稿要求写进这篇的文件夹，并复制 Prompt；到本机 Antigravity 粘贴即可。')} onClick={runHandoff}>
                       {handoffBusy ? t('打包中…') : t('导出给 Antigravity')}
                     </button>
-                    <button type="button" className={`md-btn is-small ${importOpen ? 'is-on' : ''}`} title={t('把 Antigravity 写出来的 Markdown 导入回来：视频稿进正文，分镜稿进「视频稿」面板。')} onClick={toggleImport}>
-                      {importOpen ? t('收起导入') : t('导入 AntiGravity 成果')}
+                    <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} title={t('按导出目录里的指引文件自动识别：视频稿进正文，口播稿（分镜稿）进「视频稿」面板，无需选择文件。')} onClick={runAutoImport}>
+                      {importBusy === 'auto' ? t('自动导入中…') : t('导入 AntiGravity 成果')}
                     </button>
                     {importOpen ? (
                       <div className="md-ag-import">
                         <div className="md-ag-import-head">
-                          <b>{t('选择 Markdown 成果')}</b>
+                          <b>{t('手动选择 Markdown（备用）')}</b>
                           <button type="button" className="md-ag-import-close" aria-label={t('关闭')} onClick={() => setImportOpen(false)}>
                             <Icon name="close" size={12} />
                           </button>
                         </div>
-                        <p className="md-ag-import-hint">{t('视频稿进左侧正文，分镜稿进「视频稿」面板。导入视频稿会替换当前正文、标题和 AI 标注。')}</p>
+                        <p className="md-ag-import-hint">{t('正常只需点「导入 AntiGravity 成果」自动导入。这里用于自动找不到时手动选择：视频稿进正文，分镜稿进「视频稿」面板。')}</p>
                         {importLoading ? <small className="md-ag-import-note">{t('正在查找导出目录里的 Markdown…')}</small> : null}
                         {!importLoading && importError ? <small className="md-ag-import-error">{importError}</small> : null}
                         {!importLoading && importFiles.length ? (

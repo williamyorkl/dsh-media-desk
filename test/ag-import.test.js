@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { inspectAgMarkdown, listAgMarkdownFiles, parseStoryboardMarkdown, parseVideoScriptMarkdown, resolveInsideDirs } from '../src/ag-import.js'
+import { inspectAgMarkdown, listAgMarkdownFiles, parseGuideDeliverables, parseStoryboardMarkdown, parseVideoScriptMarkdown, pickAutoImportFiles, resolveInsideDirs } from '../src/ag-import.js'
 import { buildVideoPlan } from '../src/video-card.js'
 import plugin from '../src/host.js'
 
@@ -129,11 +129,43 @@ test('导入路径只能落在允许的导出目录里', () => {
   assert.equal(resolveInsideDirs([base], '/etc/passwd'), null)
 })
 
+test('指引文件：读得懂交付物清单，并把视频稿和口播稿分给正确的文件', () => {
+  const guide = parseGuideDeliverables('## 交付\n<!-- media-desk-deliverables\n{"draft":"视频稿.md","storyboard":"口播稿.md"}\n-->\n')
+  assert.deepEqual(guide, { draft: '视频稿.md', storyboard: '口播稿.md' })
+  const files = [
+    { name: '视频稿.md', rel: '视频稿.md', kind: 'script', hasScript: true, hasStoryboard: false, mtimeMs: 1 },
+    { name: '口播稿.md', rel: '口播稿.md', kind: 'both', hasScript: true, hasStoryboard: true, mtimeMs: 2 },
+    { name: '别的.md', rel: '别的.md', kind: 'script', hasScript: true, hasStoryboard: false, mtimeMs: 9 },
+  ]
+  const picked = pickAutoImportFiles(files, guide)
+  assert.equal(picked.draft.name, '视频稿.md')
+  assert.equal(picked.storyboard.name, '口播稿.md')
+})
+
+test('自动识别：没有清单时按文件名和内容找出视频稿与分镜稿', () => {
+  const files = [
+    { name: '初稿-Antigravity.md', rel: '初稿-Antigravity.md', kind: 'script', hasScript: true, hasStoryboard: false, mtimeMs: 3 },
+    { name: '视频口播分镜脚本-Antigravity.md', rel: '视频口播分镜脚本-Antigravity.md', kind: 'both', hasScript: true, hasStoryboard: true, mtimeMs: 2 },
+  ]
+  const picked = pickAutoImportFiles(files, {})
+  assert.equal(picked.draft.name, '初稿-Antigravity.md')
+  assert.equal(picked.storyboard.name, '视频口播分镜脚本-Antigravity.md')
+  // 只有分镜稿时不拿它冒充视频稿：只导入分镜，另一部分留空并给提示
+  const single = pickAutoImportFiles([files[1]], {})
+  assert.equal(single.draft, null)
+  assert.equal(single.storyboard.name, '视频口播分镜脚本-Antigravity.md')
+})
+
 test('host 路由集成：导出 → 列出成果 → 一条命令导入视频稿和分镜稿', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'media-desk-ag-import-'))
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = dir
   try {
+    const outDir = join(dir, 'exports')
+    await mkdir(outDir, { recursive: true })
+    await mkdir(join(dir, 'media-desk'), { recursive: true })
+    // 用临时 profile 的 settings.json 指定导出目录，别再碰真实 Documents
+    await writeFile(join(dir, 'media-desk', 'settings.json'), JSON.stringify({ exportDir: outDir }))
     let handler = null
     const ctx = {
       get: name => (name === 'connection' ? { requestRejection: () => undefined } : undefined),
@@ -160,9 +192,6 @@ test('host 路由集成：导出 → 列出成果 → 一条命令导入视频�
       handler(req, res)
     })
 
-    const outDir = join(dir, 'exports')
-    await mkdir(outDir, { recursive: true })
-    await call('POST', 'settings', { exportDir: outDir })
     const pj = await call('POST', 'project', { action: 'add', name: '测试项目' })
     const projectId = pj.body.state.projects.find(row => row.name === '测试项目').id
     const po = await call('POST', 'post', { action: 'add', projectId, title: '旧标题' })
@@ -173,6 +202,8 @@ test('host 路由集成：导出 → 列出成果 → 一条命令导入视频�
 
     const handoff = await call('POST', 'draft/handoff', { id: postId })
     assert.equal(handoff.status, 200)
+    assert.ok(handoff.body.dir.startsWith(outDir))
+    assert.ok(handoff.body.promptPath.includes('Antigravity-初稿任务.md'))
     await writeFile(join(handoff.body.dir, '初稿-Antigravity.md'), SCRIPT)
     await writeFile(join(handoff.body.dir, '视频口播分镜脚本-Antigravity.md'), STORYBOARD)
 
@@ -182,10 +213,11 @@ test('host 路由集成：导出 → 列出成果 → 一条命令导入视频�
     assert.ok(storyFile)
     assert.equal(storyFile.kind, 'both')
 
-    const imported = await call('POST', 'draft/import', { id: postId, target: 'both', path: storyFile.path })
+    const imported = await call('POST', 'draft/import', { id: postId, target: 'auto' })
     assert.equal(imported.status, 200)
     assert.deepEqual(imported.body.applied, { draft: true, storyboard: true })
-    assert.equal(imported.body.post.title, '前额叶还没下班')
+    assert.deepEqual(imported.body.files, { draft: '初稿-Antigravity.md', storyboard: '视频口播分镜脚本-Antigravity.md' })
+    assert.equal(imported.body.post.title, '新标题：前额叶还没下班')
     assert.equal(imported.body.post.draft, '第一段重点。\n\n第二段，说明白了。')
     assert.equal(imported.body.post.citations.length, 0)
     assert.match(imported.body.post.videoCard.raw, /第 1 段 · 强钩子开场/)

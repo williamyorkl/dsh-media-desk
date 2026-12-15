@@ -276,25 +276,31 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
   这条是补真机上的坑：相关模式把卡片钉在那一圈里，`posOf` 不看用户拖过的位置，拖完就弹回原处；
   另外构图 effect 依赖 `relatedSpots`，items 每变一次（剪藏进度、别的卡片改动）就把镜头拽回去。
 
-## Antigravity 成果导入（2026-12-14）
+## Antigravity 成果自动导入（2026-12-14，2026-12-15 改为自动）
 
 导出给 Antigravity 的 Prompt 现在同时要求两份 Markdown：`初稿-Antigravity.md`（视频稿）和
-`视频口播分镜脚本-Antigravity.md`（视频镜头分镜稿）。写完后从参考页「导入 AntiGravity 成果」导回来：
+`视频口播分镜脚本-Antigravity.md`（口播稿 / 视频镜头分镜稿）。Prompt 里明确写出两份文件的对应关系，
+并在末尾带一段 `<!-- media-desk-deliverables {"draft":"…","storyboard":"…"} -->` 清单；
+写完后点「导入 AntiGravity 成果」直接按指引文件和导出目录自动识别，不再让用户选文件：
 
 - 导出任务写进 `post.agHandoff = { dir, promptPath, backgroundPath, draftPath, storyboardPath, at }`；
   导入时同时看 `agHandoff.dir` 和当前标题对应的目录，标题被导入改掉后仍能列出同一批文件
 - `GET draft/import-files?id=...`：递归列导出目录里的 `.md`（跳过 `素材背景.md`、`Antigravity-初稿任务.md`），
   每个文件标出 `hasScript` / `hasStoryboard` / `kind`（`script`、`storyboard`、`both`）
-- `POST draft/import`：`target: draft | storyboard | both`；支持导出目录里的路径，也支持浏览器选本机
-  文件后把 `text` 传上来（2MB / 20 万字上限）
+- `POST draft/import`：`target: auto` 为主流程。`readAgGuide()` 读指引文件里的清单，
+  `pickAutoImportFiles()` 先认清单里的文件名，找不到再按文件名和内容识别；
+  视频稿从 `初稿-Antigravity.md` 取，口播稿写入 `post.videoCard.raw`；
+  `target: draft | storyboard | both` 仍保留作为自动失败后的手动兜底，支持导出目录路径或浏览器上传的 `text`
+- 自动导入会原子写回两份结果；只找到其中一份时只导入那一份并给出提示；导入分镜会自动重新解析镜头表
 - 视频稿（`src/ag-import.js` 的 `parseVideoScriptMarkdown`）：分镜稿取每段「口播正文」拼成纯文本；
   初稿去掉 H1、`引用清单` 和 `（素材 1 · 原文）` 这类标注；写入 `post.draft` 和 `post.title`，
   同时清掉旧稿上的 citations / aiMarks / annotations / threads / chat
 - 视频镜头分镜稿：原文写进 `post.videoCard.raw`（`origin: 'antigravity'`）后马上 `buildPostVideoPlan`。
   `src/video-card.js` 的 `parseCard` 兼容 Antigravity 的 `### 第 N 段 · 标题` +
   `- **口播正文**：` + `- **画面拆分建议**：` 写法，解析成段落和镜头；旧标准剪辑卡照旧
-- 界面：参考页导出按钮下加「导入 AntiGravity 成果」，列文件后可直接点「全部导入 / 仅视频稿 / 仅分镜稿」；
-  导入分镜稿会自动打开「视频稿」面板，导入视频稿后正文和标题立即更新，也支持选择本机 Markdown
+- 界面：参考页导出按钮下的「导入 AntiGravity 成果」点一下自动完成识别与导入；只有自动失败时才展开
+  「手动选择 Markdown（备用）」面板，可重新检测列表或从本机选文件
+- 分镜稿导入后自动打开「视频稿」面板；视频稿导入后正文和标题立即更新
 - 单测在 `test/ag-import.test.js`；界面点击回归在 `test/ui/click-test.mjs` 尾部
 
 ## 初稿模型：Gemini 优先 + 最高思考档（2026-12-14）

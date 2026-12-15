@@ -31,6 +31,10 @@ export const EN = {
   '没有检测到视频镜头分镜稿，已只导入视频稿': 'No shot-by-shot storyboard was detected, so only the video script was imported',
   '没有从 Markdown 里读到可导入的视频稿或分镜稿': 'No importable video script or storyboard was found in the Markdown',
   '没有读到视频稿正文，已只导入分镜稿': 'No video script text was found, so only the storyboard was imported',
+  '导出目录里还没有 Markdown 成果。先点「导出给 Antigravity」，等 Antigravity 生成后再点一次导入': 'No Markdown output in the export folder yet. Export for Antigravity first, wait for it to finish, then import again.',
+  '导出目录里没有识别到视频稿或口播稿 Markdown，请确认 Antigravity 已按指引文件写回': 'No video script or shot storyboard Markdown was recognized in the export folder. Check that Antigravity wrote both files named in the guide.',
+  '没有识别到视频稿，已只导入口播稿': 'No video script was recognized, so only the shot storyboard was imported',
+  '没有识别到口播稿，已只导入视频稿': 'No shot storyboard was recognized, so only the video script was imported',
 
   // 订阅生图工具
   生图来源无效: 'Invalid image source',
