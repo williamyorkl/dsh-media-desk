@@ -26,6 +26,12 @@ test('提示词：编号素材、要求 JSON 与出处', () => {
   assert.match(user, /source/)
 })
 
+test('初稿提示词带上作者的核心命题，并要求全篇围绕它展开', () => {
+  const { user } = draftPrompt({ title: '题', thesis: '世界观决定你能看见什么。' }, [digestOf(material)])
+  assert.match(user, /<author_thesis>世界观决定你能看见什么。<\/author_thesis>/)
+  assert.match(user, /全篇必须围绕作者自己写下的核心命题展开/)
+})
+
 test('素材摘要带上四类材料：逐字稿、原话/原帖、图片文字、拆解', () => {
   const rich = {
     id: 'm9',

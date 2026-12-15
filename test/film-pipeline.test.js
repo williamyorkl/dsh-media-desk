@@ -319,11 +319,19 @@ test('host 路由集成：频道人设保存 → 总编审稿润色（不覆盖�
     const postId = poRes.body.id
     const originalDraft = '在河北是大平原，在云贵川是高山。在沙丘是沙漠星球。'
     await postReq('post', { action: 'update', id: postId, draft: originalDraft })
+    const thesis = '世界观不是你知道多少地图，而是你愿不愿意看见别人的地图。'
+    const thesisRes = await postReq('post', { action: 'update', id: postId, thesis })
+    assert.equal(thesisRes.body.state.posts.find(p => p.id === postId).thesis, thesis)
 
     // 3. 跑总编审稿润色：验证频道人设被注入、lastPolish 落库、原稿未被覆盖
     replyQueue.push(JSON.stringify({
       summary: '建议删除现实地理举例，专注电影切片对照。',
       diagnosis: [{ action: 'delete', target: '河北是大平原', reason: '偏离电影频道定位且无电影画面', suggestion: '改用《沙丘》卡拉丹海洋星对比厄拉科斯沙漠星' }],
+      beats: {
+        summary: '开场有反差，但缺少具体共情场景',
+        items: [{ role: 'hook', target: '在河北是大平原', strength: 3, note: '有反差', fix: '前 3 秒先讲被同事背刺的瞬间' }],
+        missing: ['具体共情场景', '爽点释放'],
+      },
       filmIdeas: [{ alias: '沙丘_卡拉丹海洋与沙漠对比', movie: '沙丘', scene: '海洋与黄沙对照', queryEn: 'Dune Caladan ocean Arrakis desert scene 4K', queryZh: '沙丘 卡拉丹 沙漠 对比' }],
       revisedTitle: '你的世界观，缺的是一张电影地图',
       revisedDraft: '在《沙丘》的卡拉丹是绵延雨海，而厄拉科斯是寸草不生的沙漠。',
@@ -332,8 +340,11 @@ test('host 路由集成：频道人设保存 → 总编审稿润色（不覆盖�
     assert.equal(polishRes.status, 200)
     assert.match(seenPrompts[0].user, /<channel_persona>/)
     assert.match(seenPrompts[0].user, /N人的哲思圣地/)
+    assert.match(seenPrompts[0].user, /<author_thesis>世界观不是你知道多少地图/)
     assert.equal(polishRes.body.post.draft, originalDraft, '审稿润色绝不能未经 Review 就覆盖正文')
     assert.equal(polishRes.body.polish.diagnosis[0].action, 'delete')
+    assert.equal(polishRes.body.polish.beats.items[0].role, 'hook')
+    assert.deepEqual(polishRes.body.polish.beats.missing, ['具体共情场景', '爽点释放'])
 
     // 4. 用户 Review 后采用润色稿，再生成规范剪辑卡
     await postReq('post', { action: 'update', id: postId, draft: polishRes.body.polish.revisedDraft })
@@ -343,6 +354,8 @@ test('host 路由集成：频道人设保存 → 总编审稿润色（不覆盖�
     }))
     const cardRes = await postReq('video/card-gen', { postId })
     assert.equal(cardRes.status, 200)
+    assert.match(seenPrompts[1].user, /<author_thesis>世界观不是你知道多少地图/, '剪辑卡生成也围绕作者命题')
+    assert.match(seenPrompts[1].system, /围绕核心命题/, '剪辑卡要求不同电影镜头形成论证关系')
     assert.equal(cardRes.body.plan.segments.length, 1)
     assert.equal(cardRes.body.plan.segments[0].shots.length, 2)
     assert.equal(cardRes.body.plan.segments[0].shots[1].keepAudio, true)

@@ -243,7 +243,8 @@ const PREPARE_STAGE_LABEL = {
   done: '配片与索引完成',
 }
 
-export function VideoPanel({ post }) {
+export function VideoPanel({ post, mode = 'video' }) {
+  const editMode = mode === 'edit'
   const [raw, setRaw] = React.useState(post.videoCard?.raw ?? '')
   const [saving, setSaving] = React.useState(false)
   const [dirty, setDirty] = React.useState(false)
@@ -264,7 +265,8 @@ export function VideoPanel({ post }) {
   const latest = React.useRef(raw)
   latest.current = raw
   const render = post.videoRender ?? null
-  const playable = usePlayableVideo(render?.file, render?.at)
+  // 视频稿阶段只排画面，不提前把成片整份读进内存；成片留到「剪辑」阶段再看
+  const playable = usePlayableVideo(editMode ? render?.file : '', editMode ? render?.at : '')
 
   // 后台自动配片完成后，store 刷新会带回最新的 videoCard / videoPlan / videoPicks
   React.useEffect(() => {
@@ -330,7 +332,7 @@ export function VideoPanel({ post }) {
         setView('plan')
       }
       await loadDesk().catch(() => {})
-      toast(t('剪辑卡已生成，可点「一键配片并索引」自动下载与视觉匹配'))
+      toast(t('剪辑卡已生成，可点「自动配片」自动下载与视觉匹配'))
     } catch (err) {
       toast(err.message, { error: true })
     } finally {
@@ -574,7 +576,7 @@ export function VideoPanel({ post }) {
   return (
     <div className="md-video-panel">
       <header className="md-video-head">
-        <b>{t('视频稿')}</b>
+        <b>{editMode ? t('剪辑与审片') : t('视频稿')}</b>
         <small>
           {segments ? t('{n} 个片段', { n: segments }) : t('待生成剪辑卡')}
           {chars ? ` · ${t('{n} 字', { n: chars })}` : ''}
@@ -583,29 +585,33 @@ export function VideoPanel({ post }) {
         <span className={`md-video-save ${dirty ? 'is-dirty' : ''}`}>
           {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存') : ''}
         </span>
-        <button
-          type="button"
-          className="md-btn is-small is-primary"
-          disabled={preparing || cardGenBusy || (!post.draft?.trim() && !raw.trim())}
-          title={t('基于确认好的视频稿：自动生成剪辑卡 → 检索下载缺失电影切片 → 多模态视觉语义索引 → 精准匹配每一镜入点')}
-          onClick={() => runPrepare({ regenerateCard: false })}
-        >
-          <Icon name="spark" size={12} />{preparing ? t('配片索引中…') : t('一键配片并索引')}
-        </button>
-        <button
-          type="button"
-          className="md-btn is-small"
-          disabled={cardGenBusy || preparing || !post.draft?.trim()}
-          title={t('按当前确认正文重新生成一份规范剪辑卡')}
-          onClick={genCard}
-        >
-          {cardGenBusy ? t('生成卡…') : t('重生剪辑卡')}
-        </button>
+        {!editMode ? (
+          <>
+            <button
+              type="button"
+              className="md-btn is-small is-primary"
+              disabled={preparing || cardGenBusy || (!post.draft?.trim() && !raw.trim())}
+              title={t('基于确认好的视频稿：自动生成剪辑卡 → 检索下载缺失电影切片 → 多模态视觉语义索引 → 精准匹配每一镜入点')}
+              onClick={() => runPrepare({ regenerateCard: false })}
+            >
+              <Icon name="spark" size={12} />{preparing ? t('配片中…') : t('自动配片')}
+            </button>
+            <button
+              type="button"
+              className="md-btn is-small"
+              disabled={cardGenBusy || preparing || !post.draft?.trim()}
+              title={t('按当前确认正文重新生成一份规范剪辑卡')}
+              onClick={genCard}
+            >
+              {cardGenBusy ? t('生成中…') : t('重新生成剪辑卡')}
+            </button>
+          </>
+        ) : null}
         <button type="button" className="md-btn is-small" disabled={!dirty || saving} onClick={save}>
           <Icon name="save" size={12} />{t('保存')}
         </button>
         <button type="button" className="md-btn is-small" disabled={!raw.trim() || parsing} onClick={parse}>
-          {parsing ? t('解析中…') : t('解析')}
+          {parsing ? t('拆成分镜中…') : t('拆成分镜')}
         </button>
       </header>
 
@@ -625,8 +631,8 @@ export function VideoPanel({ post }) {
       ) : null}
 
       <div className="md-video-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={view === 'raw'} className={view === 'raw' ? 'is-on' : ''} onClick={() => setView('raw')}>{t('原文')}</button>
-        <button type="button" role="tab" aria-selected={view === 'plan'} className={view === 'plan' ? 'is-on' : ''} onClick={() => setView('plan')} disabled={!plan}>{t('解析')}{plan ? <b>{plan.segments.length}</b> : null}</button>
+        <button type="button" role="tab" aria-selected={view === 'raw'} className={view === 'raw' ? 'is-on' : ''} onClick={() => setView('raw')}>{t('剪辑卡')}</button>
+        <button type="button" role="tab" aria-selected={view === 'plan'} className={view === 'plan' ? 'is-on' : ''} onClick={() => setView('plan')} disabled={!plan}>{t('分镜')}{plan ? <b>{plan.segments.length}</b> : null}</button>
       </div>
 
       {view === 'raw' || !plan ? (
@@ -676,11 +682,14 @@ export function VideoPanel({ post }) {
           picks={picks}
           onScenes={loadScenes}
           onPick={pickScene}
+          editMode={editMode}
         />
       )}
 
       <footer className="md-video-foot">
-        <p>{t('流程：左侧 Review 确认核心视频稿 → 点「一键配片并索引」自动搜片下载与视觉打标 → 点「在 ChatCut 里剪」出片。')}</p>
+        <p>{editMode
+          ? t('成片按当前视频稿和真实配音时长出片；点时间跳转，展开章节「改这一段」写审片反馈，或到 ChatCut 继续精修。')
+          : t('先在这里把每一段画面定下来：电影名场面承担论证，动效承接逻辑转折，生图补情绪留白。下一步去「配音」，再回「剪辑」出片。')}</p>
       </footer>
     </div>
   )
@@ -712,7 +721,7 @@ const SHOT_KINDS = [
  * 一段一张卡：段头点一下跳时间，段里每一镜能选「电影 / 生图 / 动效」，
  * 段落提示词直接改，改完只重做这一段，别的段落已经排好的东西不动。
  */
-function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '', videoLoading = false, videoError = '', onReloadVideo, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, review = null, reviewNotes = '', onReviewNotes, onSaveReview, onReviewHandoff, reviewBusy = false, captionSpec = null, segmentReviews = {}, onSendSegmentReview, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '', videoLoading = false, videoError = '', onReloadVideo, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, review = null, reviewNotes = '', onReviewNotes, onSaveReview, onReviewHandoff, reviewBusy = false, captionSpec = null, segmentReviews = {}, onSendSegmentReview, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick, editMode = false }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
   const [sceneLoading, setSceneLoading] = React.useState(false)
@@ -720,7 +729,8 @@ function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '',
   const [stuck, setStuck] = React.useState(false)
   const [segDraft, setSegDraft] = React.useState({})
   const [segReviewDraft, setSegReviewDraft] = React.useState({})
-  const [openSegKey, setOpenSegKey] = React.useState('')
+  // 视频阶段默认展开第一段：这里本来就是要挑电影/动效/生图的；剪辑阶段保持收起先看片
+  const [openSegKey, setOpenSegKey] = React.useState(() => (editMode ? '' : (plan.segments[0]?.visualKey || 's1')))
   const [pickedSegIndex, setPickedSegIndex] = React.useState(0)
   const [previewAt, setPreviewAt] = React.useState(null)
   const player = React.useRef(null)
@@ -867,14 +877,20 @@ function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '',
         ) : null}
         {onReindex ? (
           <button type="button" className="md-btn is-small" disabled={busy || preparing} title={t('重新做视觉镜头语义索引并匹配')} onClick={onReindex}>
-            <Icon name="refresh" size={11} />{t('重算视觉匹配')}
+            <Icon name="refresh" size={11} />{t('重新匹配画面')}
           </button>
         ) : null}
-        <button type="button" className="md-btn is-small is-primary" disabled={busy || preparing} onClick={onBuild}>
-          <Icon name="film" size={12} />{busy ? t('剪着…') : t('在 ChatCut 里剪')}
-        </button>
+        {editMode ? (
+          <button type="button" className="md-btn is-small is-primary" disabled={busy || preparing} onClick={onBuild}>
+            <Icon name="film" size={12} />{busy ? t('剪着…') : t('在 ChatCut 里剪')}
+          </button>
+        ) : null}
         </span>
       </div>
+
+      {!editMode ? (
+        <p className="md-video-director-hint">{t('镜头不是装饰：全片 4–8 个电影名场面围绕核心命题接力，影片之间要有对照或递进；逻辑转折用动效承接，电影表达不到的地方用生图/动效补位。')}</p>
+      ) : null}
 
       {build ? (
         <div className={`md-video-build ${build.stage === 'failed' ? 'is-error' : ''}`}>
@@ -913,7 +929,8 @@ function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '',
         </div>
       ) : null}
 
-      <div className={`md-video-body ${film ? 'has-film' : 'is-empty'}`}>
+      <div className={`md-video-body ${film ? 'has-film' : 'is-empty'} ${editMode ? '' : 'is-plan-only'}`}>
+        {editMode ? (
         <div className="md-video-stage">
           {film ? (
             <>
@@ -1021,9 +1038,10 @@ function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '',
             </div>
           )}
         </div>
+        ) : null}
 
         <div className="md-video-script">
-          {film && chapterSeg ? (
+          {editMode && film && chapterSeg ? (
             <div className="md-chapter-now">
               <div className="md-chapter-now-head">
                 <b>{t('章节预览 · 片段 {no}｜{title}', { no: chapterSeg.no, title: chapterSeg.title })}</b>
@@ -1105,11 +1123,11 @@ function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '',
                       aria-expanded={isOpen}
                       onClick={() => { setPickedSegIndex(segIndex); setOpenSegKey(isOpen ? '' : segKey) }}
                     >
-                      {isOpen ? t('收起') : t('改这一段')}
+                      {isOpen ? t('收起') : editMode ? t('改这一段') : t('配画面')}
                     </button>
                   </header>
                   <div className="md-seg-details">
-                  {segGen ? (
+                  {editMode && segGen ? (
                     <div className="md-seg-review">
                       <div className="md-seg-review-head">
                         <b>{t('只改这一段')}</b>
@@ -1316,7 +1334,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '',
               <ul>{plan.warnings.slice(0, 8).map((text, index) => <li key={index}>{text}</li>)}</ul>
             </div>
           ) : null}
-          {missing.length ? <p className="md-video-hint">{t('缺的素材可直接点顶部「一键配片并索引」自动从 YouTube 检索下载并打视觉标签。')}</p> : null}
+          {missing.length ? <p className="md-video-hint">{t('缺的素材可直接点顶部「自动配片」自动从 YouTube 检索下载并打视觉标签。')}</p> : null}
         </div>
       </div>
       {previewAt !== null && previewRows[previewAt] ? (

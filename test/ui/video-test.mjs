@@ -61,16 +61,16 @@ await open(`file://${HARNESS}?t=${Date.now()}`)
 await run('agent-browser', ['--cdp', PORT, 'set', 'viewport', '1512', '1134'], { timeout: 30_000 }).catch(() => {})
 await settle(300)
 
-// 打开「视频稿」面板
+// 打开「剪辑」阶段（成片 + 审片 + 镜头表）
 const opened = await js(`
-  const btn = [...document.querySelectorAll('.md-post-head button')].find(b => b.textContent.includes('视频稿'))
+  const btn = [...document.querySelectorAll('.md-flow-step')].find(b => b.querySelector('b')?.textContent.trim() === '剪辑')
   if (!btn) return 'missing'
   btn.click()
   return 'ok'
 `)
-check('页头有「视频稿」按钮', opened, 'ok')
+check('流程条有「剪辑」步骤', opened, 'ok')
 await settle(500)
-check('点开后有视频稿面板', await js(`return Boolean(document.querySelector('.md-video-panel'))`), true)
+check('点开后有剪辑面板', await js(`return Boolean(document.querySelector('.md-video-panel'))`), true)
 check('镜头表渲染出来了', await js(`return document.querySelectorAll('.md-shot-head').length`), 3)
 
 // 布局：成片一列、镜头表一列，并排且镜头表更宽

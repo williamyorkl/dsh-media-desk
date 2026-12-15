@@ -2781,6 +2781,7 @@ async function route(ctx, store, desk, req, res) {
           if (action === 'update') {
             if (typeof body.title === 'string' && body.title.trim()) post.title = body.title.trim().slice(0, 80)
             if (typeof body.draft === 'string') post.draft = body.draft.slice(0, 200_000)
+            if (typeof body.thesis === 'string') post.thesis = body.thesis.trim().slice(0, 2000)
             if (Number.isFinite(Number(body.fontSize))) post.fontSize = Math.max(13, Math.min(24, Math.round(Number(body.fontSize))))
             if (Array.isArray(body.aiMarks)) post.aiMarks = normalizeMarks(body.aiMarks)
             // 剪辑执行卡（Chat Card）原文：先原样存着，解析和排时间轴在下一步接

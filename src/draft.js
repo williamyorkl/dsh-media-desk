@@ -154,9 +154,10 @@ export function draftSourcesOf(materials, { promptChars = 0, model = '', provide
 
 export function draftPrompt(post, materials, channelContext = '') {
   const system = '你是中文内容编辑与导演编剧。严格遵循频道人设（若有），把多条素材里的事实、观点和金句重新组织成一篇能直接开写的初稿，并标注每段引用了哪条素材的哪个时间段。只返回 JSON。'
+  const thesis = String(post?.thesis ?? '').trim().slice(0, 2000)
   const user = `${channelContext ? `${channelContext}\n\n` : ''}<task>围绕一个中心主题，写一篇 800–1200 字的初稿，口语化演讲稿风格，一段一个意思。${channelContext ? '严格对齐 <channel_persona> 的定位、选材边界与节奏，不要引入违背频道定位或无画面载体的段落。' : ''}</task>
 <subject>${post.title && !/^未命名/.test(post.title) ? post.title : '自己提炼一个中心主题'}</subject>
-<materials>${JSON.stringify(materials.map((material, index) => ({
+${thesis ? `<author_thesis>${thesis}</author_thesis>\n` : ''}<materials>${JSON.stringify(materials.map((material, index) => ({
     m: index + 1,
     title: material.title,
     kind: material.kind,
@@ -171,6 +172,7 @@ export function draftPrompt(post, materials, channelContext = '') {
 规则：
 - 每条素材里：segments 是逐字稿（带秒数，quotes 只能引这里）；body 是作者自己写的原话；clipText 是原帖正文/文章全文；ocr 是图片里识别出的全部文字；insight 是已经拆解过的核心结论、观点（含「为什么这个观点吸引人」的 why）、知识点和可做选题
 - 把这些放在一起读懂：用 insight.core 定全篇中心，用 insight.viewpoints[].why 沿用原帖的钩子，用 ocr / clipText / body 补事实、细节和例子，用 segments 引原话；不要只挑其中一类
+- 如果给了 <author_thesis>，全篇必须围绕作者自己写下的核心命题展开：取舍材料、组织段落都以它为准，不要写成素材综述，也不要把作者的观点改成泛泛而谈
 - 材料给的是全文，可能是几千字的文章或几十段逐字稿：先读完再动笔，不要只取开头，也不要把没读到的内容编出来
 - blocks 5–10 段，合计 800–1200 字；不要小标题、不要列表符号
 - quotes 是可选的，只标真正引用/转述素材原话的**短句**：必须从 text 里逐字复制
