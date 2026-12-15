@@ -25,6 +25,22 @@ git push origin main
 分支前缀：`feat/` `fix/` `chore/` `docs/`。提交信息用中文，一句话说清「改了什么、为什么」。
 改了行为就补 `test/` 下对应用例——这是合回 main 的门槛，不是可选步骤。
 
+## 六步创作流程（收集 → 拆解 → 视频稿 → 配音 → 修改 → 剪辑）
+
+帖子页不再把「审稿润色 / 口播稿 / 视频稿」和「参考 / 片源 / 标注」两套入口混在页头；
+顶部是一条六步流程条，右侧只显示当前这一步的面板，编辑器一直在左边。
+
+- 纯逻辑在 `src/flow.js`：`FLOW_STAGES`、`flowState()`（每步是否有产物）、`suggestedStage()`、`sliceDraft()`（按非空行切片并返回原文区间）；单测 `test/flow.test.js`
+- 界面在 `client/flow.jsx`：`FlowSteps`（流程条）和 `DecomposePanel`（拆解与立意）
+- 阶段映射：收集=原有参考/片源/标注；拆解=新面板；视频稿=`VideoPanel mode="video"`（只排画面，不显示成片列，也不提前把成片读进内存）；配音=`VoicePanel`；修改=`PolishPanel`；剪辑=`VideoPanel mode="edit"`（成片 + 审片 + ChatCut）
+- 拆解面板把每条参考的 `insight.core` / `viewpoints` 摆出来，可一键「加入我的观点」；没有拆解的参考可当场调 `/analyze` 补拆
+- 新增帖子字段 `post.thesis`（核心命题，≤2000 字，走 `post action=update`）：注入初稿 `draftPrompt`、审稿 `polishPrompts`、剪辑卡 `cardGenPrompts`，防止写着写着跑题
+- 审稿接口新增 `beats`：`{summary, items:[{role, target, strength, note, fix}], missing}`，role 是 `hook/empathy/turn/payoff/ending`；`diagnosis` 新增 `empathy`、`payoff` 两种动作。旧结果没有 `beats` 时为 `null`，界面自动隐藏这一块
+- 「按片段修改」：修改面板底部列出 `sliceDraft(draft)` 切出的片段，点「改这段」用 `openChatThread` 带着该段选区开一个独立会话并自动提问；选中草稿任意文字提问的原有路径保留
+- 视频稿阶段的剪辑卡标签改为「剪辑卡 / 分镜」，「解析」按钮改为「拆成分镜」；收集页的 Antigravity 生成/导入收进 `<details>`「高级」折叠里
+- UI 回归已覆盖：`test/ui/click-test.mjs` 新增六步流程条、拆解立意、情绪节拍、按片段修改；`test/ui/video-test.mjs` 改为从流程条点「剪辑」进入成片区
+- 改了这里再跑：`npm test`、`npm run build`、`node test/ui/build.mjs`、`CDP_PORT=<port> node test/ui/click-test.mjs` 和 `video-test.mjs`
+
 ## 和上游同步
 
 上游发新版时不要直接 `git pull` 了事，先看清它改了什么。

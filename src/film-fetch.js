@@ -226,6 +226,7 @@ export function buildSearchQueries(spec = {}) {
 export function cardGenPrompts({ state, post }) {
   const channelCtx = channelContextBlock(state, post, { includeFootage: true, includeStyle: true })
   const existing = footageBriefList(state, post)
+  const thesis = String(post?.thesis ?? '').trim().slice(0, 2000)
 
   const system = `你是电影哲思频道的执行导演与剪辑指导。
 作者已经 Review 并确认了核心视频稿。你的任务是把这篇确认好的视频稿，拆解成：
@@ -240,12 +241,14 @@ export function cardGenPrompts({ state, post }) {
   2) **SVG 概念过渡动画（占 15%–20%，适合抽象哲思/结构拆解/场景过渡）**：写 [动画：暗黑电影风极简矢量动效描述]（例如：[动画：三条发光坐标轴展开成「地理×时间」立体坐标系，从低维平面拉升为螺旋轨迹]）。只用于几何、坐标系、空间隐喻和思维结构，绝不用 SVG 画人物或写实风景。
   3) **AI 氛围空镜图（占 10%–15%，适合情绪留白/隐喻静帧）**：写 [生图：电影级胶片质感空镜画面描述]（例如：[生图：深夜空旷写字楼孤灯窗景，冷青电影色调，胶片颗粒，构图克制]），后续交给 Gemini / Nano Banana 3 生成并加缓慢推镜。
 - **电影/影视作品硬规则（最高优先级）**：只要 <confirmed_draft> 里出现任何具体的电影、电视剧、纪录片、动画电影或其他影视作品（片名、角色、桥段、改编作品都算），对应镜头必须作为电影切片，写作《片名_具体桥段》并列入 filmSpecs；**严禁**把它写成 [生图]/[动画]，也**严禁**使用「电影感静帧」「电影素材 或 AI 静帧」这类 AI 替代。版本/年份/具体桥段未定的，由你选定一个明确的影视版本（片名 + 年份）写进 filmSpecs 的 film 字段和 queryEn/queryZh，不能留给下游猜。优先写真正的正片具体桥段，不要用预告片、花絮、解说或混剪冒充；若暂时没有搜到可下载的切片段落，仍保留电影切片并说明/重试，不得降级成生图。电影之外的抽象概念、情绪留白才可以使用 AI 空镜或动效。
+- **围绕核心命题，不让镜头乱跳**：如果给了 <author_thesis>，全片必须围绕它展开；每个片段都要承担一个明确的论证角色（钩子 / 共情 / 反转 / 论据 / 收束）。电影镜头是论据和隐喻，不是过场装饰：不同影片之间要有对照、递进或呼应，不能为了换画面而换一部不相关的电影，也不能在同一段里堆三部互不相干的片子。
+- **过渡与补位**：逻辑转折、抽象结构和概念对照优先用 [动画：…] 承接；电影画面表达不到的情绪留白或隐喻，用 [生图：…] 补位。全片电影切片仍然占主力（65%–75%），动效和静帧只是接力，不是替代。
 - 全片设计 1–2 处情绪最炸裂的「电影原声气口」，在对应镜头里标上 [原声]（例如《教父_只是生意》泰西欧说“只是生意”那 1.5 秒），并标出关键转场音效（Boom / Whoosh / 鼓点）和【暖黄高亮词】。
 - 全局设定里的「BGM 情绪曲线」必须按片段编号分段覆盖全片（3–4 段递进情绪），严禁只写一段。
 - 只输出一个合法 JSON 对象，不要输出 Markdown 代码块之外的任何说明。`
 
   const user = `${channelCtx ? `${channelCtx}\n\n` : ''}<post_title>${String(post?.title || '').slice(0, 120)}</post_title>
-<confirmed_draft>
+${thesis ? `<author_thesis>${thesis}</author_thesis>\n` : ''}<confirmed_draft>
 ${String(post?.draft || '').slice(0, 14000)}
 </confirmed_draft>
 ${existing.length ? `<existing_aliases>${JSON.stringify(existing.map(r => r.alias || r.title))}</existing_aliases>\n` : ''}请输出 JSON：

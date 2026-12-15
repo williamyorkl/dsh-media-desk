@@ -41,6 +41,12 @@ async function js(expression) {
 }
 
 const clickTab = index => js(`(() => { document.querySelectorAll('.md-post-tabs button')[${index}].click(); return 'ok' })()`)
+const clickStage = label => js(`(() => {
+  const b = [...document.querySelectorAll('.md-flow-step')].find(x => x.querySelector('b')?.textContent.trim() === ${JSON.stringify(label)})
+  if (!b) return 'missing'
+  b.click()
+  return 'ok'
+})()`)
 const state = () => js(`JSON.stringify({
   tabs: [...document.querySelectorAll('.md-post-tabs button')].map(b => b.textContent.trim()),
   rows: [...document.querySelectorAll('.md-post-ref-head span')].map(e => e.textContent),
@@ -139,12 +145,8 @@ const CARD = `# 【剪辑卡】测试
 - 口播：第二段。
 - 画面：切《一条电影切片》的远景。
 `
-await js(`(() => {
-  const b = [...document.querySelectorAll('.md-post-head button')].find(x => x.textContent.trim() === '视频稿')
-  if (!b) return 'missing'
-  b.click()
-  return 'ok'
-})()`)
+check('六步流程条存在', await js(`document.querySelectorAll('.md-flow-step').length`), 6)
+check('点「视频稿」进入视频稿面板', await clickStage('视频稿'), 'ok')
 await settle()
 check('视频稿面板打开', await js(`document.querySelectorAll('.md-video-panel').length`), 1)
 
@@ -163,7 +165,7 @@ check('片段计数', String(await js(`document.querySelector('.md-video-head sm
 
 // 解析：本地拆卡 → 两段两镜 + 素材绑上
 await js(`(() => {
-  const b = [...document.querySelectorAll('.md-video-head button')].find(x => x.textContent.trim() === '解析')
+  const b = [...document.querySelectorAll('.md-video-head button')].find(x => x.textContent.trim() === '拆成分镜')
   if (!b) return 'missing'
   b.click()
   return 'ok'
@@ -175,7 +177,7 @@ check('解析结果落库：两段', plan?.segments?.length, 2)
 check('解析：素材《一条电影切片》绑上了', plan?.refs?.[0]?.itemId, 'it_mov')
 check('解析：镜头数 2', await js(`document.querySelectorAll('.md-shot-list > li').length`), 2)
 check('解析：素材绑定行是已绑定状态', await js(`document.querySelectorAll('.md-ref-row.is-ok').length`), 1)
-check('解析页签已选中', await js(`document.querySelector('.md-video-tabs button.is-on')?.textContent ?? ''`), '解析2')
+check('分镜页签已选中', await js(`document.querySelector('.md-video-tabs button.is-on')?.textContent ?? ''`), '分镜2')
 
 // 场景：点「场景」展开缩略图
 await js(`(() => {
@@ -190,6 +192,8 @@ check('场景条展开', await js(`document.querySelectorAll('.md-scene-strip').
 check('场景条有缩略图位', await js(`document.querySelectorAll('.md-scene-strip > button').length`), 2)
 
 // 成片区：能打开/重新导出
+check('点「剪辑」进入成片与审片', await clickStage('剪辑'), 'ok')
+await settle()
 check('成片播放器在', await js(`document.querySelectorAll('.md-video-result video').length`), 1)
 check('成片按钮两个', await js(`document.querySelectorAll('.md-video-result-bar button').length`), 2)
 await js(`(() => {
@@ -203,14 +207,11 @@ await sleep(300)
 check('重新导出后没报错', await js(`document.querySelectorAll('.md-video-build.is-error').length`), 0)
 
 // Antigravity 成果自动导入：点一下按导出目录的指引识别，不用选文件
-await js(`(() => {
-  const b = [...document.querySelectorAll('.md-post-head button')].find(x => x.textContent.trim() === '视频稿')
-  if (!b) return 'missing'
-  b.click()
-  return 'ok'
-})()`)
+check('点「收集」回到收集面板', await clickStage('收集'), 'ok')
 await settle()
 await clickTab(0)
+await settle()
+await js(`(() => { document.querySelector('.md-collect-advanced > summary')?.click(); return 'ok' })()`)
 await settle()
 await js(`(() => {
   const b = [...document.querySelectorAll('.md-post-suggest button')].find(x => x.textContent.includes('导入 AntiGravity 成果'))
@@ -271,6 +272,23 @@ check('动效预览：画面保持竖屏比例', Boolean(motionGeo) && Math.abs(
 check('动效预览：iframe 走同源相对地址', Boolean(motionGeo) && motionGeo.src.startsWith('media-desk/files/') && !motionGeo.src.startsWith('http'), true)
 await run('agent-browser', ['--cdp', PORT, 'screenshot', fileURLToPath(new URL('./out/vasset-motion.png', import.meta.url))], { timeout: 30_000 }).catch(() => {})
 await js(`(() => { document.querySelector('.md-vasset-head .md-icon-btn')?.click(); return 'ok' })()`)
+
+// 六步流程：拆解与立意 / 情绪节拍 / 按片段修改
+check('点「拆解」进入拆解与立意', await clickStage('拆解'), 'ok')
+await settle()
+check('拆解面板有核心命题输入框', await js(`document.querySelectorAll('#md-thesis').length`), 1)
+check('拆解面板列出了参考拆出的观点', await js(`document.querySelectorAll('.md-decompose-add').length`), 1)
+await js(`(() => { document.querySelector('.md-decompose-add')?.click(); return 'ok' })()`)
+await settle()
+check('点「加入我的观点」写进核心命题', await js(`document.querySelector('#md-thesis')?.value ?? ''`), '· 一条可用的观点')
+check('点「修改」进入审稿与情绪节拍', await clickStage('修改'), 'ok')
+await settle()
+check('情绪节拍渲染出钩子和共情', await js(`document.querySelectorAll('.md-beat-row').length`), 2)
+check('缺的节拍单独列出', await js(`document.querySelector('.md-beat-missing')?.textContent ?? ''`), '缺的 / 偏弱的节拍：爽点释放')
+check('按片段修改列出草稿片段', await js(`document.querySelectorAll('.md-slice-row').length`), 2)
+await js(`(() => { document.querySelector('.md-slice-row .md-btn')?.click(); return 'ok' })()`)
+await settle()
+check('「改这段」带着这一段打开讨论', await js(`window.__desk().chatScope?.selection?.text ?? ''`), '导入的第一段。')
 
 if (failures.length) {
   console.error(`\n${failures.length} 项失败`)

@@ -13,6 +13,8 @@ import { Icon } from './ui.jsx'
 import { PolishPanel } from './polish.jsx'
 import { VideoPanel } from './video.jsx'
 import { VoicePanel } from './voice.jsx'
+import { DecomposePanel, FlowSteps } from './flow.jsx'
+import { sliceDraft } from '../src/flow.js'
 
 const mmss = (seconds) => {
   const total = Math.max(0, Math.round(Number(seconds) || 0))
@@ -36,6 +38,7 @@ export function PostView() {
 
   const [title, setTitle] = React.useState(post?.title ?? '')
   const [draft, setDraft] = React.useState(post?.draft ?? '')
+  const [thesis, setThesis] = React.useState(post?.thesis ?? '')
   const [tab, setTab] = React.useState('refs')
   const [openRef, setOpenRef] = React.useState(null)
   const [picker, setPicker] = React.useState('')
@@ -59,12 +62,12 @@ export function PostView() {
   const [saving, setSaving] = React.useState(false)
   const [savedAt, setSavedAt] = React.useState(post?.updatedAt ?? null)
   const [confirmGen, setConfirmGen] = React.useState(false)
-  // 口播稿对照：右侧栏换成 ChatTTS 脚本
-  const [voiceOpen, setVoiceOpen] = React.useState(false)
-  // 视频稿：右侧栏换成 ChatCut 的剪辑执行卡
-  const [videoOpen, setVideoOpen] = React.useState(false)
-  // AI 审稿润色：右侧栏换成总编级 Review 面板
-  const [polishOpen, setPolishOpen] = React.useState(false)
+  // 右侧栏的六步流程：收集 / 拆解 / 视频稿 / 配音 / 修改 / 剪辑
+  const [stage, setStage] = React.useState('collect')
+  const polishOpen = stage === 'revise'
+  const voiceOpen = stage === 'voice'
+  const videoOpen = stage === 'video' || stage === 'edit'
+  const videoMode = stage === 'edit' ? 'edit' : 'video'
   const [hover, setHover] = React.useState(null)
   const [menu, setMenu] = React.useState(null)
   const [menuSource, setMenuSource] = React.useState(null)
@@ -127,14 +130,16 @@ export function PostView() {
   React.useEffect(() => {
     setTitle(post?.title ?? '')
     setDraft(post?.draft ?? '')
+    setThesis(post?.thesis ?? '')
     setCites(post?.citations ?? [])
     setFontSize(post?.fontSize ?? 15)
     setAiMarks(post?.aiMarks ?? [])
+    setStage('collect')
   }, [post?.id])
 
   // 最新内容放在 ref 里，卸载/切页时能拿到，不受闭包影响
   const latest = React.useRef(null)
-  latest.current = { title, draft, citations: cites, aiMarks }
+  latest.current = { title, draft, citations: cites, aiMarks, thesis }
 
   const persist = async (patch) => {
     if (!post?.id) return
@@ -252,15 +257,6 @@ export function PostView() {
   // 参考和片源是帖子上的两份独立清单：inspirationIds / footageIds。
   // 在片源里删一条，参考里那条还在——两个页签不共享同一个列表。
   const { idea: ideaRefs, footage: footageRefs } = postRefs(post, items)
-  // 上次生成初稿用到的材料凭据（主机记在帖子上）
-  const draftSources = post.draftSources ?? null
-  const sourcesTip = draftSources
-    ? draftSources.refs.map(row => [
-        row.title || t('未命名素材'),
-        t('逐字稿 {a} 段 · 图片文字 {b} 字 · 原帖 {c} 字', { a: row.transcript, b: row.ocr, c: row.clipText }),
-        row.insight ? t('拆解 {v} 观点 · {k} 知识点 · {i} 选题', { v: row.insight.viewpoints, k: row.insight.knowledge, i: row.insight.ideas }) : t('还没拆解'),
-      ].join('\n')).join('\n\n')
-    : ''
   // 所有还没关联的灵感都能加：本项目的排在前面，刚加的笔记也在里面
   // 两边的候选各自排除已关联的：参考按池筛（只挑灵感），片源只要有视频就能挑
   const ideaCandidates = candidateMaterials(items, post.projectId, post.inspirationIds ?? []).filter(row => pickableFor(row, 'idea'))
@@ -397,6 +393,18 @@ export function PostView() {
     }
   }
 
+  // 生成初稿：已经有草稿时先让用户确认覆盖（收集页和拆解页共用一个入口）
+  const requestGenerate = () => {
+    if (genBusy) return
+    if (draft.trim() && !confirmGen) {
+      setConfirmGen(true)
+      setTimeout(() => setConfirmGen(false), 4000)
+      return
+    }
+    setConfirmGen(false)
+    runGenerate()
+  }
+
   // 导出给本机 Antigravity：Prompt + 背景材料写进这篇的文件夹，Prompt 顺手复制到剪贴板
   const runHandoff = async () => {
     setHandoffBusy(true)
@@ -464,9 +472,7 @@ export function PostView() {
     setSavedAt(result.post?.updatedAt ?? new Date().toISOString())
     await loadDesk()
     if (applied.storyboard) {
-      setVideoOpen(true)
-      setVoiceOpen(false)
-      setPolishOpen(false)
+      setStage('video')
       setImportOpen(false)
       setImportPicked(null)
     }
@@ -592,6 +598,27 @@ export function PostView() {
     area.scrollTop = Math.max(0, ratio * area.scrollHeight - area.clientHeight / 2)
   }
 
+  // 「按片段修改」：每段开一个独立会话，自动带上这一段的问题
+  const slices = sliceDraft(draft)
+  const askSlice = (slice) => {
+    if (!slice?.text) return
+    reveal(slice.start, slice.end)
+    openChatThread({
+      postId: post.id,
+      section: sectionOf(draft, slice.start, slice.end),
+      selection: { start: slice.start, end: slice.end, text: slice.text },
+      quote: { label: t('草稿片段'), text: slice.text },
+      pendingAsk: t('只针对这一段：「{quote}」。先指出它的问题（钩子/共情/节奏/是否推动观点），再给可执行的修改；需要时给一版可直接替换的改写。', { quote: slice.text.slice(0, 180) }),
+    })
+  }
+
+  // 核心命题改了先落内存，900ms 定时器自动存；失焦和生成初稿前再兜底
+  const setThesisValue = (value) => {
+    setDirty(true)
+    setThesis(value)
+    queueSave({ thesis: value })
+  }
+
   const jump = (annotation) => {
     const point = annotation.point ?? 0
     const quote = String(annotation.quote || '')
@@ -696,22 +723,13 @@ export function PostView() {
               onBlur={flush}
               placeholder={t('帖子标题')}
             />
-            <span className="md-post-stats">{t('{a} 条参考 · {b} 条片源', { a: ideaRefs.length, b: footageRefs.length })} · {t('{n} 处标注', { n: annotations.length })}{aiMarks.length ? ` · ${t('{n} 段 AI 改写', { n: aiMarks.length })}` : ''}</span>
             <span className={`md-post-save ${dirty ? 'is-dirty' : ''}`}>
               {saving ? t('保存中…') : dirty ? t('未保存') : savedAt ? t('已保存 {time}', { time: new Date(savedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }) : ''}
             </span>
-            <button type="button" className={`md-btn is-small ${polishOpen ? 'is-on' : ''}`} onClick={() => { setVoiceOpen(false); setVideoOpen(false); setPolishOpen(open => !open) }}>
-              <Icon name="spark" size={12} />{t('审稿润色')}
-            </button>
-            <button type="button" className={`md-btn is-small ${voiceOpen ? 'is-on' : ''}`} onClick={() => { setVideoOpen(false); setPolishOpen(false); setVoiceOpen(open => !open) }}>
-              <Icon name="play" size={12} />{t('口播稿')}
-            </button>
-            <button type="button" className={`md-btn is-small ${videoOpen ? 'is-on' : ''}`} onClick={() => { setVoiceOpen(false); setPolishOpen(false); setVideoOpen(open => !open) }}>
-              <Icon name="film" size={12} />{t('视频稿')}
-            </button>
             <button type="button" className="md-btn is-small" onClick={flush} disabled={saving}>{saving ? t('保存中…') : t('保存')}</button>
             <button type="button" className="md-post-trash" aria-label={t('删除帖子')} onClick={removePost}><Icon name="trash" size={14} /></button>
           </header>
+          <FlowSteps post={post} stage={stage} onStage={setStage} />
 
           <div className="md-post-main">
             <div className="md-post-editor">
@@ -851,13 +869,16 @@ export function PostView() {
               </div>
             ) : null}
 
-            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''} ${videoOpen ? 'is-video' : ''} ${polishOpen ? 'is-polish' : ''}`}>
+            <aside className={`md-post-side ${voiceOpen ? 'is-voice' : ''} ${videoOpen ? 'is-video' : ''} ${polishOpen ? 'is-polish' : ''} ${stage === 'decompose' ? 'is-decompose' : ''}`}>
               {polishOpen ? (
                 <PolishPanel
                   key={post.id}
                   post={post}
                   project={project}
                   hasDraft={Boolean(draft.trim())}
+                  thesis={thesis}
+                  slices={slices}
+                  onAskSlice={askSlice}
                   onBeforeRun={async () => {
                     clearTimeout(timer.current)
                     await persist({ ...latest.current }).catch(() => {})
@@ -871,14 +892,28 @@ export function PostView() {
                     setAiMarks([])
                     await persist({ title: resolvedTitle, draft: nextDraft, citations: [], aiMarks: [] })
                     await loadDesk()
-                    toast(t('已采用润色稿！接下来可以点「视频稿 → 一键配片并索引」'))
+                    toast(t('已采用润色稿！接下来可以点「视频稿 → 自动配片」'))
                   }}
-                  onGoVideo={() => { setPolishOpen(false); setVideoOpen(true) }}
+                  onGoVideo={() => setStage('video')}
+                />
+              ) : null}
+              {stage === 'decompose' ? (
+                <DecomposePanel
+                  key={post.id}
+                  post={post}
+                  refs={ideaRefs}
+                  thesis={thesis}
+                  onThesis={setThesisValue}
+                  onThesisBlur={flush}
+                  onGenerate={requestGenerate}
+                  genBusy={genBusy}
+                  confirmGen={confirmGen}
+                  onGoVideo={() => setStage('video')}
                 />
               ) : null}
               {voiceOpen ? <VoicePanel key={post.id} post={post} /> : null}
-              {videoOpen ? <VideoPanel key={post.id} post={post} /> : null}
-              <div className="md-post-tabs" style={voiceOpen || videoOpen || polishOpen ? { display: 'none' } : undefined}>
+              {videoOpen ? <VideoPanel key={post.id} post={post} mode={videoMode} /> : null}
+              <div className="md-post-tabs" style={stage !== 'collect' ? { display: 'none' } : undefined}>
                 <button type="button" className={tab === 'refs' ? 'is-on' : ''} onClick={() => setTab('refs')}>{t('参考')} <b>{ideaRefs.length}</b></button>
                 <button type="button" className={tab === 'footage' ? 'is-on' : ''} onClick={() => setTab('footage')}>{t('片源')} <b>{footageRefs.length}</b></button>
                 <button type="button" className={tab === 'marks' ? 'is-on' : ''} onClick={() => setTab('marks')}>{t('标注')} <b>{annotations.length + aiMarks.length}</b></button>
@@ -887,41 +922,18 @@ export function PostView() {
               {tab === 'refs' ? (
                 <div className="md-post-refs">
                   <div className="md-post-suggest">
-                    <b>{t('梳理并生成初稿')}</b>
-                    <p>{t('读这 {n} 条参考，提炼线索，生成一篇可编辑的初稿。', { n: ideaRefs.length })}</p>
-                    {post.draftStats ? <small className="md-post-suggest-stat">{t('上次：{used} 处引用（模型标了 {seen} 处）', { used: post.draftStats.quotesUsed ?? 0, seen: post.draftStats.quotesSeen ?? 0 })}</small> : null}
-                    {draftSources ? (
-                      <small className="md-post-suggest-stat" title={sourcesTip}>
-                        {t('本次依据：{n} 条灵感 · 逐字稿 {seg} 段 · 图片文字 {ocr} 字 · 拆解 {vp} 条观点{model}', {
-                          n: draftSources.refs.length,
-                          seg: draftSources.refs.reduce((sum, row) => sum + row.transcript, 0),
-                          ocr: draftSources.refs.reduce((sum, row) => sum + row.ocr, 0),
-                          vp: draftSources.refs.reduce((sum, row) => sum + (row.insight?.viewpoints ?? 0), 0),
-                          model: draftSources.model
-                            ? t(' · {model}{effort}', { model: draftSources.model, effort: draftSources.effort ? `（${t('思考 {level}', { level: draftSources.effort })}）` : '' })
-                            : '',
-                        })}
-                      </small>
-                    ) : null}
-                    <button type="button" className="md-btn is-primary is-small" disabled={!ideaRefs.length || genBusy} title={t('交给已接入的 Gemini 里最强的一档，思考开到最大；没接 Gemini 时用默认模型。')} onClick={() => {
-                      // 已经有草稿时，先确认再覆盖
-                      if (draft.trim() && !confirmGen) {
-                        setConfirmGen(true)
-                        setTimeout(() => setConfirmGen(false), 4000)
-                        return
-                      }
-                      setConfirmGen(false)
-                      runGenerate()
-                    }}>
-                      {genBusy ? t('正在梳理…') : confirmGen ? t('确认覆盖当前草稿') : draft.trim() ? t('重新生成初稿') : t('生成初稿')}
-                    </button>
-                    {confirmGen ? <small className="md-post-suggest-stat">{t('覆盖会清空这篇稿子的 AI 标记、标注和讨论记录。')}</small> : null}
-                    <button type="button" className="md-btn is-small" disabled={!ideaRefs.length || handoffBusy} title={t('把材料背景和写稿要求写进这篇的文件夹，并复制 Prompt；到本机 Antigravity 粘贴即可。')} onClick={runHandoff}>
-                      {handoffBusy ? t('打包中…') : t('导出给 Antigravity')}
-                    </button>
-                    <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} title={t('按导出目录里的指引文件自动识别：视频稿进正文，口播稿（分镜稿）进「视频稿」面板，无需选择文件。')} onClick={runAutoImport}>
-                      {importBusy === 'auto' ? t('自动导入中…') : t('导入 AntiGravity 成果')}
-                    </button>
+                    <b>{t('先收集，再拆解')}</b>
+                    <p>{t('把想参考的帖子和视频关联进来。下一步到「拆解」提炼观点、写下核心命题，再生成初稿。')}</p>
+                    <button type="button" className="md-btn is-primary is-small" onClick={() => setStage('decompose')}>{t('去拆解 →')}</button>
+                    <details className="md-collect-advanced">
+                      <summary>{t('高级：交给 Antigravity 生成 / 导入')}</summary>
+                      <div className="md-collect-advanced-body">
+                        <button type="button" className="md-btn is-small" disabled={!ideaRefs.length || handoffBusy} title={t('把材料背景和写稿要求写进这篇的文件夹，并复制 Prompt；到本机 Antigravity 粘贴即可。')} onClick={runHandoff}>
+                          {handoffBusy ? t('打包中…') : t('导出给 Antigravity')}
+                        </button>
+                        <button type="button" className="md-btn is-small" disabled={Boolean(importBusy)} title={t('按导出目录里的指引文件自动识别：视频稿进正文，口播稿（分镜稿）进「视频稿」面板，无需选择文件。')} onClick={runAutoImport}>
+                          {importBusy === 'auto' ? t('自动导入中…') : t('导入 AntiGravity 成果')}
+                        </button>
                     {importOpen ? (
                       <div className="md-ag-import">
                         <div className="md-ag-import-head">
@@ -1019,6 +1031,8 @@ export function PostView() {
                         ) : null}
                       </div>
                     ) : null}
+                      </div>
+                    </details>
                   </div>
                   {ideaRefs.map(item => {
                     const segments = segmentList(item)
