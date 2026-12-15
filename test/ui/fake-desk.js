@@ -2,7 +2,7 @@
 // 只用于 test/ui 的点击回归，不进生产包（esbuild 用 plugin 把 ./desk.js 指到这里）。
 import React from 'react'
 import { buildVideoPlan } from '../../src/video-card.js'
-import { mediaFrameUrl, mediaUrl } from '../../client/media.js'
+import { mediaFramePreviewUrl, mediaFrameUrl, mediaUrl } from '../../client/media.js'
 
 let snapshot = {
   state: { posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {} },
@@ -36,6 +36,9 @@ export function mediaSrc(file, version) {
 }
 export function mediaFrameSrc(file, version) {
   return mediaFrameUrl(file, snapshot.media ?? null, { protocol: 'file:', version })
+}
+export function mediaFramePreviewSrc(file, version) {
+  return mediaFramePreviewUrl(file, version)
 }
 export function toast() {}
 export function openItem() {}
