@@ -199,7 +199,19 @@ export async function draftImport(id, payload = {}) {
       prompt: '整段视觉：温暖手绘风',
       at,
     }
-    const visualAssets = { [visualKey]: visualAsset }
+    const motionKey = basePlan.segments[1].visualKey
+    const motionAsset = {
+      kind: 'motion',
+      file: 'media-desk/files/ag_motion_segment.html',
+      source: 'motion-harness',
+      model: 'gemini-pro-svg',
+      prompt: '整段动效：线条汇聚成结论卡',
+      width: 1080,
+      height: 1920,
+      durationMs: 6000,
+      at,
+    }
+    const visualAssets = { [visualKey]: visualAsset, [motionKey]: motionAsset }
     Object.assign(patch, {
       videoCard: { raw: IMPORTED_CARD, at, origin: 'antigravity', source: payload.filename || '视频口播分镜脚本-Antigravity.md' },
       visualAssets,

@@ -225,7 +225,22 @@ check('自动导入：两段解析落库', await js(`window.__desk().state.posts
 check('自动导入：没有弹出选择文件面板', await js(`document.querySelectorAll('.md-ag-import').length`), 0)
 check('自动导入：自动打开视频稿面板', await js(`document.querySelectorAll('.md-video-panel').length`), 1)
 check('自动导入：段落的视觉卡显示缩略图', await js(`document.querySelectorAll('.md-shot-vasset img').length`), 1)
-check('自动导入：段落级资产标成「整段视觉」', await js(`document.querySelectorAll('.md-slot-kind.is-wide').length`), 1)
+check('自动导入：段落级资产标成「整段视觉」', await js(`document.querySelectorAll('.md-slot-kind.is-wide').length`), 2)
+check('每段有产物的视觉卡都能点开预览', await js(`document.querySelectorAll('.md-vasset-open').length`), 2)
+
+await js(`(() => { document.querySelectorAll('.md-vasset-open')[0]?.click(); return 'ok' })()`)
+await settle()
+check('预览静帧：弹窗里显示大图', await js(`document.querySelectorAll('.md-vasset-modal .md-vasset-stage img').length`), 1)
+check('预览弹窗能前后翻这段素材', await js(`document.querySelector('.md-vasset-count')?.textContent ?? ''`), '1 / 2')
+await js(`(() => { document.querySelector('.md-vasset-head .md-icon-btn')?.click(); return 'ok' })()`)
+await settle()
+check('关闭预览弹窗', await js(`document.querySelectorAll('.md-vasset-modal').length`), 0)
+
+await js(`(() => { document.querySelectorAll('.md-vasset-open')[1]?.click(); return 'ok' })()`)
+await settle()
+check('预览动效：弹窗里是 HTML iframe', await js(`document.querySelectorAll('.md-vasset-modal iframe.md-vasset-frame').length`), 1)
+check('动效 iframe 带 sandbox', await js(`document.querySelector('.md-vasset-modal iframe.md-vasset-frame')?.getAttribute('sandbox') ?? ''`), 'allow-scripts')
+await js(`(() => { document.querySelector('.md-vasset-head .md-icon-btn')?.click(); return 'ok' })()`)
 
 if (failures.length) {
   console.error(`\n${failures.length} 项失败`)
