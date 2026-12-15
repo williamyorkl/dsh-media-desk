@@ -3,10 +3,10 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const BACKGROUND_FILE = '素材背景.md'
-const PROMPT_FILE = 'Antigravity-初稿任务.md'
-const DRAFT_FILE = '初稿-Antigravity.md'
-const STORYBOARD_FILE = '视频口播分镜脚本-Antigravity.md'
+export const AG_BACKGROUND_FILE = '素材背景.md'
+export const AG_PROMPT_FILE = 'Antigravity-初稿任务.md'
+export const AG_DRAFT_FILE = '初稿-Antigravity.md'
+export const AG_STORYBOARD_FILE = '视频口播分镜脚本-Antigravity.md'
 
 /** 文件夹名：和导出成稿用同一套清洗规则，去掉不能当文件名的字符。 */
 export function folderNameOf(title) {
@@ -95,6 +95,10 @@ export function buildBackgroundMarkdown({ post, materials, channelContext = '', 
  */
 export function buildAntigravityPrompt({ post, backgroundPath, draftPath, storyboardPath = '', count }) {
   const title = post?.title || '未命名帖子'
+  const deliverables = { draft: AG_DRAFT_FILE, ...(storyboardPath ? { storyboard: AG_STORYBOARD_FILE } : {}) }
+  const mapping = storyboardPath
+    ? `> 工作台会自动导入下面两个文件，文件名请保持不变：**视频稿** = \`${AG_DRAFT_FILE}\`，**口播稿** = \`${AG_STORYBOARD_FILE}\`。`
+    : `> 工作台会自动导入下面这个文件，文件名请保持不变：**视频稿** = \`${AG_DRAFT_FILE}\`。`
   return `# 交给 Antigravity：替《${title}》写一版初稿
 
 你是我的中文内容编辑与导演编剧。先把这份背景材料完整读一遍（用文件读取能力打开它，不要只看文件名）：
@@ -116,14 +120,16 @@ export function buildAntigravityPrompt({ post, backgroundPath, draftPath, storyb
 
 ## 交付
 
-- 把初稿写到同目录：\`${draftPath}\`
+${mapping}
+
+- **视频稿**写到同目录：\`${draftPath}\`
 - 第一行是 \`# 标题\`，标题要具体、有钩子，不超过 24 字；
 - 正文按自然段写；
 - 文件末尾加一节「引用清单」，逐条列出每处引用用的是哪条素材、哪个时间段。
 ${storyboardPath ? `
-## 视频镜头分镜稿
+## 口播稿（视频镜头分镜稿）
 
-- 把镜头分镜稿写到同目录：\`${storyboardPath}\`
+- **口播稿**写到同目录：\`${storyboardPath}\`
 - 第一行写 \`# 《标题》口播视频分镜与素材规划\`，下面先写适用形式、出镜人设、预计成片时长；
 - 加一节 \`## 逐段口播与画面分镜脚本\`，按段落写：
   - \`### 第 1 段 · 段落标题\`（段号从 1 开始）
@@ -132,7 +138,11 @@ ${storyboardPath ? `
 - 需要生图、SVG 动效或电影素材的镜头要写清楚，方便工作台继续配片和剪辑。
 ` : ''}
 
-写完把初稿文件的路径和字数告诉我。`
+<!-- media-desk-deliverables
+${JSON.stringify(deliverables)}
+-->
+
+写完把${storyboardPath ? '视频稿和口播稿两个文件' : '视频稿'}的路径和字数告诉我。`
 }
 
 /**
@@ -143,10 +153,10 @@ ${storyboardPath ? `
 export async function writeDraftHandoff({ exportDir, post, materials, channelContext = '', now = new Date() }) {
   const dir = postFolderOf(exportDir, post?.title)
   await mkdir(dir, { recursive: true })
-  const backgroundPath = join(dir, BACKGROUND_FILE)
-  const promptPath = join(dir, PROMPT_FILE)
-  const draftPath = join(dir, DRAFT_FILE)
-  const storyboardPath = join(dir, STORYBOARD_FILE)
+  const backgroundPath = join(dir, AG_BACKGROUND_FILE)
+  const promptPath = join(dir, AG_PROMPT_FILE)
+  const draftPath = join(dir, AG_DRAFT_FILE)
+  const storyboardPath = join(dir, AG_STORYBOARD_FILE)
   const background = buildBackgroundMarkdown({ post, materials, channelContext, now })
   const prompt = buildAntigravityPrompt({ post, backgroundPath, draftPath, storyboardPath, count: materials.length })
   await writeFile(backgroundPath, background, 'utf8')

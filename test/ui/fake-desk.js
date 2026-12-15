@@ -164,11 +164,12 @@ export async function draftImportFiles() {
 
 export async function draftImport(id, payload = {}) {
   const target = payload.target || 'draft'
+  const effective = target === 'auto' ? 'both' : target
   const post = snapshot.state.posts.find(row => row.id === id)
   if (!post) throw new Error('找不到这个帖子')
   const applied = {
-    draft: target === 'draft' || target === 'both',
-    storyboard: target === 'storyboard' || target === 'both',
+    draft: effective === 'draft' || effective === 'both',
+    storyboard: effective === 'storyboard' || effective === 'both',
   }
   const patch = { updatedAt: '2026-12-14T12:05:00.000Z' }
   if (applied.draft) {
@@ -190,6 +191,10 @@ export async function draftImport(id, payload = {}) {
   return {
     target,
     applied,
+    files: applied.draft || applied.storyboard ? {
+      draft: applied.draft ? '初稿-Antigravity.md' : '',
+      storyboard: applied.storyboard ? '视频口播分镜脚本-Antigravity.md' : '',
+    } : {},
     file: payload.filename || '视频口播分镜脚本-Antigravity.md',
     warnings: [],
     post: snapshot.state.posts.find(row => row.id === id),

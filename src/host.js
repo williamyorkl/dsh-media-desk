@@ -35,7 +35,7 @@ import { applyAgPatches, buildHandoffPayload, normalizeVisualAsset, readPendingA
 import { patchRecord, recordFor } from './segment-visual.js'
 import { channelContextBlock, normalizePersona } from './persona.js'
 import { postFolderOf, writeDraftHandoff } from './antigravity.js'
-import { AG_IMPORT_MAX_BYTES, listAgMarkdownFiles, parseStoryboardMarkdown, parseVideoScriptMarkdown, resolveInsideDirs } from './ag-import.js'
+import { AG_IMPORT_MAX_BYTES, listAgMarkdownFiles, parseStoryboardMarkdown, parseVideoScriptMarkdown, pickAutoImportFiles, readAgGuide, resolveInsideDirs } from './ag-import.js'
 import { normalizePolishResult, polishPrompts } from './polish.js'
 import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
 import { fallbackMatchShots, hasVisualIndex, indexVideoScenes, matchShotsPrompts, normalizeShotMatches, visionConfig } from './visual-index.js'
@@ -821,7 +821,134 @@ async function readDraftImport(store, desk, post, body) {
 }
 
 /**
+ * 把已经解析好的视频稿 / 口播分镜稿写进帖子，并在需要时重新解析镜头表。
+ * @param {object} store - 文档层。
+ * @param {object} desk - 插件运行时。
+ * @param {{postId: string, target: string, draft?: object|null, storyboard?: object|null}} payload - 视频稿与口播稿。
+ * @returns {Promise<{applied: object, plan: object|null, state: object}>} 落库结果。
+ */
+async function commitDraftImport(store, desk, { postId, target, draft = null, storyboard = null }) {
+  const now = new Date().toISOString()
+  let appliedDraft = false
+  let appliedStoryboard = false
+  const next = await store.mutate(tr('导入 Antigravity 成果'), (draftState) => {
+    const row = (draftState.posts ?? []).find(entry => entry.id === postId)
+    if (!row) return draftState
+    if (draft?.text) {
+      row.draft = draft.text.slice(0, 200_000)
+      if (draft.title) row.title = draft.title.slice(0, 80)
+      // 整篇换过：锚在旧稿子上的引用、标注、AI 标记和对话都清掉
+      row.citations = []
+      row.aiMarks = []
+      row.annotations = []
+      row.threads = []
+      row.chat = []
+      row.draftStats = null
+      row.draftSources = null
+      delete row.draftModel
+      row.draftOrigin = { source: 'antigravity', file: draft.file || '', at: now }
+      row.draftedAt = now
+      row.updatedAt = now
+      appliedDraft = true
+    }
+    if (storyboard?.hasStoryboard) {
+      if (row.videoCard?.raw) row.videoCardPrev = row.videoCard
+      row.videoCard = { raw: storyboard.markdown.slice(0, 200_000), at: now, origin: 'antigravity', source: storyboard.file || '' }
+      row.updatedAt = now
+      appliedStoryboard = true
+    }
+    row.agHandoff = {
+      ...(row.agHandoff ?? {}),
+      lastImport: {
+        target,
+        files: { draft: draft?.file || '', storyboard: storyboard?.file || '' },
+        at: now,
+        applied: { draft: appliedDraft, storyboard: appliedStoryboard },
+      },
+    }
+    return draftState
+  })
+
+  let finalState = next
+  let plan = null
+  const latestPost = (next.posts ?? []).find(row => row.id === postId)
+  // 导入分镜稿要立刻解析；只导入视频稿时，如果之前已经有剪辑卡，也重新对齐一遍
+  if (appliedStoryboard || (appliedDraft && latestPost?.videoCard?.raw)) {
+    const built = await buildPostVideoPlan(store, desk, postId)
+    plan = built.plan
+    finalState = built.state
+  }
+  return { applied: { draft: appliedDraft, storyboard: appliedStoryboard }, plan, state: finalState }
+}
+
+async function readAutoImportFile(dirs, file) {
+  if (!file?.path) return null
+  const target = resolveInsideDirs(dirs, file.path)
+  if (!target) return null
+  const info = await stat(target).catch(() => null)
+  if (!info?.isFile() || info.size > AG_IMPORT_MAX_BYTES) return null
+  const markdown = await readFile(target, 'utf8')
+  if (markdown.length > 200_000) return null
+  return { markdown, name: basename(target), path: target }
+}
+
+/**
+ * 自动导入：按导出目录里的指引文件找视频稿和口播稿（分镜稿）Markdown，
+ * 不再让用户从列表里手动挑。
+ */
+async function autoImportDraftHandoff(store, desk, postId) {
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  const settings = await desk.settings.read()
+  const dirs = agImportDirs(settings, post)
+  const guide = await readAgGuide(dirs)
+  const files = await listAgMarkdownFiles({ dirs })
+  if (!files.length) {
+    throw Object.assign(new Error(tr('导出目录里还没有 Markdown 成果。先点「导出给 Antigravity」，等 Antigravity 生成后再点一次导入')), { status: 400 })
+  }
+  const picked = pickAutoImportFiles(files, guide)
+  const warnings = []
+  let draft = null
+  if (picked.draft) {
+    const file = await readAutoImportFile(dirs, picked.draft)
+    if (file) {
+      const script = parseVideoScriptMarkdown(file.markdown)
+      if (script.text) draft = { ...script, file: file.name }
+    }
+  }
+  let storyboard = null
+  if (picked.storyboard) {
+    const file = await readAutoImportFile(dirs, picked.storyboard)
+    if (file) {
+      const parsed = parseStoryboardMarkdown(file.markdown)
+      if (parsed.hasStoryboard) storyboard = { ...parsed, file: file.name }
+    }
+  }
+  if (!draft && !storyboard) {
+    throw Object.assign(new Error(tr('导出目录里没有识别到视频稿或口播稿 Markdown，请确认 Antigravity 已按指引文件写回')), { status: 400 })
+  }
+  if (!draft) warnings.push(tr('没有识别到视频稿，已只导入口播稿'))
+  if (!storyboard) warnings.push(tr('没有识别到口播稿，已只导入视频稿'))
+  const saved = await commitDraftImport(store, desk, { postId, target: 'auto', draft, storyboard })
+  return {
+    target: 'auto',
+    applied: saved.applied,
+    files: { draft: draft?.file || '', storyboard: storyboard?.file || '' },
+    file: draft?.file || storyboard?.file || '',
+    path: '',
+    title: draft?.title || post.title || '',
+    draft: saved.applied.draft ? (draft?.text ?? '') : '',
+    plan: saved.plan,
+    warnings,
+    post: (saved.state.posts ?? []).find(row => row.id === postId),
+    state: saved.state,
+  }
+}
+
+/**
  * 导入 Antigravity 成果：
+ * - auto：读指引文件和导出目录，自动识别并导入视频稿 + 口播稿；
  * - draft：只导入视频稿，替换正文与标题；
  * - storyboard：只导入视频镜头分镜稿，写进「视频稿」面板并解析；
  * - both：同一份 Markdown 里两样都导。
@@ -831,6 +958,7 @@ async function importDraftHandoff(store, desk, body) {
   const state = await store.read()
   const post = (state.posts ?? []).find(row => row.id === postId)
   if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (String(body?.target) === 'auto') return autoImportDraftHandoff(store, desk, postId)
   const target = ['draft', 'storyboard', 'both'].includes(String(body?.target)) ? String(body.target) : 'draft'
   const { markdown, name, path } = await readDraftImport(store, desk, post, body)
   if (!markdown.trim()) throw Object.assign(new Error(tr('Markdown 文件是空的')), { status: 400 })
@@ -854,62 +982,21 @@ async function importDraftHandoff(store, desk, body) {
     warnings.push(tr('没有读到视频稿正文，已只导入分镜稿'))
   }
 
-  const now = new Date().toISOString()
-  let appliedDraft = false
-  let appliedStoryboard = false
-  const next = await store.mutate(tr('导入 Antigravity 成果'), (draft) => {
-    const row = (draft.posts ?? []).find(entry => entry.id === postId)
-    if (!row) return draft
-    if (wantsDraft && script.text) {
-      row.draft = script.text.slice(0, 200_000)
-      if (script.title) row.title = script.title.slice(0, 80)
-      // 整篇换过：锚在旧稿子上的引用、标注、AI 标记和对话都清掉
-      row.citations = []
-      row.aiMarks = []
-      row.annotations = []
-      row.threads = []
-      row.chat = []
-      row.draftStats = null
-      row.draftSources = null
-      delete row.draftModel
-      row.draftOrigin = { source: 'antigravity', file: name, at: now }
-      row.draftedAt = now
-      row.updatedAt = now
-      appliedDraft = true
-    }
-    if (wantsStoryboard && storyboard.hasStoryboard) {
-      if (row.videoCard?.raw) row.videoCardPrev = row.videoCard
-      row.videoCard = { raw: storyboard.markdown.slice(0, 200_000), at: now, origin: 'antigravity', source: name }
-      row.updatedAt = now
-      appliedStoryboard = true
-    }
-    row.agHandoff = {
-      ...(row.agHandoff ?? {}),
-      lastImport: { target, file: name, at: now, applied: { draft: appliedDraft, storyboard: appliedStoryboard } },
-    }
-    return draft
-  })
-
-  let finalState = next
-  let plan = null
-  const latestPost = (next.posts ?? []).find(row => row.id === postId)
-  // 导入分镜稿要立刻解析；只导入视频稿时，如果之前已经有剪辑卡，也重新对齐一遍
-  if (appliedStoryboard || (appliedDraft && latestPost?.videoCard?.raw)) {
-    const built = await buildPostVideoPlan(store, desk, postId)
-    plan = built.plan
-    finalState = built.state
-  }
+  const draft = wantsDraft && script.text ? { ...script, file: name } : null
+  const shot = wantsStoryboard && storyboard.hasStoryboard ? { ...storyboard, file: name } : null
+  const saved = await commitDraftImport(store, desk, { postId, target, draft, storyboard: shot })
   return {
     target,
-    applied: { draft: appliedDraft, storyboard: appliedStoryboard },
+    applied: saved.applied,
+    files: { draft: draft?.file || '', storyboard: shot?.file || '' },
     file: name,
     path: path || '',
     title: script.title || post.title || '',
-    draft: appliedDraft ? script.text : '',
-    plan,
+    draft: saved.applied.draft ? script.text : '',
+    plan: saved.plan,
     warnings,
-    post: (finalState.posts ?? []).find(row => row.id === postId),
-    state: finalState,
+    post: (saved.state.posts ?? []).find(row => row.id === postId),
+    state: saved.state,
   }
 }
 

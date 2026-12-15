@@ -201,7 +201,7 @@ await settle()
 await sleep(300)
 check('重新导出后没报错', await js(`document.querySelectorAll('.md-video-build.is-error').length`), 0)
 
-// Antigravity 成果导入：视频稿进正文，分镜稿进「视频稿」面板
+// Antigravity 成果自动导入：点一下按导出目录的指引识别，不用选文件
 await js(`(() => {
   const b = [...document.querySelectorAll('.md-post-head button')].find(x => x.textContent.trim() === '视频稿')
   if (!b) return 'missing'
@@ -218,34 +218,12 @@ await js(`(() => {
   return 'ok'
 })()`)
 await settle()
-await sleep(200)
-check('导入面板列出两份 Markdown', await js(`JSON.stringify([...document.querySelectorAll('.md-ag-import-file .md-ag-import-name b')].map(e => e.textContent).filter(Boolean))`), ['初稿-Antigravity.md', '视频口播分镜脚本-Antigravity.md'])
-check('含两部分的文件有「全部导入」', await js(`[...document.querySelectorAll('.md-ag-import-file')].find(r => r.textContent.includes('视频口播分镜脚本-Antigravity.md'))?.textContent.includes('全部导入') ?? false`), true)
-
-await js(`(() => {
-  const row = [...document.querySelectorAll('.md-ag-import-file')].find(r => r.textContent.includes('初稿-Antigravity.md'))
-  const b = row && [...row.querySelectorAll('button')].find(x => x.textContent.trim() === '导入视频稿')
-  if (!b) return 'missing'
-  b.click()
-  return 'ok'
-})()`)
-await settle()
-await sleep(200)
-check('导入视频稿：标题和正文更新', await js(`JSON.stringify((() => { const p = window.__desk().state.posts[0]; return [p.title, p.draft] })())`), ['导入标题', '导入的第一段。\n\n导入的第二段。'])
-check('导入视频稿：还没打开视频稿面板', await js(`document.querySelectorAll('.md-video-panel').length`), 0)
-
-await js(`(() => {
-  const row = [...document.querySelectorAll('.md-ag-import-file')].find(r => r.textContent.includes('视频口播分镜脚本-Antigravity.md'))
-  const b = row && [...row.querySelectorAll('button')].find(x => x.textContent.trim() === '仅分镜稿')
-  if (!b) return 'missing'
-  b.click()
-  return 'ok'
-})()`)
-await settle()
 await sleep(300)
-check('导入分镜稿：原文存进视频稿', String(await js(`window.__desk().state.posts[0].videoCard?.raw ?? ''`)).includes('第 1 段 · 开场'), true)
-check('导入分镜稿：两段解析落库', await js(`window.__desk().state.posts[0].videoPlan?.segments?.length ?? 0`), 2)
-check('导入分镜稿：自动打开视频稿面板', await js(`document.querySelectorAll('.md-video-panel').length`), 1)
+check('自动导入：标题和正文更新', await js(`JSON.stringify((() => { const p = window.__desk().state.posts[0]; return [p.title, p.draft] })())`), ['导入标题', '导入的第一段。\n\n导入的第二段。'])
+check('自动导入：视频稿原文存进去', String(await js(`window.__desk().state.posts[0].videoCard?.raw ?? ''`)).includes('第 1 段 · 开场'), true)
+check('自动导入：两段解析落库', await js(`window.__desk().state.posts[0].videoPlan?.segments?.length ?? 0`), 2)
+check('自动导入：没有弹出选择文件面板', await js(`document.querySelectorAll('.md-ag-import').length`), 0)
+check('自动导入：自动打开视频稿面板', await js(`document.querySelectorAll('.md-video-panel').length`), 1)
 
 if (failures.length) {
   console.error(`\n${failures.length} 项失败`)

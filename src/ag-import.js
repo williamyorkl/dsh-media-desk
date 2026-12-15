@@ -4,11 +4,12 @@ import { existsSync } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { parseCard } from './video-card.js'
+import { AG_BACKGROUND_FILE, AG_PROMPT_FILE } from './antigravity.js'
 
 export const AG_IMPORT_MAX_BYTES = 2_000_000
 const MAX_DEPTH = 3
 const MAX_FILES = 200
-const INPUT_FILES = new Set(['Antigravity-初稿任务.md', '素材背景.md'])
+const INPUT_FILES = new Set([AG_PROMPT_FILE, AG_BACKGROUND_FILE])
 
 /** 导出时自己写进去的任务书 / 背景材料不是 Antigravity 的成果。 */
 export function isAgInputFile(name) {
@@ -120,6 +121,107 @@ export function inspectAgMarkdown(markdown) {
     hasStoryboard,
     segments: storyboard.card.segments.length,
     kind: hasScript && hasStoryboard ? 'both' : hasStoryboard ? 'storyboard' : hasScript ? 'script' : 'empty',
+  }
+}
+
+function manifestPath(value) {
+  return String(value ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')
+}
+
+/**
+ * 从指引文件（Prompt）里读交付物清单：
+ * `<!-- media-desk-deliverables {"draft":"初稿-Antigravity.md","storyboard":"视频口播分镜脚本-Antigravity.md"} -->`
+ * @param {string} markdown - 指引文件内容。
+ * @returns {{draft?: string, storyboard?: string}} 视频稿 / 口播稿（分镜稿）的文件名。
+ */
+export function parseGuideDeliverables(markdown) {
+  const hit = String(markdown ?? '').match(/<!--\s*media-desk-deliverables\s*([\s\S]*?)-->/i)
+  if (!hit) return {}
+  try {
+    const data = JSON.parse(hit[1].trim())
+    const draft = manifestPath(data?.draft ?? data?.videoScript ?? data?.video)
+    const storyboard = manifestPath(data?.storyboard ?? data?.voiceScript ?? data?.voice ?? data?.shotScript)
+    return {
+      ...(draft ? { draft } : {}),
+      ...(storyboard ? { storyboard } : {}),
+    }
+  } catch {
+    return {}
+  }
+}
+
+/** 读这篇帖子导出目录里的指引文件（含自动导入需要的文件清单）。 */
+export async function readAgGuide(dirs = []) {
+  for (const dir of dirs ?? []) {
+    if (!dir) continue
+    const file = join(dir, AG_PROMPT_FILE)
+    try {
+      const markdown = await readFile(file, 'utf8')
+      return { path: file, ...parseGuideDeliverables(markdown) }
+    } catch {}
+  }
+  return { path: '', draft: '', storyboard: '' }
+}
+
+function sameGuideFile(file, wanted) {
+  const target = manifestPath(wanted)
+  if (!target) return false
+  const rel = manifestPath(file?.rel ?? '')
+  return rel === target || basename(rel) === basename(target) || file?.name === basename(target)
+}
+
+function newestFirst(a, b) {
+  return (Number(b?.mtimeMs) || 0) - (Number(a?.mtimeMs) || 0) || String(a?.name ?? '').localeCompare(String(b?.name ?? ''))
+}
+
+function bestBy(files, scoreOf) {
+  return files
+    .map(file => ({ file, score: scoreOf(file) }))
+    .filter(row => row.score > 0)
+    .sort((a, b) => b.score - a.score || newestFirst(a.file, b.file))[0]?.file ?? null
+}
+
+function draftScore(file) {
+  const name = String(file?.name ?? '')
+  let score = 0
+  if (/初稿/i.test(name)) score += 8
+  if (/视频稿/.test(name)) score += 5
+  if (/口播稿/.test(name) && !/分镜|镜头/.test(name)) score += 2
+  if (/分镜|镜头/.test(name)) score -= 7
+  if (file.kind === 'script') score += 5
+  else if (file.kind === 'both') score += 1
+  if (!String(file.rel ?? '').includes('/')) score += 1
+  return score
+}
+
+function storyboardScore(file) {
+  const name = String(file?.name ?? '')
+  let score = 0
+  if (/分镜|镜头/.test(name)) score += 8
+  if (/视频口播分镜/.test(name)) score += 5
+  if (/口播稿/.test(name)) score += 3
+  if (/初稿/.test(name)) score -= 8
+  if (/视频稿/.test(name) && !/分镜|镜头/.test(name)) score -= 4
+  if (file.kind === 'storyboard') score += 4
+  else if (file.kind === 'both') score += 2
+  if (!String(file.rel ?? '').includes('/')) score += 1
+  return score
+}
+
+/**
+ * 自动导入时从导出目录的 Markdown 里挑出对应的两份：
+ * 先认指引文件里写明的文件名，找不到再按文件名和内容识别。
+ * @param {object[]} files - listAgMarkdownFiles 的结果。
+ * @param {{draft?: string, storyboard?: string}} [guide] - parseGuideDeliverables 的结果。
+ * @returns {{draft: object|null, storyboard: object|null}} 视频稿文件和口播稿（分镜稿）文件。
+ */
+export function pickAutoImportFiles(files, guide = {}) {
+  const list = Array.isArray(files) ? files : []
+  const prescribedDraft = guide.draft ? list.find(file => sameGuideFile(file, guide.draft) && file.hasScript) : null
+  const prescribedStoryboard = guide.storyboard ? list.find(file => sameGuideFile(file, guide.storyboard) && file.hasStoryboard) : null
+  return {
+    draft: prescribedDraft ?? bestBy(list.filter(file => file.hasScript), draftScore),
+    storyboard: prescribedStoryboard ?? bestBy(list.filter(file => file.hasStoryboard), storyboardScore),
   }
 }
 
