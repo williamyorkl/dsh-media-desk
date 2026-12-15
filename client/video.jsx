@@ -1,6 +1,6 @@
 // 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影切片（只下名场面，不下整片）、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
-import { loadDesk, mediaFrameSrc, mediaPreviewSrc, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
+import { loadDesk, mediaFrameSrc, mediaPreviewSrc, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoReview, videoScenes, videoSegment } from './desk.js'
 import { t } from './i18n.js'
 import { previewBox } from './preview-layout.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
@@ -211,6 +211,8 @@ export function VideoPanel({ post }) {
   const [build, setBuild] = React.useState(null)
   const [handoff, setHandoff] = React.useState(null)
   const [handoffBusy, setHandoffBusy] = React.useState(false)
+  const [reviewNotes, setReviewNotes] = React.useState(post.videoReview?.notes ?? '')
+  const [reviewBusy, setReviewBusy] = React.useState(false)
   const [picks, setPicks] = React.useState(post.videoPicks ?? {})
   const videos = useDesk(s => s.state?.items) ?? []
   const videoItems = React.useMemo(() => videos.filter(item => item?.clip?.video?.src || item?.kind === 'video'), [videos])
@@ -227,6 +229,9 @@ export function VideoPanel({ post }) {
     if (post.videoPlan) setPlan(post.videoPlan)
     if (post.videoPicks) setPicks(post.videoPicks)
   }, [post.videoCard?.at, post.videoPlan?.at, post.videoPrepareAt])
+  React.useEffect(() => {
+    setReviewNotes(post.videoReview?.notes ?? '')
+  }, [post.videoReview?.at])
 
   /** 保存原文；返回是否成功。 */
   const save = async () => {
@@ -397,6 +402,38 @@ export function VideoPanel({ post }) {
     }
   }
 
+  /** 保存审片意见；send=true 时紧接着打包 handoff（带当前成片的逐段样张）。 */
+  const saveReview = async (send = false) => {
+    if (reviewBusy) return
+    const notes = reviewNotes.trim()
+    if (!notes) {
+      toast(t('先写审片反馈'), { error: true })
+      return
+    }
+    if (dirty && !(await save())) return
+    setReviewBusy(true)
+    try {
+      await videoReview(post.id, notes)
+      await loadDesk().catch(() => {})
+      if (!send) {
+        toast(t('审片反馈已保存；点「保存并发回 Antigravity 修订」会连同成片样张打包'))
+        return
+      }
+      const data = await videoHandoff(post.id)
+      setHandoff(data)
+      if (data?.promptText && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(data.promptText).catch(() => {})
+      }
+      const frames = data?.handoff?.reviewFrames?.length ?? 0
+      toast(t('已经发回 Antigravity 修订，附带 {n} 张成片样张；指令已复制', { n: frames }))
+      await loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setReviewBusy(false)
+    }
+  }
+
   /** 改一段的视觉卡：段落提示词、某一镜的去向（电影/生图/动效）。 */
   const patchSegment = async (segKey, patch) => {
     try {
@@ -535,6 +572,13 @@ export function VideoPanel({ post }) {
           onHandoff={sendToAntigravity}
           handoff={handoff}
           handoffBusy={handoffBusy}
+          review={post.videoReview ?? null}
+          reviewNotes={reviewNotes}
+          onReviewNotes={setReviewNotes}
+          onSaveReview={() => saveReview(false)}
+          onReviewHandoff={() => saveReview(true)}
+          reviewBusy={reviewBusy}
+          captionSpec={post.captionSpec ?? null}
           onSyncAg={async () => { await loadDesk().catch(() => {}); if (await parse()) toast(t('已同步 Antigravity 产物')) }}
           onClearVisual={clearVisualAsset}
           onSegmentPatch={patchSegment}
@@ -581,7 +625,7 @@ const SHOT_KINDS = [
  * 一段一张卡：段头点一下跳时间，段里每一镜能选「电影 / 生图 / 动效」，
  * 段落提示词直接改，改完只重做这一段，别的段落已经排好的东西不动。
  */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, review = null, reviewNotes = '', onReviewNotes, onSaveReview, onReviewHandoff, reviewBusy = false, captionSpec = null, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
   const [sceneLoading, setSceneLoading] = React.useState(false)
@@ -660,6 +704,17 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
   const planAt = Date.parse(plan.at ?? '')
   const filmAt = Date.parse(render?.at ?? '')
   const staleFilm = film && Number.isFinite(planAt) && Number.isFinite(filmAt) && planAt > filmAt + 1000
+  const reviewAt = Date.parse(review?.at ?? '')
+  const captionAt = Date.parse(captionSpec?.at ?? '')
+  const captionPending = Boolean(review?.notes) && (!captionSpec || !Number.isFinite(captionAt) || (Number.isFinite(reviewAt) && captionAt < reviewAt))
+  const captionLabel = captionSpec
+    ? t('字幕规范已回传：{font} {size}px · 安全区 y：{top}–{bottom}', {
+      font: captionSpec.style?.fontFamily || '—',
+      size: captionSpec.style?.fontSize ?? '—',
+      top: captionSpec.safeArea?.top ?? '—',
+      bottom: captionSpec.safeArea?.bottom ?? '—',
+    })
+    : ''
   const matchedShots = Object.keys(picks ?? {}).length
   const genShots = plan.segments.flatMap(segment => segment.shots.filter(shot => shot.kind !== 'clip'))
   const genPending = genShots.filter(shot => !shot.visualAsset?.file).length
@@ -718,11 +773,15 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           <div className="md-ag-handoff-head">
             <b>{handoff.handoff?.scope === 'segment' ? t('这一段的任务包已经写好') : t('已交给 Antigravity Pro（Gemini 视觉导演）')}</b>
             <small>
-              {handoff.handoff?.scope === 'segment' ? t('只重做第 {n} 段', { n: handoff.handoff?.segments?.[0]?.no ?? '?' }) : t('{a} 段 · 待生图 {b} 张 · 待动效 {c} 段', {
-                a: handoff.handoff?.counts?.segments ?? plan.segments.length,
-                b: handoff.handoff?.counts?.pendingImages ?? 0,
-                c: handoff.handoff?.counts?.pendingMotions ?? 0,
-              })}
+              {handoff.handoff?.scope === 'segment'
+                ? t('只重做第 {n} 段', { n: handoff.handoff?.segments?.[0]?.no ?? '?' })
+                : handoff.handoff?.reviewFeedback
+                  ? t('审片返工 · {n} 张成片样张 · 必须回传字幕规范', { n: handoff.handoff?.reviewFrames?.length ?? 0 })
+                  : t('{a} 段 · 待生图 {b} 张 · 待动效 {c} 段', {
+                    a: handoff.handoff?.counts?.segments ?? plan.segments.length,
+                    b: handoff.handoff?.counts?.pendingImages ?? 0,
+                    c: handoff.handoff?.counts?.pendingMotions ?? 0,
+                  })}
             </small>
             <span className="md-grow" />
             <button type="button" className="md-btn is-small" onClick={() => { navigator.clipboard?.writeText(handoff.promptText).catch(() => {}); toast(t('已复制指令')) }}>
@@ -739,6 +798,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
       <div className={`md-video-body ${film ? 'has-film' : 'is-empty'}`}>
         <div className="md-video-stage">
           {film ? (
+            <>
             <div className="md-video-result">
               <video
                 ref={player}
@@ -763,6 +823,47 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
               {stuck ? <p className="md-video-stale">{t('这条成片在当前页面跳不动（播放器拿不到可定位的进度），刷新一次页面再试。')}</p> : null}
               {staleFilm ? <p className="md-video-stale">{t('这版成片是改稿前剪的，时间可能对不上，重新导出后再对。')}</p> : null}
             </div>
+            <div className="md-video-review">
+              <div className="md-video-review-head">
+                <b>{t('审片反馈')}</b>
+                {review?.notes ? <small>{t('已保存审片反馈')}</small> : null}
+                <span className="md-grow" />
+                {captionPending ? (
+                  <small className="is-warn">{t('等待 Antigravity 回传 captionSpec（字幕样式/安全区）')}</small>
+                ) : captionSpec ? (
+                  <small className="is-ok">{captionLabel}</small>
+                ) : null}
+              </div>
+              <textarea
+                className="md-video-review-input"
+                rows={3}
+                spellCheck={false}
+                value={reviewNotes}
+                onChange={event => onReviewNotes?.(event.target.value)}
+                placeholder={t('写下对当前成片的审美意见：动效有没有停、9:16 有没有多个观点同屏、字幕挡住了什么……')}
+              />
+              <div className="md-video-review-acts">
+                <small>{t('打包时自动附上每段成片样张，要求 Antigravity 回传字幕样式/安全区。')}</small>
+                <span className="md-grow" />
+                <button
+                  type="button"
+                  className="md-btn is-small"
+                  disabled={reviewBusy || busy || !reviewNotes.trim()}
+                  onClick={onSaveReview}
+                >
+                  {reviewBusy ? t('保存中…') : t('保存反馈')}
+                </button>
+                <button
+                  type="button"
+                  className="md-btn is-small is-primary"
+                  disabled={reviewBusy || busy || !reviewNotes.trim()}
+                  onClick={onReviewHandoff}
+                >
+                  <Icon name="spark" size={11} />{reviewBusy ? t('打包中…') : t('保存并发回 Antigravity 修订')}
+                </button>
+              </div>
+            </div>
+            </>
           ) : (
             <div className="md-video-stage-empty">
               <b>{t('成片还没出来')}</b>

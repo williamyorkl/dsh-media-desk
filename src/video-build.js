@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import { downloadOriginal, refreshCookies } from './clip.js'
 import { mediaEnv } from './scenes.js'
 import { pickStartSec } from './video-card.js'
+import { captionLayoutArgs, captionStyleArgs } from './caption-spec.js'
 
 const run = promisify(execFile)
 const exec = (cmd, args, options = {}) => run(cmd, args, { env: mediaEnv(), maxBuffer: 32 * 1024 * 1024, ...options })
@@ -354,7 +355,7 @@ export async function exportProject(client, projectId, { resolution = '1080p' } 
  * @param {object} options - 构建参数。
  * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
  */
-export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, voiceDurationMs = 0, filesDir = '', items = [], picks = {}, visualAssets = null, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
+export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, voiceDurationMs = 0, filesDir = '', items = [], picks = {}, visualAssets = null, captionSpec = null, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
   if (!voicePath) throw new Error('还没有配音音频，先生成口播')
   const stage = (name, detail = '') => onProgress({ stage: name, detail, at: new Date().toISOString() })
 
@@ -705,13 +706,22 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
     if (cards.length) {
       const track = await client.call('edit_captions', { projectId, action: 'create_track', name: '字幕' })
       const captionTrackId = track.trackId
-      // 设定电影感简洁白字 + 深色描边，压在宽银幕下方清晰易读
+      // 字幕审美归 Antigravity：有 captionSpec 就按它落 ChatCut 样式和位置，没回传才用插件默认。
       await client.call('edit_captions', {
         projectId,
         action: 'set_track_style',
         trackId: captionTrackId,
-        style: { fontSize: '48px', color: '#FCFCF6', strokeColor: '#0A0A0D', strokeWidth: 3 },
-      }).catch(() => {})
+        style: captionStyleArgs(captionSpec),
+      })
+      const captionLayout = captionLayoutArgs(captionSpec)
+      if (captionLayout) {
+        await client.call('edit_captions', {
+          projectId,
+          action: 'update_track',
+          trackId: captionTrackId,
+          layout: captionLayout,
+        })
+      }
 
       let rev = track.revision
       for (let i = 0; i < cards.length; i += 80) {

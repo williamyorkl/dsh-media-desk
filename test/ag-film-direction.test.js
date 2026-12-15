@@ -82,7 +82,7 @@ test('任务包：把电影线索与硬规则交给 Antigravity，并要求它�
   assert.match(hints[0].evidence, /电影素材|电影感/)
 
   const handoff = buildHandoffPayload({ state, post, plan: planWithImage, root: '/tmp/x', filesDir: '/tmp/x/files' })
-  assert.equal(handoff.version, 3)
+  assert.equal(handoff.version, 4)
   assert.equal(handoff.counts.filmCandidates, 1)
   assert.equal(handoff.filmReferenceCandidates[0].segmentKey, segmentKey)
   assert.match(handoff.promptText, /电影裁定/)

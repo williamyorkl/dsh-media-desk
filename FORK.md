@@ -442,3 +442,23 @@ Antigravity 侧的对应修改在本机 `~/.gemini/config/skills/media-desk-visu
   - `ChatCutClient` 失败解析会读取 `results[].error`，不再只剩「ChatCut 调用失败：push_asset」；Antigravity 视觉导演 SKILL 增加字体硬规则。
 - 测试新增：`voiceBuildReadiness`、`voiceTrackFrames`、`chatcutFailureMessage`、`motionFontProperties`。`npm test` **413** 项全绿。
 - 目标帖 E2E 出片成功：**1080×1920 / 30fps / 288.6s / H.264+AAC / 206MB / 18 镜 / 108 字幕**，5 段 MG + 2 张生图 + 《奥德赛 (1997)》电影段全部入片；`videoPlan.timing = voice`，片段 4 入点仍为 0:42。
+
+## 审片反馈 → Antigravity 返工 → 字幕规范（2026-12-15 续）
+
+成片做出来之后，用户审片意见原本只能口头传，handoff 里没有审片入口。现在补成闭环：
+
+- 成片播放器下方新增「审片反馈」：保存到 `post.videoReview`（意见、审片时对应的成片版本、发送时间）。点「保存并发回 Antigravity 修订」会先保存意见，再打包发回。
+- `video/handoff` 在存在审片反馈时，用 ffmpeg 从当前成片抽**逐段成片样张**：动效段取 4 个时间点（能看到有没有 6 秒后停住），生图/电影段取中点；文件写 `media-desk/files/review_*.jpg`。handoff 升到 v4，带 `reviewFeedback`、`reviewFrames`（inspect 里会给 `fileAbs`）、`captionSpecRequired` 和当前 `captionSpec`。`desk_bridge.py inspect` 新增 `reviewFeedback` / `reviewFrames` / `captionSpec` / `render`。
+- 新增字幕审美契约 `captionSpec`（`style` + `layout` + `safeArea`）：Antigravity 用 `desk_bridge.py caption --post ... --font-family ... --left ... --safe-top ...` 回传；host 同步进 `post.captionSpec`；`buildVideoChatCut` 用 `captionStyleArgs()` / `captionLayoutArgs()` 调 ChatCut `set_track_style` / `update_track`。审片已发出但新 `captionSpec` 还没回来时，`video/build` 会在本地拦住并提示；UI 显示「等待回传」。
+- 全局 handoff 始终要求回传 `captionSpec`；`Antigravity` skill 增加审片返工优先步骤和全片审美铁律：9:16 一屏一主体、不得多列并排；动效时长必须覆盖当前段落并持续在动；素材避开 `captionSpec.safeArea`；字幕样式/位置由 Antigravity 定，插件只执行。
+- 测试：`test/caption-review.test.js` 覆盖 captionSpec 规范化→ChatCut 参数、审片样张时间点、handoff 审片字段、字幕规范同步与待回传拦截；`npm test` **418** 项全绿。
+
+### 本轮实测（2026-12-15 晚）
+
+用户在成片下写了三条审片意见并点「保存并发回 Antigravity 修订」：工作台保存 `videoReview`、抽出 **23 张逐段成片样张**（动效段每段 4 帧、生图/电影每段 1 帧），handoff v4 带上 `reviewFeedback` / `reviewFrames` / `captionSpecRequired=true`。`video/build` 在 captionSpec 未回传时被本地拦住，符合预期。
+
+Antigravity 视觉导演会话读取 `reviewFrames` 并用 `read_file` 看完，重写了 5 段动效（内部时长改为 25.5 / 38.8 / 33.7 / 35.9 / 41.5 秒，一屏一主体，整段持续运动），并回传 `captionSpec`：Noto Sans SC 44px / weight 600 / 4px 深黑描边 / layout `{left:72,top:1540,width:936,height:110}` / safeArea y `1440–1740`。同步后重新出片：**1080×1920 / 30fps / 288.6 秒 / 18 镜 / 108 字幕**，ChatCut 读回的字幕样式与位置和 captionSpec 一致，5 段动效全部入片，安全区内无关键素材被字幕遮挡。
+
+顺带修掉实测暴露的一个同期 bug：`applyAgPatches` 以前只要 manifest 更新就重建 `videoPlan`，哪怕只改了 captionSpec，也会把按真实配音排好的时间轴打回“字数估算”，界面误报“成片是改稿前剪的”。现在只有视觉资产或电影裁定变化才重排，并把 `voiceMarks(post.voiceScript)` 带进重排；单测覆盖。`npm test` **420** 项全绿。
+
+目标帖最终成片在 ChatCut 自动项目 `70cd396e-1a08-4f60-ba4b-cc7589c5d0de`，工作台 `videoRender` 指向它；导出文件复制在 `media-desk/files/cut_wlpi33xg.mp4`。
