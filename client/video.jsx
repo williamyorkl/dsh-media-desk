@@ -1,6 +1,6 @@
 // 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影切片（只下名场面，不下整片）、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
-import { loadDesk, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
+import { loadDesk, mediaFrameSrc, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
 import { t } from './i18n.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon, IconButton } from './ui.jsx'
@@ -46,8 +46,8 @@ function VisualPreview({ rows, index, onIndex, onClose }) {
   }, [index, rows.length, onIndex, onClose])
   if (!current) return null
   const { asset, segment, shot } = current
-  const src = mediaSrc(asset.file, asset.at)
   const mode = assetPreviewMode(asset)
+  const src = mode === 'frame' ? mediaFrameSrc(asset.file, asset.at) : mediaSrc(asset.file, asset.at)
   const ratio = asset.width && asset.height ? `${asset.width} / ${asset.height}` : '9 / 16'
   const typeText = mode === 'frame' ? t('SVG 动效') : mode === 'video' ? t('视频') : t('静帧')
   const segmentText = t('片段 {no}｜{title}', { no: segment.no, title: segment.title })

@@ -22,3 +22,23 @@ export function mediaUrl(file, media, { protocol = 'http:', version = '' } = {})
   const auth = `t=${encodeURIComponent(media.token)}`
   return `${media.base}${encodeURIComponent(name)}?${cache ? `${auth}&${cache}` : auth}`
 }
+
+/**
+ * 预览 HTML 动效时用的地址：令牌改挂到 mt，避免把 ?t= 误当成动画时间参数。
+ * 动效 HTML 自己会读 ?t=<秒数> 渲染定格帧，看到 t 就停掉循环动画——桌面端原来的
+ * 媒体令牌正好叫 t，所以 iframe 会停在第 0 秒，看起来一片黑。
+ * @param {string} file - 相对地址，如 media-desk/files/a.html。
+ * @param {{base?: string, token?: string}|null} media - 宿主给的前缀和令牌。
+ * @param {{protocol?: string, version?: string}} [options] - 页面协议、缓存参数。
+ * @returns {string} iframe 可以直接用的地址。
+ */
+export function mediaFrameUrl(file, media, { protocol = 'http:', version = '' } = {}) {
+  const src = mediaUrl(file, media, { protocol, version })
+  if (!/^https?:\/\//i.test(src)) return src
+  const url = new URL(src)
+  const token = url.searchParams.get('t')
+  if (!token) return src
+  url.searchParams.delete('t')
+  url.searchParams.set('mt', token)
+  return url.toString()
+}
