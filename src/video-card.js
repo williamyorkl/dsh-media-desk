@@ -95,7 +95,19 @@ function parseMarkdownSegments(lines) {
   })
   if (!heads.length) return null
   const segments = heads.map((head, i) => {
-    const block = lines.slice(head.index + 1, heads[i + 1]?.index ?? lines.length).join('\n')
+    // Antigravity 的导出稿常在最后一段后面继续写「开拍清单 / 速查清单」。
+    // 这些是交付附录，不是最后一段的画面，不能混进该段镜头。
+    const next = heads[i + 1]?.index ?? lines.length
+    let stop = next
+    const headLevel = (lines[head.index].match(/^#+/)?.[0]?.length) ?? 3
+    for (let j = head.index + 1; j < next; j += 1) {
+      const level = (lines[j].match(/^(#{1,6})\s+/)?.[1]?.length) ?? 0
+      if (level && level <= headLevel && !MD_SEGMENT_HEAD.test(lines[j])) {
+        stop = j
+        break
+      }
+    }
+    const block = lines.slice(head.index + 1, stop).join('\n')
     const fields = readMarkdownFields(block)
     const caption = markdownText(fields.caption ?? '').trim()
     const sfx = markdownText(fields.sfx ?? '').trim()
@@ -607,10 +619,10 @@ export function materialResolver(items, bindings = {}) {
 
 /**
  * 卡片 + 稿子 + 素材 → 一份可以直接看的镜头表。
- * @param {{raw: string, draft: string, items: object[]}} input - 卡片原文、正文、素材。
+ * @param {{raw: string, draft: string, items: object[], filmSpecs?: object[]}} input - 卡片原文、正文、素材、电影选片决定。
  * @returns {object} plan（含 warnings）。
  */
-export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {}, visualAssets = {}, segmentVisuals = {} }) {
+export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = {}, visualAssets = {}, segmentVisuals = {}, filmSpecs = [] }) {
   const card = parseCard(raw)
   const warnings = [...card.warnings]
   const aligned = alignSegments(draft, card.segments)
@@ -642,10 +654,31 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
       if (shot.atMs < cursor || shot.atMs > segment.endMs) shot.atMs = cursor
       cursor = shot.atMs
     }
+    // Antigravity 已经为这一段裁定了一部电影（filmSpec 带 segmentKey）：
+    // 这一段的画面必须以电影切片为准，旧的生图/动效整段卡不能覆盖它。
+    const filmSpec = (Array.isArray(filmSpecs) ? filmSpecs : []).find(
+      spec => spec?.segmentKey && String(spec.segmentKey) === visualKey && String(spec.alias || '').trim(),
+    ) ?? null
     // Antigravity 的段落级视觉卡（visualAssets 的 key 是段落 key，而不是「段号-镜号」）：
     // 一张图/一段动效盖住整段，就不再铺这段里的分镜；清掉资产后会回到原来的分镜。
-    const segmentAsset = visualAssets?.[visualKey] ?? null
-    const segmentShots = segmentAsset?.file
+    const segmentAsset = filmSpec ? null : (visualAssets?.[visualKey] ?? null)
+    const segmentShots = filmSpec
+      ? [{
+        index: 0,
+        kind: 'clip',
+        prompt: '',
+        text: filmSpec.scene || filmSpec.alias || segment.title,
+        material: String(filmSpec.alias || '').trim().replace(/[《》]/g, ''),
+        trigger: '',
+        flashMs: 0,
+        durationMs: Math.max(1500, segment.endMs - segment.startMs),
+        effect: '',
+        keepAudio: false,
+        atMs: segment.startMs,
+        filmSpec,
+        segmentWide: true,
+      }]
+      : segmentAsset?.file
       ? [{
         index: 0,
         kind: segmentAsset.kind === 'image' ? 'image' : 'motion',

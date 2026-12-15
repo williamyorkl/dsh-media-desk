@@ -1052,6 +1052,7 @@ async function createVideoHandoff(store, desk, postId, segKey = '') {
       bindings: post.videoRefs ?? {},
       visualAssets: post.visualAssets ?? {},
       segmentVisuals: post.segmentVisuals ?? {},
+      filmSpecs: post.filmSpecs ?? [],
     })
   }
   const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir, segKey })
@@ -1081,6 +1082,7 @@ async function patchSegmentVisual(ctx, store, desk, body) {
     bindings: post.videoRefs ?? {},
     visualAssets: post.visualAssets ?? {},
     segmentVisuals: post.segmentVisuals ?? {},
+    filmSpecs: post.filmSpecs ?? [],
   })
   // 界面还留着改动前保存的 plan 时，key 可能只有段号（s3），也认
   const segment = plan.segments.find(row => row.visualKey === key)
@@ -1221,7 +1223,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
 
       // 阶段 1：检查或生成规范剪辑执行卡
       let cardRaw = String(post?.videoCard?.raw || '').trim()
-      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} }) : null
+      let parsedPlan = cardRaw ? buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {}, filmSpecs: post.filmSpecs ?? [] }) : null
       if (regenerateCard || !cardRaw || !parsedPlan?.segments?.length) {
         step('card', '根据确认视频稿与频道人设生成剪辑卡…')
         const generated = await generateVideoCard(ctx, store, desk, postId)
@@ -1345,7 +1347,7 @@ async function startVideoPrepare(ctx, store, desk, body) {
       try {
         if (post.voiceScript) marks = (await voiceCutAudio(store, settings, postId)).marks
       } catch {}
-      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} })
+      const plan = buildVideoPlan({ raw: cardRaw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: boundRefs, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {}, filmSpecs: post.filmSpecs ?? [] })
 
       // 阶段 3：对本帖用到的每条电影片源执行视觉镜头语义索引
       const usedItemIds = [...new Set(plan.segments.flatMap(s => s.shots.map(sh => sh.materialItemId)).filter(Boolean))]
@@ -1570,6 +1572,7 @@ async function startVideoBuild(store, desk, postId) {
         bindings: latestPost.videoRefs ?? {},
         visualAssets: latestPost.visualAssets ?? {},
         segmentVisuals: latestPost.segmentVisuals ?? {},
+        filmSpecs: latestPost.filmSpecs ?? [],
       })
       client = new ChatCutClient()
       const onProgress = (patch) => {
@@ -1635,7 +1638,7 @@ async function buildPostVideoPlan(store, desk, postId) {
   try {
     if (post.voiceScript) marks = (await voiceCutAudio(store, await desk.settings.read(), postId)).marks
   } catch {}
-  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {} })
+  const plan = buildVideoPlan({ raw: post.videoCard.raw, draft: post.draft ?? '', items: state.items ?? [], marks, bindings: post.videoRefs ?? {}, visualAssets: post.visualAssets ?? {}, segmentVisuals: post.segmentVisuals ?? {}, filmSpecs: post.filmSpecs ?? [] })
   const next = await store.mutate(tr('解析视频稿'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (row) row.videoPlan = plan

@@ -835,7 +835,12 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                       return (
                         <li key={index} className={where.seg === segIndex && where.shot === index ? 'is-on' : ''}>
                           {shot.segmentWide ? (
-                            <span className="md-slot-kind is-wide" title={t('Antigravity 为整段生成并同步的视觉卡')}>{t('整段视觉')}</span>
+                            <span
+                              className="md-slot-kind is-wide"
+                              title={shot.filmSpec ? t('Antigravity 已选定影视版本，工作台自动搜片') : t('Antigravity 为整段生成并同步的视觉卡')}
+                            >
+                              {shot.filmSpec ? t('整段电影') : t('整段视觉')}
+                            </span>
                           ) : (
                             <span className="md-slot-kind" role="group" aria-label={t('这一镜用什么画面')}>
                               {SHOT_KINDS.map(item => (
@@ -864,6 +869,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                           <span className="md-slot-text">
                             {shot.material ? <em>《{shot.material}》</em> : null}
                             {shot.text}
+                            {shot.filmSpec?.film ? <small className="md-shot-reason" title={shot.filmSpec.reason || ''}> · {shot.filmSpec.film}</small> : null}
                             {pickObj?.reason ? <b className="md-shot-reason"> · {pickObj.reason}</b> : null}
                           </span>
                           {shot.effect ? <small>{shot.effect}</small> : null}
@@ -878,7 +884,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                                 onClick={() => openPreview(segment, shot)}
                               >
                                 {isImageAsset ? (
-                                  <img src={mediaSrc(vAsset.file, vAsset.at)} alt="" />
+                                  <img src={mediaPreviewSrc(vAsset.file, vAsset.at)} alt="" />
                                 ) : (
                                   <Icon name="play" size={11} />
                                 )}
@@ -931,7 +937,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                                       reason: scene.desc || scene.action || '',
                                     })}
                                   >
-                                    {scene.thumb ? <img src={mediaSrc(scene.thumb)} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
+                                    {scene.thumb ? <img src={mediaPreviewSrc(scene.thumb)} alt="" loading="lazy" /> : <span className="md-scene-empty" />}
                                     <small>{clock(tSec * 1000)}{scene.shotType ? ` ${scene.shotType}` : ''}</small>
                                     {scene.desc ? <span className="md-scene-desc">{scene.desc}</span> : null}
                                   </button>

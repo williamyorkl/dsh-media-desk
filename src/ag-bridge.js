@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { projectOf } from './persona.js'
 import { canvasOf } from './video-build.js'
 import { buildVideoPlan } from './video-card.js'
-import { groupSegments, mergeSegmentAssets, slotKey } from './segment-visual.js'
+import { groupSegments, mergeSegmentAssets, segmentKey, slotKey } from './segment-visual.js'
+import { normalizeFilmSpecs } from './film-fetch.js'
 
 export function agAssetsDir(root) {
   return join(root, 'ag-assets')
@@ -15,6 +16,43 @@ export function agAssetsDir(root) {
 
 export function handoffFile(root) {
   return join(root, 'ag-handoff.json')
+}
+
+/**
+ * 从镜头表里找“可能提到了电影/影视作品”的段落。
+ * 这只是给视觉导演的线索：最终由 Antigravity 通读视频稿后判断是否真的是电影引用。
+ * 判定故意保守，只认电影素材/影视作品/片名+电影语境，不把普通“电影感”画面都拦下来。
+ * @param {object} plan - buildVideoPlan 的结果。
+ * @returns {object[]} 疑似电影引用段落。
+ */
+export function filmReferenceHints(plan) {
+  const FILM_TERM = /电影素材|电影片段|电影镜头|影视作品|影视剧|电影\s*[《「]|影片\s*[《「]|电影或影视|影视改编|电视剧|院线片|纪录片/
+  return (plan?.segments ?? []).map((segment) => {
+    const shots = segment.shots ?? []
+    const context = [
+      segment.title,
+      segment.picture,
+      segment.voice,
+      segment.visualPrompt,
+      ...shots.map(shot => `${shot.prompt || ''} ${shot.text || ''}`),
+    ].filter(Boolean).join('\n')
+    if (!context) return null
+    const works = context.match(/《[^》]{1,40}》/g) ?? []
+    const filmTerm = FILM_TERM.test(context)
+    const filmish = /电影|影视|影片/.test(context)
+    if (!filmTerm && !(works.length && filmish)) return null
+    const evidence = context
+      .match(/.{0,60}(?:电影素材|电影片段|电影镜头|影视作品|影视剧|电影\s*[《「]|影片\s*[《「]|电影或影视|电影感|影视|影片).{0,100}/)
+      ?.[0]
+      ?.replace(/\s+/g, ' ')
+      ?.trim() || context.slice(0, 240)
+    return {
+      segmentKey: segment.visualKey || '',
+      no: segment.no,
+      title: segment.title || '',
+      evidence,
+    }
+  }).filter(Boolean)
 }
 
 /** 规范化单条视觉资产（生图静帧 / SVG+GSAP 动效 / 渲染动画片段）。 */
@@ -102,6 +140,9 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
 
   // 段落级任务：一段一张卡，用户可以只重做其中一段
   const grouped = groupSegments(plan, records)
+  const planByKey = new Map((plan?.segments ?? []).map(segment => [segment.visualKey || segmentKey(segment), segment]))
+  const filmHints = filmReferenceHints(plan)
+  const scopedFilmHints = filmHints.filter(hint => !segKey || hint.segmentKey === segKey)
   const segments = grouped
     .filter(group => !segKey || group.key === segKey)
     .map(group => ({
@@ -112,6 +153,7 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
       atMs: group.atMs,
       durationMs: Math.max(0, group.endMs - group.atMs),
       prompt: group.prompt,
+      picture: String(planByKey.get(group.key)?.picture ?? ''),
       style: group.style || String(plan?.global?.style || ''),
       referenceThumb: needs.find(need => need.segmentNo === group.no)?.referenceThumb ?? lastThumb,
       shots: group.shots.map(shot => ({
@@ -142,12 +184,16 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
   const pendingMg = scopedNeeds.filter(n => n.kind === 'motion' && !n.ready).length
   const only = segKey ? segments[0] : null
 
+  const filmRule = '硬性规则：本片凡是提到任何电影/影视作品（片名、角色、桥段、改编作品都算），都必须作为电影切片并写入 filmSpecs；禁止用生图、SVG 或「电影感 AI 静帧」替代。版本/年份/桥段未定的，由你（视觉导演）先查证并选定最合适的影视版本，写清理由与检索词；不要把这个决定留给下游猜。优先找真正的正片具体桥段，不要用预告片、花絮、解说或混剪冒充桥段；如果所选版本只有预告片，由你换一个有正片场景的版本或明确报告缺片。工作台会在 filmSpecs 写回后据此搜索 YouTube 并下载。'
+  const filmScan = scopedFilmHints.length
+    ? `先处理 ${scopedFilmHints.length} 处疑似电影/影视引用（见 filmReferenceCandidates；它们只是线索，以你通读 videoDraft 和全部 segments 后的判断为准）。即使某段目前已有生图/动效，也必须先裁定电影并让电影切片优先。`
+    : '先通读 videoDraft 和全部 segments，逐段扫描所有电影/影视作品引用（这次没有机器提示）；如有，必须先做电影裁定，再做其余生图/动效。'
   const promptText = only
-    ? `请用 media-desk-visual-director 只重做自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉（本段待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画），产物写回工作台后我这边会只替换这一段。`
-    : `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（共 ${segments.length} 段；待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；${movieClips.length} 条电影切片可按需做 Gemini 审美复核）。请按段落逐段产出，每段单独一张卡，方便我逐段验收和重做，产物直接写回工作台并准备进 ChatCut 剪辑。`
+    ? `请用 media-desk-visual-director 只重做自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉（本段待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画）。${filmScan}${filmRule}产物写回工作台后我这边会只替换这一段。`
+    : `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（共 ${segments.length} 段；待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；${movieClips.length} 条已下载电影切片可按需做 Gemini 审美复核）。${filmScan}${filmRule}电影裁定完成后，再按段落产出剩余生图/动效，每段单独一张卡，方便逐段验收和重做，产物直接写回工作台并准备进 ChatCut 剪辑。`
 
   return {
-    version: 2,
+    version: 3,
     scope: segKey ? 'segment' : 'all',
     scopeKey: segKey || '',
     generatedAt: new Date().toISOString(),
@@ -161,7 +207,10 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
     styleNote: plan?.global?.style || '',
     filesDir,
     manifestPath: join(agAssetsDir(root), `${String(post?.id || 'post').replace(/[^\w-]/g, '')}.json`),
-    counts: { segments: segments.length, images: imgCount, motions: mgCount, pendingImages: pendingImg, pendingMotions: pendingMg, movieClips: movieClips.length },
+    counts: { segments: segments.length, images: imgCount, motions: mgCount, pendingImages: pendingImg, pendingMotions: pendingMg, movieClips: movieClips.length, filmCandidates: scopedFilmHints.length },
+    videoDraft: String(post?.draft || '').slice(0, 20_000),
+    existingFilmSpecs: Array.isArray(post?.filmSpecs) ? post.filmSpecs : [],
+    filmReferenceCandidates: scopedFilmHints,
     segments,
     visualNeeds: needs,
     movieClips,
@@ -201,10 +250,16 @@ export async function readPendingAgManifests(root, state) {
       if (!post) continue
       const updatedAt = String(data?.updatedAt || '')
       if (updatedAt && post.agSyncAt && Date.parse(updatedAt) <= Date.parse(post.agSyncAt)) continue
+      const filmSpecs = normalizeFilmSpecs(data?.filmSpecs, [])
       const assets = {}
       for (const [k, v] of Object.entries(data?.visualAssets ?? {})) {
         const norm = normalizeVisualAsset(v)
         if (norm) assets[k] = norm
+      }
+      // 电影裁定优先：被 Antigravity 指定了电影段落的旧生图/动效整段卡不能带回来。
+      // 文件仍留在磁盘上可追溯，只是不再参与这一段的画面计划。
+      for (const spec of filmSpecs) {
+        if (spec.segmentKey) delete assets[spec.segmentKey]
       }
       // 段落卡格式：{ [segKey]: { prompt?, style?, assets: {slot: asset}, slots: {slot: {kind, asset}} } }
       const segmentVisuals = {}
@@ -228,8 +283,8 @@ export async function readPendingAgManifests(root, state) {
       }
       const picks = data?.videoPicks && typeof data.videoPicks === 'object' ? data.videoPicks : {}
       const visualIndexes = data?.visualIndexes && typeof data.visualIndexes === 'object' ? data.visualIndexes : {}
-      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length) continue
-      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes })
+      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length && !filmSpecs.length) continue
+      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes, filmSpecs })
     } catch {}
   }
   return { changed: patches.length > 0, patches }
@@ -244,8 +299,24 @@ export function applyAgPatches(draftState, patches) {
     }
     const post = (draftState.posts ?? []).find(row => row.id === patch.postId)
     if (!post) continue
+    if (Array.isArray(patch.filmSpecs) && patch.filmSpecs.length) {
+      // 视觉导演可以原段改判（换版本、换桥段或换 alias）。同一段同一时间只能有一个决定，
+      // 否则后续搜片/排镜头会同时保留新旧两个 filmSpec，旧决定还可能先匹配到这一段。
+      const incomingKeys = new Set(patch.filmSpecs.map(spec => spec.segmentKey).filter(Boolean))
+      const incomingAliases = new Set(patch.filmSpecs.map(spec => spec.alias).filter(Boolean))
+      post.filmSpecs = [
+        ...(post.filmSpecs ?? []).filter(
+          spec => !incomingAliases.has(spec.alias) && !(spec.segmentKey && incomingKeys.has(spec.segmentKey)),
+        ),
+        ...patch.filmSpecs,
+      ]
+    }
     if (Object.keys(patch.assets).length) {
       post.visualAssets = { ...(post.visualAssets ?? {}), ...patch.assets }
+    }
+    // 电影是负责人选定的素材：清掉同一段旧的整段生图/动效，避免预览和后续任务再把它当成候选。
+    for (const spec of patch.filmSpecs ?? []) {
+      if (spec.segmentKey && post.visualAssets) delete post.visualAssets[spec.segmentKey]
     }
     if (Object.keys(patch.segmentVisuals ?? {}).length) {
       post.segmentVisuals = mergeSegmentAssets(post.segmentVisuals ?? {}, patch.segmentVisuals)
@@ -261,6 +332,7 @@ export function applyAgPatches(draftState, patches) {
         bindings: post.videoRefs ?? {},
         visualAssets: post.visualAssets ?? {},
         segmentVisuals: post.segmentVisuals ?? {},
+        filmSpecs: post.filmSpecs ?? [],
       })
     }
     post.agSyncAt = patch.updatedAt
