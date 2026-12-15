@@ -10,6 +10,7 @@ import { buildVideoPlan } from './video-card.js'
 import { groupSegments, mergeSegmentAssets, segmentKey, slotKey } from './segment-visual.js'
 import { normalizeFilmSpecs } from './film-fetch.js'
 import { normalizeCaptionSpec } from './caption-spec.js'
+import { voiceMarks } from './voice.js'
 
 export function agAssetsDir(root) {
   return join(root, 'ag-assets')
@@ -346,11 +347,19 @@ export function applyAgPatches(draftState, patches) {
     if (patch.captionSpec) {
       post.captionSpec = patch.captionSpec
     }
-    if (post.videoCard?.raw) {
+    // 只有在视觉资产/电影裁定真的变了时才重排镜头；captionSpec、选点或索引更新不应该把
+    // 按真实配音排好的 plan 重建成“按字数估算”，否则界面会误报“成片是改稿前剪的”。
+    const visualsChanged = Boolean(
+      Object.keys(patch.assets ?? {}).length
+      || Object.keys(patch.segmentVisuals ?? {}).length
+      || (patch.filmSpecs ?? []).length,
+    )
+    if (visualsChanged && post.videoCard?.raw) {
       post.videoPlan = buildVideoPlan({
         raw: post.videoCard.raw,
         draft: post.draft ?? '',
         items: draftState.items ?? [],
+        marks: voiceMarks(post.voiceScript),
         bindings: post.videoRefs ?? {},
         visualAssets: post.visualAssets ?? {},
         segmentVisuals: post.segmentVisuals ?? {},

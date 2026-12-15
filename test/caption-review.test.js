@@ -8,6 +8,7 @@ import { agAssetsDir, applyAgPatches, buildHandoffPayload, readPendingAgManifest
 import { captionLayoutArgs, captionSpecPending, captionStyleArgs, normalizeCaptionSpec } from '../src/caption-spec.js'
 import { reviewFramePlan } from '../src/review-frames.js'
 import { buildVideoPlan } from '../src/video-card.js'
+import { voiceHash } from '../src/voice.js'
 
 test('captionSpec：Antigravity 回传的字幕样式/位置/安全区会被规范化并落到 ChatCut 参数', () => {
   const spec = normalizeCaptionSpec({
@@ -124,6 +125,68 @@ test('manifest：captionSpec 和首帧之后的改动都会被同步到帖子', 
     assert.equal(state.posts[0].captionSpec.style.fontSize, 42)
     assert.equal(state.posts[0].captionSpec.safeArea.top, 1360)
     assert.equal(state.posts[0].agSyncAt, '2026-12-15T20:50:00.000Z')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('manifest：只改 captionSpec 时不重排视频计划，语音时间轴和改稿标记不会被冲掉', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ag-caption-plan-'))
+  try {
+    const plan = { version: 1, at: '2026-12-15T13:00:00.000Z', timing: 'voice', totalMs: 288600, segments: [], refs: [], visualNeeds: [], warnings: [] }
+    const state = {
+      posts: [{
+        id: 'po_cap_plan', draft: '别再信带娃轻松这种鬼话了。', videoCard: { raw: '[片段 01｜开场]\n- 口播：别再信带娃轻松这种鬼话了。\n- 画面：[动画：测试]' },
+        visualAssets: {}, videoPicks: {}, videoPlan: plan, agSyncAt: '2026-12-15T12:00:00.000Z',
+      }],
+    }
+    await mkdir(agAssetsDir(root), { recursive: true })
+    await writeFile(join(agAssetsDir(root), 'po_cap_plan.json'), JSON.stringify({
+      postId: 'po_cap_plan',
+      updatedAt: '2026-12-15T13:10:00.000Z',
+      captionSpec: {
+        style: { fontFamily: 'Noto Sans SC', fontSize: 44, color: '#FCFCF6', strokeColor: '#0A0C12', strokeWidth: 4 },
+        layout: { left: 72, top: 1540, width: 936, height: 110 },
+        safeArea: { top: 1440, bottom: 1740 },
+        at: '2026-12-15T13:10:00.000Z',
+      },
+    }))
+    const pending = await readPendingAgManifests(root, state)
+    assert.equal(pending.changed, true)
+    applyAgPatches(state, pending.patches)
+    assert.equal(state.posts[0].videoPlan, plan, '同一个 plan 对象应保留（没有视觉变更）')
+    assert.equal(state.posts[0].videoPlan.timing, 'voice')
+    assert.equal(state.posts[0].captionSpec.style.fontWeight, undefined)
+    assert.equal(state.posts[0].agSyncAt, '2026-12-15T13:10:00.000Z')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('manifest：视觉资产变化后重排计划仍用真实配音时间表，不退化成字数估算', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ag-plan-voice-'))
+  try {
+    const text = '别再信带娃轻松这种鬼话了。'
+    const raw = `[片段 01｜开场]\n- 口播：${text}\n- 画面：[动画：测试]\n`
+    const state = {
+      posts: [{
+        id: 'po_voice_plan', draft: text, videoCard: { raw }, visualAssets: {}, videoPicks: {},
+        agSyncAt: '2026-12-15T12:00:00.000Z',
+        voiceScript: { seed: 13, sections: [{ title: '开场', paragraphs: [
+          { id: 'pv0_0', text, pause: 0.5, audio: { file: 'a.wav', dur: 2, hash: voiceHash(text, 13) } },
+        ] }] },
+      }],
+    }
+    await mkdir(agAssetsDir(root), { recursive: true })
+    await writeFile(join(agAssetsDir(root), 'po_voice_plan.json'), JSON.stringify({
+      postId: 'po_voice_plan',
+      updatedAt: '2026-12-15T13:20:00.000Z',
+      visualAssets: { '1-0': { kind: 'image', file: 'media-desk/files/ag_img.png', source: 'antigravity' } },
+    }))
+    const pending = await readPendingAgManifests(root, state)
+    applyAgPatches(state, pending.patches)
+    assert.equal(state.posts[0].videoPlan.timing, 'voice')
+    assert.equal(state.posts[0].videoPlan.segments[0].startMs, 0)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
