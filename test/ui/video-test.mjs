@@ -96,6 +96,18 @@ check('镜头表比成片那列宽', geo.scriptWider, true)
 check('面板比原来的 460 宽', geo.panelW > 600, true)
 check('草稿区还留得下字', geo.editorW >= 380, true)
 
+// 右侧只留章节标题，细节默认收起；当前章节有单独预览
+check('右侧章节细节默认收起', await js(`
+  return [...document.querySelectorAll('.md-seg-details')].every(el => getComputedStyle(el).display === 'none')
+`), true)
+check('右侧有当前章节预览', await js(`return Boolean(document.querySelector('.md-chapter-now video'))`), true)
+await js(`document.querySelector('.md-seg-toggle')?.click(); return 'ok'`)
+await settle()
+check('点「改这一段」才展开细节', await js(`
+  const el = document.querySelector('.md-seg-details')
+  return Boolean(el) && getComputedStyle(el).display !== 'none'
+`), true)
+
 // 时间节点：每段一个、每镜一个，文字和 plan 对得上
 const times = await js(`
   const plan = window.__plan

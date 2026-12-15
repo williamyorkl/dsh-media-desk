@@ -1,7 +1,7 @@
 // 桌面端页面（dsh-app://）里的媒体要换成宿主绝对地址 + 令牌，否则拖动/跳时间都不行。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mediaFrameUrl, mediaPreviewUrl, mediaUrl } from '../client/media.js'
+import { mediaFrameUrl, mediaPreviewUrl, mediaUrl, needsSameOriginMediaFetch } from '../client/media.js'
 
 const file = 'media-desk/files/cut_abc.mp4'
 const media = { base: 'http://127.0.0.1:61297/media-desk/files/', token: 'abc123' }
@@ -48,4 +48,12 @@ test('mediaPreviewUrl：弹窗预览始终用相对地址，桌面端交给 dsh-
   assert.equal(mediaPreviewUrl('media-desk/files/seg.html'), 'media-desk/files/seg.html')
   assert.equal(mediaPreviewUrl('data:text/html,<p>x</p>', 'v1'), 'data:text/html,<p>x</p>')
   assert.equal(mediaPreviewUrl('', 'v1'), '')
+})
+
+test('桌面端成片走同源 Blob：避开 dsh-app 跨源 403，浏览器里不整份下载', () => {
+  assert.equal(needsSameOriginMediaFetch(file, 'dsh-app:'), true)
+  assert.equal(needsSameOriginMediaFetch(file, 'file:'), false)
+  assert.equal(needsSameOriginMediaFetch(file, 'http:'), false)
+  assert.equal(needsSameOriginMediaFetch('https://cdn.example.com/a.mp4', 'dsh-app:'), false)
+  assert.equal(needsSameOriginMediaFetch('', 'dsh-app:'), false)
 })

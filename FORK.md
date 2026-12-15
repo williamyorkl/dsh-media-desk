@@ -470,3 +470,10 @@ Antigravity 视觉导演会话读取 `reviewFrames` 并用 `read_file` 看完，
 同时修掉一审片回执就会复发的误报：manifest 每次都会带全量 `visualAssets`，以前 `applyAgPatches` 看到资产对象非空就重排 `videoPlan`，导致只回传修改说明/captionSpec 也会把配音时间表重建、界面误报「改稿前剪的」。现在比较同步前后的视觉状态，只有资产/段落视觉/电影裁定真的变了才重排；`buildPostVideoPlan` 也用 `sameVideoPlan`（只看内容不看 `at`），重复解析不会刷新计划时间。`npm test` **422** 项全绿。
 
 本次实际回写：Antigravity 的修改说明已把最终有效的 captionSpec（weight 600、`#0A0C12` 描边、top 1540、safe 1440–1740）和 5 段动效、第 6 段书桌图更新写清；目标帖 `videoReview.reply` 已落库。
+
+### 视频回填与分章节审片（2026-12-15 晚）
+
+- **成片播放器空白（结果没回填）**：桌面页跑在 `dsh-app://`，主播放器原来用宿主绝对地址 + 媒体令牌；DSH 的来源策略对 dsh-app→宿主 http 的跨源请求直接 403（连令牌也挡），所以剪辑完成后数据库里已有 `videoRender`，左侧却一直是空播放器。现在 `usePlayableVideo` 只在 `dsh-app:` 页面把同源 `media-desk/files/...` 整份 fetch 成 Blob 再播放（Blob URL 可任意拖动，也不受转发层裁掉 content-length 影响）；浏览器仍走普通相对地址。构建/重新导出后 `render.at` 变化会自动重新获取；加载中/失败有明确提示和重试。
+- **右侧审片区瘦身**：右栏顶部只显示所选章节的标题、时间范围和一个小播放器预览；下面只列章节标题和时间。`改这一段` 才展开视觉提示词、镜头细节和定向审片输入，素材绑定也收进可展开的「素材引用」。主播放器的播放头仍用 `is-on` 标出，选中的审片章节用 `is-picked` 标记，不再跟着播放头切换审片目标。
+- **定向审片（省 token）**：展开某一段可填「只改这一段」审片意见；`post.segmentReviews[segKey]` 保存反馈，发送时只打包这一段 + 本段成片样张（动效 4 张/生图或电影 1 张）+ 这一段对应的 visualNeeds，`captionSpecRequired=false`，不重做全片。Antigravity 的 `reply --segment-key` 回执同步到该段的 `reply`；全片审片仍是另外的 `videoReview` + 23 张样张。
+- 实测：成片 Blob 加载后、章节预览和主播放器都能播；从 UI 给第 1 段发出定向审片后，数据库里是 `s1-…` 单段记录，handoff 只有 1 段、4 张样张。`npm test` **425** 项通过，UI 套件全过。Antigravity Skill / bridge 已同步支持 `scope=segment`、`reply --segment-key`，并在定向返工时不再要求重交 captionSpec。

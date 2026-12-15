@@ -52,6 +52,7 @@ test('审片样张：动效段取 4 个时间点，生图/电影段取中点', (
   }
   const points = reviewFramePlan(plan)
   assert.equal(points.length, 6)
+  assert.deepEqual(points.map(p => p.index), [0, 1, 2, 3, 4, 5])
   assert.deepEqual(points.slice(0, 4).map(p => p.atMs), [1600, 6600, 13200, 18000])
   assert.equal(points[4].atMs, 25000)
   assert.equal(points[5].atMs, 35000)
@@ -111,6 +112,37 @@ test('handoff：审片意见和成片样张进入任务包，字幕规范成为�
   assert.equal(scoped.reviewFeedback, null)
   assert.equal(scoped.reviewFrames.length, 0)
   assert.equal(scoped.captionSpecRequired, false)
+})
+
+test('handoff：单段审片只带这一段的样张和要求，不强制全片 captionSpec', () => {
+  const raw = `[片段 01｜开场]\n- 口播：别再信带娃轻松这种鬼话了。\n- 画面：[动画：一段测试动效]\n\n[片段 02｜第二段]\n- 口播：第二段讲点别的。\n- 画面：[生图：一张空镜]\n`
+  const draft = '别再信带娃轻松这种鬼话了。第二段讲点别的。'
+  const plan = buildVideoPlan({ raw, draft, items: [] })
+  const segKey = plan.segments[0].visualKey
+  const post = { id: 'po_seg_review', title: '单段审片', draft, videoCard: { raw }, visualAssets: {}, videoPicks: {} }
+  const reviewOverride = {
+    notes: '这一段动效停在 6 秒；请让第三屏持续到段末。',
+    at: '2026-12-15T21:30:00.000Z',
+    renderAt: '2026-12-15T21:20:00.000Z',
+  }
+  const reviewFrames = [{ segmentNo: 1, segmentKey: segKey, atMs: 5000, file: 'media-desk/files/review_test_s1_0.jpg' }]
+  const handoff = buildHandoffPayload({
+    state: { projects: [], items: [], posts: [post] },
+    post, plan, root: '/tmp/review', filesDir: '/tmp/review/files', segKey,
+    reviewFrames, reviewOverride,
+  })
+  assert.equal(handoff.scope, 'segment')
+  assert.equal(handoff.reviewFeedback.notes, reviewOverride.notes)
+  assert.equal(handoff.reviewFeedback.scope, 'segment')
+  assert.equal(handoff.reviewFeedback.segmentKey, segKey)
+  assert.equal(handoff.reviewFrames.length, 1)
+  assert.equal(handoff.segments.length, 1)
+  assert.equal(handoff.segments[0].key, segKey)
+  assert.equal(handoff.visualNeeds.every(need => need.segmentKey === segKey), true)
+  assert.equal(handoff.captionSpecRequired, false)
+  assert.match(handoff.promptText, /定向审片返工/)
+  assert.match(handoff.promptText, /--segment-key/)
+  assert.match(handoff.promptText, /不用重交 captionSpec/)
 })
 
 test('manifest：captionSpec 和首帧之后的改动都会被同步到帖子', async () => {
@@ -175,6 +207,31 @@ test('manifest：Antigravity 的修改说明随审片回执一起同步，不用
     assert.equal(state.posts[0].videoReview.reply.at, '2026-12-15T20:59:00.000Z')
     assert.equal(state.posts[0].videoPlan, plan, '相同资产不应触发重排')
     assert.equal(state.posts[0].agSyncAt, '2026-12-15T21:00:00.000Z')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('manifest：带 segmentKey 的修改说明落到对应单段审片，不污染全片回执', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ag-seg-reply-'))
+  try {
+    const state = {
+      posts: [{
+        id: 'po_seg_reply', visualAssets: {}, agSyncAt: '2026-12-15T20:00:00.000Z',
+        videoReview: { notes: '全片意见', at: '2026-12-15T20:10:00.000Z' },
+        segmentReviews: { 's2-abc': { notes: '这一段停住了', at: '2026-12-15T20:20:00.000Z' } },
+      }],
+    }
+    await mkdir(agAssetsDir(root), { recursive: true })
+    await writeFile(join(agAssetsDir(root), 'po_seg_reply.json'), JSON.stringify({
+      postId: 'po_seg_reply',
+      updatedAt: '2026-12-15T21:00:00.000Z',
+      reviewReply: { notes: '第 2 段动效已延到段末。', segmentKey: 's2-abc', at: '2026-12-15T20:59:00.000Z' },
+    }))
+    const pending = await readPendingAgManifests(root, state)
+    applyAgPatches(state, pending.patches)
+    assert.equal(state.posts[0].segmentReviews['s2-abc'].reply.notes, '第 2 段动效已延到段末。')
+    assert.equal(state.posts[0].videoReview.reply, undefined)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
