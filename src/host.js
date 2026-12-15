@@ -1089,6 +1089,14 @@ async function patchSegmentVisual(ctx, store, desk, body) {
   await store.mutate(tr('改段落视觉卡'), (draft) => {
     const row = (draft.posts ?? []).find(entry => entry.id === postId)
     if (!row) return draft
+    // 段落级资产（visualAssets 的 key 是段落 key）要清掉时，直接删平铺表里那份，
+    // 清完后重新解析会回到卡片原本的分镜
+    if (patch.clearAsset && segment.visualKey && row.visualAssets?.[segment.visualKey]?.file) {
+      const visualAssets = { ...row.visualAssets }
+      delete visualAssets[segment.visualKey]
+      row.visualAssets = visualAssets
+      return draft
+    }
     const records = { ...(row.segmentVisuals ?? {}) }
     records[key] = patchRecord(recordFor(records, segment), segment, patch)
     row.segmentVisuals = records

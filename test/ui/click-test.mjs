@@ -224,6 +224,8 @@ check('自动导入：视频稿原文存进去', String(await js(`window.__desk(
 check('自动导入：两段解析落库', await js(`window.__desk().state.posts[0].videoPlan?.segments?.length ?? 0`), 2)
 check('自动导入：没有弹出选择文件面板', await js(`document.querySelectorAll('.md-ag-import').length`), 0)
 check('自动导入：自动打开视频稿面板', await js(`document.querySelectorAll('.md-video-panel').length`), 1)
+check('自动导入：段落的视觉卡显示缩略图', await js(`document.querySelectorAll('.md-shot-vasset img').length`), 1)
+check('自动导入：段落级资产标成「整段视觉」', await js(`document.querySelectorAll('.md-slot-kind.is-wide').length`), 1)
 
 if (failures.length) {
   console.error(`\n${failures.length} 项失败`)

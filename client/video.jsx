@@ -389,7 +389,7 @@ export function VideoPanel({ post }) {
           onHandoff={sendToAntigravity}
           handoff={handoff}
           handoffBusy={handoffBusy}
-          onSyncAg={async () => { await loadDesk().catch(() => {}); await parse() }}
+          onSyncAg={async () => { await loadDesk().catch(() => {}); await parse(); toast(t('已同步 Antigravity 产物')) }}
           onClearVisual={clearVisualAsset}
           onSegmentPatch={patchSegment}
           onRegenSegment={regenSegment}
@@ -677,20 +677,24 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                       const scenes = shot.materialItemId ? sceneCache[shot.materialItemId] : null
                       return (
                         <li key={index} className={where.seg === segIndex && where.shot === index ? 'is-on' : ''}>
-                          <span className="md-slot-kind" role="group" aria-label={t('这一镜用什么画面')}>
-                            {SHOT_KINDS.map(item => (
-                              <button
-                                key={item.kind}
-                                type="button"
-                                aria-pressed={shot.kind === item.kind}
-                                className={shot.kind === item.kind ? 'is-on' : ''}
-                                title={item.kind === 'clip' ? t('用电影切片') : item.kind === 'image' ? t('生成一张空镜静帧') : t('生成一段 SVG 动效')}
-                                onClick={() => onSegmentPatch?.(segKey, { slot: index, kind: item.kind })}
-                              >
-                                {t(item.label)}
-                              </button>
-                            ))}
-                          </span>
+                          {shot.segmentWide ? (
+                            <span className="md-slot-kind is-wide" title={t('Antigravity 为整段生成并同步的视觉卡')}>{t('整段视觉')}</span>
+                          ) : (
+                            <span className="md-slot-kind" role="group" aria-label={t('这一镜用什么画面')}>
+                              {SHOT_KINDS.map(item => (
+                                <button
+                                  key={item.kind}
+                                  type="button"
+                                  aria-pressed={shot.kind === item.kind}
+                                  className={shot.kind === item.kind ? 'is-on' : ''}
+                                  title={item.kind === 'clip' ? t('用电影切片') : item.kind === 'image' ? t('生成一张空镜静帧') : t('生成一段 SVG 动效')}
+                                  onClick={() => onSegmentPatch?.(segKey, { slot: index, kind: item.kind })}
+                                >
+                                  {t(item.label)}
+                                </button>
+                              ))}
+                            </span>
+                          )}
                           <button
                             type="button"
                             className="md-shot-time"

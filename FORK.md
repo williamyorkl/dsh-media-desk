@@ -303,6 +303,20 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
 - 分镜稿导入后自动打开「视频稿」面板；视频稿导入后正文和标题立即更新
 - 单测在 `test/ag-import.test.js`；界面点击回归在 `test/ui/click-test.mjs` 尾部
 
+## Antigravity 视觉产物同步修复（2026-12-15）
+
+真机同步清单里出现两个会让「同步产物」看起来没反应的问题：
+
+- 分镜稿正文用的是 `**出镜与画面安排**` / `**出镜与穿插彩蛋分镜（重点！）**`，
+  旧解析只认 `**画面拆分建议**`，导致大多段落没有画面、0 镜、也没有资产位；
+  `markdownFieldKey()` 现在把「出镜 / 画面 / 分镜 / 镜头」都认作画面栏，`---` 分割线不再混进镜头
+- 视觉导演按段落 key（`s1-…`）把资产写在 `visualAssets` 里，旧 plan 只认 `段号-镜号`。
+  `buildVideoPlan` 现在把 `visualAssets[segment.visualKey]` 当成整段视觉卡：
+  synth 成一镜（`segmentWide: true`）盖住整段，UI 标「整段视觉」并显示缩略图/资产徽标；
+  清掉这份资产后自动回到原卡片的分镜；`groupSegments` 与任务包也识别整段资产，不再重复算待生成
+- 「同步产物」按钮补了反馈 toast；实际重新解析仍走 `video/plan`，所以先刷新页面再点一次，旧 plan 会被重建
+- 单测：`test/video-card.test.js`（标签/分割线/段落级资产），`test/ag-visual-assets.test.js`（段落 key 同步）
+
 ## 初稿模型：Gemini 优先 + 最高思考档（2026-12-14）
 
 「生成初稿」不再固定用助手模型，而是按下面顺序挑一条：
