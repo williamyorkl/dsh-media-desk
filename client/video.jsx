@@ -853,6 +853,17 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                 >
                   {reviewBusy ? t('保存中…') : t('保存反馈')}
                 </button>
+                {review?.sentAt ? (
+                  <button
+                    type="button"
+                    className="md-btn is-small"
+                    disabled={reviewBusy || busy}
+                    title={t('把 Antigravity 的视觉修改、captionSpec 和修改说明一起导回工作台')}
+                    onClick={onSyncAg}
+                  >
+                    <Icon name="refresh" size={11} />{t('导入 Antigravity 修改')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="md-btn is-small is-primary"
@@ -862,6 +873,15 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                   <Icon name="spark" size={11} />{reviewBusy ? t('打包中…') : t('保存并发回 Antigravity 修订')}
                 </button>
               </div>
+              {review?.reply?.notes ? (
+                <div className="md-video-review-reply">
+                  <div className="md-video-review-reply-head">
+                    <b>{t('Antigravity 修改说明')}</b>
+                    <small>{t('已导入')}</small>
+                  </div>
+                  <p>{review.reply.notes}</p>
+                </div>
+              ) : null}
             </div>
             </>
           ) : (

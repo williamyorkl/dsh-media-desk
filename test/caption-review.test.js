@@ -7,7 +7,7 @@ import test from 'node:test'
 import { agAssetsDir, applyAgPatches, buildHandoffPayload, readPendingAgManifests } from '../src/ag-bridge.js'
 import { captionLayoutArgs, captionSpecPending, captionStyleArgs, normalizeCaptionSpec } from '../src/caption-spec.js'
 import { reviewFramePlan } from '../src/review-frames.js'
-import { buildVideoPlan } from '../src/video-card.js'
+import { buildVideoPlan, sameVideoPlan } from '../src/video-card.js'
 import { voiceHash } from '../src/voice.js'
 
 test('captionSpec：Antigravity 回传的字幕样式/位置/安全区会被规范化并落到 ChatCut 参数', () => {
@@ -58,6 +58,14 @@ test('审片样张：动效段取 4 个时间点，生图/电影段取中点', (
   assert.ok(points.every(p => p.atMs <= 40000))
 })
 
+test('重复解析：计划内容没变时不算新改稿，只有时间戳不同不算变化', () => {
+  const raw = '[片段 01｜开场]\n- 口播：别再信带娃轻松这种鬼话了。\n- 画面：[动画：测试]'
+  const a = buildVideoPlan({ raw, draft: '别再信带娃轻松这种鬼话了。', items: [] })
+  assert.equal(sameVideoPlan({ ...a, at: '2026-12-15T21:00:00.000Z' }, a), true)
+  assert.equal(sameVideoPlan(a, { ...a, totalMs: a.totalMs + 1 }), false)
+  assert.equal(sameVideoPlan(null, a), false)
+})
+
 test('字幕规范未回传：审片反馈已发出但 captionSpec 还是旧的，出片前会被挡住', () => {
   const review = { notes: '字幕挡素材', sentAt: '2026-12-15T20:50:00.000Z' }
   assert.equal(captionSpecPending(review, null), true)
@@ -96,6 +104,7 @@ test('handoff：审片意见和成片样张进入任务包，字幕规范成为�
   assert.equal(handoff.captionSpec.style.fontFamily, 'Noto Sans SC')
   assert.match(handoff.promptText, /成片审片返工/)
   assert.match(handoff.promptText, /captionSpec/)
+  assert.match(handoff.promptText, /desk_bridge\.py reply/)
 
   // 单段重做不带整片审片反馈，也不强制重交全片字幕规范
   const scoped = buildHandoffPayload({ state, post, plan, root: '/tmp/review', filesDir: '/tmp/review/files', segKey: plan.segments[0].visualKey })
@@ -125,6 +134,47 @@ test('manifest：captionSpec 和首帧之后的改动都会被同步到帖子', 
     assert.equal(state.posts[0].captionSpec.style.fontSize, 42)
     assert.equal(state.posts[0].captionSpec.safeArea.top, 1360)
     assert.equal(state.posts[0].agSyncAt, '2026-12-15T20:50:00.000Z')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('manifest：Antigravity 的修改说明随审片回执一起同步，不用再手动复制客服式转述', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ag-reply-'))
+  try {
+    const raw = '[片段 01｜开场]\n- 口播：别再信带娃轻松这种鬼话了。\n- 画面：[动画：测试]'
+    const plan = { version: 1, at: '2026-12-15T13:00:00.000Z', timing: 'voice', totalMs: 288600, segments: [], refs: [], visualNeeds: [], warnings: [] }
+    const asset = {
+      kind: 'motion', file: 'media-desk/files/ag_motion_wlpi33xg_s1-61c2ce06.html',
+      source: 'motion-harness', model: 'gemini-pro-svg', prompt: '这一版动效', width: 1080, height: 1920,
+      durationMs: 25500, at: '2026-12-15T13:03:46.783499Z',
+    }
+    const state = {
+      posts: [{
+        id: 'po_reply', draft: '别再信带娃轻松这种鬼话了。', videoCard: { raw }, videoPlan: plan,
+        visualAssets: { '1-0': asset }, agSyncAt: '2026-12-15T20:00:00.000Z',
+        videoReview: { notes: '动效 6 秒就停', at: '2026-12-15T20:40:00.000Z', sentAt: '2026-12-15T20:41:00.000Z' },
+      }],
+    }
+    await mkdir(agAssetsDir(root), { recursive: true })
+    await writeFile(join(agAssetsDir(root), 'po_reply.json'), JSON.stringify({
+      postId: 'po_reply',
+      updatedAt: '2026-12-15T21:00:00.000Z',
+      // manifest 每次都带全量视觉资产：内容没变时只回执修改说明，不应该把配音时间表重排掉
+      visualAssets: { '1-0': asset },
+      reviewReply: {
+        notes: '重做 5 段动效：整段持续运动、一屏一主体；字幕规范已另交。',
+        at: '2026-12-15T20:59:00.000Z',
+      },
+    }))
+    const pending = await readPendingAgManifests(root, state)
+    assert.equal(pending.changed, true)
+    applyAgPatches(state, pending.patches)
+    assert.equal(state.posts[0].videoReview.notes, '动效 6 秒就停')
+    assert.equal(state.posts[0].videoReview.reply.notes, '重做 5 段动效：整段持续运动、一屏一主体；字幕规范已另交。')
+    assert.equal(state.posts[0].videoReview.reply.at, '2026-12-15T20:59:00.000Z')
+    assert.equal(state.posts[0].videoPlan, plan, '相同资产不应触发重排')
+    assert.equal(state.posts[0].agSyncAt, '2026-12-15T21:00:00.000Z')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
