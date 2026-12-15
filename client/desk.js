@@ -2,7 +2,7 @@
 import React from 'react'
 import { coverDataUrl } from './cover.js'
 import { lang, plural, setLanguagePreference, t } from './i18n.js'
-import { mediaFrameUrl, mediaUrl } from './media.js'
+import { mediaFramePreviewUrl, mediaFrameUrl, mediaUrl } from './media.js'
 
 const BASE = 'media-desk/'
 
@@ -78,6 +78,11 @@ export function mediaSrc(file, version) {
 export function mediaFrameSrc(file, version) {
   const protocol = typeof location === 'undefined' ? 'http:' : location.protocol
   return mediaFrameUrl(file, snapshot.media, { protocol, version })
+}
+
+/** iframe 预览 HTML 动效用：桌面端也走相对地址，由 dsh-app 同源转发，避免跨源 403。 */
+export function mediaFramePreviewSrc(file, version) {
+  return mediaFramePreviewUrl(file, version)
 }
 
 export async function dispatchOps(ops, { label = t('操作'), undoable = true, silent = false } = {}) {

@@ -1,7 +1,7 @@
 // 桌面端页面（dsh-app://）里的媒体要换成宿主绝对地址 + 令牌，否则拖动/跳时间都不行。
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mediaFrameUrl, mediaUrl } from '../client/media.js'
+import { mediaFramePreviewUrl, mediaFrameUrl, mediaUrl } from '../client/media.js'
 
 const file = 'media-desk/files/cut_abc.mp4'
 const media = { base: 'http://127.0.0.1:61297/media-desk/files/', token: 'abc123' }
@@ -37,4 +37,15 @@ test('mediaFrameUrl：桌面端把令牌挪到 mt，避免 HTML 动效把 t 当�
   assert.equal(mediaFrameUrl('media-desk/files/seg.html', media, { protocol: 'http:', version: 'v1' }), 'media-desk/files/seg.html?v=v1')
   // 外链不带令牌
   assert.equal(mediaFrameUrl('https://cdn.example.com/a.html', media, { protocol: 'dsh-app:' }), 'https://cdn.example.com/a.html')
+})
+
+test('mediaFramePreviewUrl：iframe 预览始终用相对地址，桌面端交给 dsh-app 同源代理', () => {
+  // 不能改成 host 绝对地址：dsh-app 页面里跨源 iframe 会被 DSH 的来源策略 403 掉
+  assert.equal(
+    mediaFramePreviewUrl('media-desk/files/seg.html', 'v1'),
+    'media-desk/files/seg.html?v=v1',
+  )
+  assert.equal(mediaFramePreviewUrl('media-desk/files/seg.html'), 'media-desk/files/seg.html')
+  assert.equal(mediaFramePreviewUrl('data:text/html,<p>x</p>', 'v1'), 'data:text/html,<p>x</p>')
+  assert.equal(mediaFramePreviewUrl('', 'v1'), '')
 })
