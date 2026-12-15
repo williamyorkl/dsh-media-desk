@@ -515,6 +515,11 @@ export function voicePlan(script) {
  * @returns {{file: string, text: string, startMs: number, endMs: number, gapMs: number}[]} 段落时间表。
  */
 export function voiceMarks(script) {
+  const paragraphs = (script?.sections ?? []).flatMap(section => section.paragraphs ?? [])
+  if (!paragraphs.length) return []
+  // 只凭半截/过期配音去重排整篇稿子，会把后面所有片段挤到同一个时间点。
+  // 要么整篇都有可用的当前版本音频，要么退回字数估算，交给时间轴自己等。
+  if (paragraphs.some(paragraph => !paragraph.audio?.file || paragraph.stale)) return []
   const rows = []
   let t = 0
   for (const section of script?.sections ?? []) {

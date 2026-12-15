@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import {
   clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, qwenBody, qwenSynthesize, repairWavHeader, splitVoiceScript,
   joinWholeText, stripVoiceTags, sweepVoiceFiles, VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython,
-  voiceScriptForStore, voiceStatus, voiceTotalDuration,
+  voiceMarks, voiceScriptForStore, voiceStatus, voiceTotalDuration,
 } from '../src/voice.js'
 import { publicSettings, Settings } from '../src/settings.js'
 
@@ -443,4 +443,35 @@ test('云端 wav 头：2GB 占位长度改成真实长度，浏览器才播得�
   // 不是 wav：原样返回
   const raw = Buffer.from('不是音频的一段文字，长度超过四十四个字节，用来确认不会被误改。')
   assert.ok(repairWavHeader(raw).equals(raw))
+})
+
+test('时间表：配音不全或过期时不拿半截音频去重排全篇', () => {
+  const audio = (text) => ({ file: 'voice.wav', dur: 1, hash: voiceHash(text, 13) })
+  const full = normalizeVoiceScript({
+    seed: 13,
+    sections: [{ title: '开场', paragraphs: [
+      { text: '第一句。', pause: 0.7, audio: audio('第一句。') },
+      { text: '第二句。', pause: 0.7, audio: audio('第二句。') },
+    ] }],
+  }, 13, '')
+  assert.equal(voiceMarks(full).length, 2)
+  assert.equal(voiceMarks(full)[0].text, '第一句。')
+
+  const partial = normalizeVoiceScript({
+    seed: 13,
+    sections: [{ title: '开场', paragraphs: [
+      { text: '第一句。', audio: audio('第一句。') },
+      { text: '第二句。', audio: null },
+    ] }],
+  }, 13, '')
+  assert.deepEqual(voiceMarks(partial), [], '还有一段没配音，不能用局部时间')
+
+  const stale = normalizeVoiceScript({
+    seed: 13,
+    sections: [{ title: '开场', paragraphs: [
+      { text: '改过的第一句。', audio: audio('第一句。') },
+    ] }],
+  }, 13, '')
+  assert.equal(stale.sections[0].paragraphs[0].stale, true)
+  assert.deepEqual(voiceMarks(stale), [], '音频哈希过期，时间不可用')
 })

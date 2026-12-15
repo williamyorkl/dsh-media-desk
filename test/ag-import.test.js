@@ -81,6 +81,7 @@ test('分镜稿：Antigravity 的「第 N 段」标题与粗体字段也能解�
   assert.equal(story.card.segments[0].voice, '第一段重点。')
   assert.match(story.card.segments[0].picture, /《教父》/)
   assert.match(story.card.segments[0].picture, /前 2 秒/)
+  assert.doesNotMatch(story.card.segments[1].picture, /开拍清单/)
   assert.equal(story.card.global.aspect, '9:16')
   assert.match(story.card.global.style, /真实妈妈/)
   assert.deepEqual(story.card.warnings, [])

@@ -523,6 +523,8 @@ export const PAGES = {
   '已同步 Antigravity 产物': 'Antigravity results synced',
   '整段视觉': 'Whole-segment visual',
   'Antigravity 为整段生成并同步的视觉卡': 'Visual card generated and synced by Antigravity for this whole segment',
+  '整段电影': 'Whole-segment film',
+  'Antigravity 已选定影视版本，工作台自动搜片': 'Antigravity chose the film version; Media Desk will fetch the clip',
   '预览视觉资产': 'Preview visual asset',
   预览: 'Preview',
   '视觉资产预览': 'Visual asset preview',

@@ -409,3 +409,20 @@ dsh plugin --profile desktop add /path/to/dsh-media-desk
 | `package.json` / `cordis.patch.yml` | 重跑 `install_bundle` 让 profile 重新解析 |
 
 装了 link 之后别再 `install_bundle dsh-media-desk@2.7.2`——那会把 link 换回 npm 包。
+
+## 电影引用强制走 YouTube 正片切片（2026-12-15）
+
+之前的目标帖第 4 段提到《奥德赛》，分镜写成了「电影素材 或 电影感 AI 宽银幕静帧」，Antigravity 给了图，本地 YouTube 搜片根本没启动。现在把这条链路钉死：
+
+- `src/antigravity.js` 的分镜 Prompt 和 `src/film-fetch.js` 的剪辑卡 Prompt 都写死：出现任何电影/影视作品，必须是《片名_桥段》电影切片 + `filmSpecs`，禁止 `[生图]` / 「电影感静帧」替代；优先正片具体桥段，不用预告片、花絮、解说或混剪冒充。
+- Antigravity 视觉导演 skill 新增「第二步（第一优先）：电影/影视作品裁定」。它先通读视频稿和全部段落，按主题/审美选定具体影视版本、年份、桥段和搜索词，用 `desk_bridge.py film --segment-key ...` 写回 `filmSpecs`；只有电影裁定完成后才处理非电影的生图/动效。`desk_bridge.py inspect` 会返回 `videoDraft`、`storyboard`、`filmReferenceCandidates`、`existingFilmSpecs` 和段落 key。
+- `buildHandoffPayload`（v3）附 `videoDraft`、`filmReferenceCandidates`、`existingFilmSpecs`；`normalizeFilmSpecs` 保留 `segmentKey` / `film` / `year` / `reason` / `source`。
+- `buildVideoPlan({filmSpecs})`：某个段落被 Antigravity 指定了 `segmentKey` 后合成整段电影切片，直接压过同段的旧 `visualAssets` 生图/动效；素材库里没有该片时保留「缺片源」警告，等搜片下载。
+- 清单同步：`readPendingAgManifests` 把 `filmSpecs` 带回，丢掉同一段的旧图；`applyAgPatches` 合并时同段/同 alias 重判会替换旧决定，不会留两个互相打架的电影版本。`video/prepare` 仍负责 YouTube 搜索、下载、视觉索引、匹配入点。
+- UI：整段电影卡片显示「整段电影」+ 具体版本；镜头表里的行内静帧与场景缩略图改用同源相对地址（`mediaPreviewSrc`），桌面 `dsh-app://` 下不再 403 裂图。
+- 顺手修了 E2E 时暴露的两个坑：`voiceMarks` 只在整篇配音都有可用的当前版本音频时参与时间轴重排，半截/过期配音退回字数估算；Antigravity 分镜末尾的「开拍与素材准备速查清单」不再黏到最后一个段落。
+- 测试：`test/ag-film-direction.test.js` 覆盖字段、整段压过旧图、handoff 提示、清单同步、重判替换；`test/voice.test.js` 覆盖配音不完整/过期不重排时间。整套 `npm test` 408 项全绿。
+
+目标帖 `po_mxmwlpi33xg` 的实测：Antigravity 先选了 2026 诺兰版预告片；把「本地搜索只命中再上传预告片、官方预告抽查没有佩涅罗珀守家正片桥段」反馈给它后，它改判为 1997 版，写入 `奥德赛_佩涅罗珀守家二十年`（`The Odyssey (1997)`，query 命中 172 秒正片场景）。工作台随后真的从 URL `https://www.youtube.com/watch?v=N1WIHMW2wl8` 下载、入库、做 18 场视觉索引，匹配段 4 到 42.4 秒佩涅罗珀镜头；界面显示「整段电影」和场景缩略图。
+
+Antigravity 侧的对应修改在本机 `~/.gemini/config/skills/media-desk-visual-director/`（不在仓库内）：`SKILL.md` 增加电影/影视裁定前置步骤和「不用预告片/花絮冒充正片桥段」规则；`scripts/desk_bridge.py` 新增 `film --segment-key ... --alias ... --film ... --scene ... --query-en ...` 子命令，inspect 输出增加 `videoDraft` / `storyboard` / `filmReferenceCandidates` / `existingFilmSpecs` / `segments`。换机器时要一起带走这两个文件。
