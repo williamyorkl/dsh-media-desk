@@ -5,6 +5,7 @@ import { t } from './i18n.js'
 import { previewBox } from './preview-layout.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon, IconButton } from './ui.jsx'
+import { needsSameOriginMediaFetch } from './media.js'
 
 /** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」「[画面：…]」这些写法。 */
 export function countSegments(text) {
@@ -40,6 +41,49 @@ function useViewportSize() {
     return () => window.removeEventListener('resize', onResize)
   }, [])
   return size
+}
+
+/**
+ * 成片播放地址。浏览器直接用相对地址；桌面 dsh-app 不能跨源 fetch 宿主 http（会被来源策略
+ * 403），也不能用转发流拖动，所以把同源文件整份读成 Blob 再播放：能播、可任意跳时间。
+ * 剪辑重新出片后 render.at 变了，自动重新取并换掉旧 Blob。
+ */
+function usePlayableVideo(file, version) {
+  const protocol = typeof location === 'undefined' ? 'http:' : location.protocol
+  const needsFetch = needsSameOriginMediaFetch(file, protocol)
+  const [attempt, setAttempt] = React.useState(0)
+  const [state, setState] = React.useState({ key: '', src: '', loading: false, error: '' })
+  const key = `${file ?? ''}|${version ?? ''}|${attempt}`
+  const reload = React.useCallback(() => setAttempt(value => value + 1), [])
+  React.useEffect(() => {
+    if (!file || !needsFetch) return
+    const controller = new AbortController()
+    let cancelled = false
+    let objectUrl = ''
+    setState({ key, src: '', loading: true, error: '' })
+    fetch(mediaPreviewSrc(file, version), { signal: controller.signal })
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.blob()
+      })
+      .then(blob => {
+        if (cancelled) return
+        objectUrl = URL.createObjectURL(blob)
+        setState({ key, src: objectUrl, loading: false, error: '' })
+      })
+      .catch(err => {
+        if (!cancelled) setState({ key, src: '', loading: false, error: err?.message || t('加载失败') })
+      })
+    return () => {
+      cancelled = true
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [file, version, needsFetch, key])
+  if (!file) return { src: '', loading: false, error: '', reload }
+  if (!needsFetch) return { src: mediaSrc(file, version), loading: false, error: '', reload }
+  if (state.key === key) return { ...state, reload }
+  return { src: '', loading: true, error: '', reload }
 }
 
 /** 整段或单镜视觉资产的预览弹窗：图片看大图，HTML 动效直接用 iframe 播。 */
@@ -219,6 +263,8 @@ export function VideoPanel({ post }) {
   const [view, setView] = React.useState(post.videoPlan ? 'plan' : 'raw')
   const latest = React.useRef(raw)
   latest.current = raw
+  const render = post.videoRender ?? null
+  const playable = usePlayableVideo(render?.file, render?.at)
 
   // 后台自动配片完成后，store 刷新会带回最新的 videoCard / videoPlan / videoPicks
   React.useEffect(() => {
@@ -434,6 +480,34 @@ export function VideoPanel({ post }) {
     }
   }
 
+  /** 只给一段写审片反馈，并只打包这一段。避免整片重做。 */
+  const sendSegmentReview = async (segKey, notes) => {
+    if (reviewBusy) return
+    const text = String(notes ?? '').trim()
+    if (!text) {
+      toast(t('先写这一段的审片反馈'), { error: true })
+      return
+    }
+    if (dirty && !(await save())) return
+    setReviewBusy(true)
+    try {
+      await videoReview(post.id, text, segKey)
+      await loadDesk().catch(() => {})
+      const data = await videoHandoff(post.id, segKey)
+      setHandoff(data)
+      if (data?.promptText && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(data.promptText).catch(() => {})
+      }
+      const frames = data?.handoff?.reviewFrames?.length ?? 0
+      toast(t('已经只把这一段发给 Antigravity，附带 {n} 张本段样张；指令已复制', { n: frames }))
+      await loadDesk().catch(() => {})
+    } catch (err) {
+      toast(err.message, { error: true })
+    } finally {
+      setReviewBusy(false)
+    }
+  }
+
   /** 改一段的视觉卡：段落提示词、某一镜的去向（电影/生图/动效）。 */
   const patchSegment = async (segKey, patch) => {
     try {
@@ -446,10 +520,18 @@ export function VideoPanel({ post }) {
   }
 
   /** 只重做这一段：只打包这一段的视觉任务，产物回来也只替换这一段。 */
-  const regenSegment = async (segKey) => {
+  const regenSegment = async (segKey, promptText) => {
     if (handoffBusy) return
     setHandoffBusy(true)
     try {
+      if (promptText !== undefined) {
+        const segment = plan?.segments?.find(row => (row.visualKey || `s${row.no}`) === segKey)
+        if (String(promptText).trim() !== String(segment?.visualPrompt ?? '').trim()) {
+          const saved = await videoSegment(post.id, segKey, { prompt: promptText })
+          if (saved?.plan) setPlan(saved.plan)
+          await loadDesk().catch(() => {})
+        }
+      }
       const data = await videoHandoff(post.id, segKey)
       setHandoff(data)
       if (data?.promptText && navigator.clipboard?.writeText) {
@@ -487,7 +569,6 @@ export function VideoPanel({ post }) {
 
   const segments = countSegments(raw)
   const chars = raw.trim().length
-  const render = post.videoRender ?? null
   const preparing = Boolean(prepare && !['done', 'failed'].includes(prepare.stage))
 
   return (
@@ -565,6 +646,10 @@ export function VideoPanel({ post }) {
           parsing={parsing}
           build={build}
           render={render}
+          videoSrc={playable.src}
+          videoLoading={playable.loading}
+          videoError={playable.error}
+          onReloadVideo={playable.reload}
           onBuild={startBuild}
           onExport={reExport}
           onOpen={openProject}
@@ -579,6 +664,8 @@ export function VideoPanel({ post }) {
           onReviewHandoff={() => saveReview(true)}
           reviewBusy={reviewBusy}
           captionSpec={post.captionSpec ?? null}
+          segmentReviews={post.segmentReviews ?? {}}
+          onSendSegmentReview={sendSegmentReview}
           onSyncAg={async () => { await loadDesk().catch(() => {}); if (await parse()) toast(t('已同步 Antigravity 产物')) }}
           onClearVisual={clearVisualAsset}
           onSegmentPatch={patchSegment}
@@ -625,20 +712,51 @@ const SHOT_KINDS = [
  * 一段一张卡：段头点一下跳时间，段里每一镜能选「电影 / 生图 / 动效」，
  * 段落提示词直接改，改完只重做这一段，别的段落已经排好的东西不动。
  */
-function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, review = null, reviewNotes = '', onReviewNotes, onSaveReview, onReviewHandoff, reviewBusy = false, captionSpec = null, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
+function PlanView({ plan, stale, onParse, parsing, build, render, videoSrc = '', videoLoading = false, videoError = '', onReloadVideo, onBuild, onExport, onOpen, onReindex, onHandoff, handoff, handoffBusy, review = null, reviewNotes = '', onReviewNotes, onSaveReview, onReviewHandoff, reviewBusy = false, captionSpec = null, segmentReviews = {}, onSendSegmentReview, onSyncAg, onClearVisual, onSegmentPatch, onRegenSegment, preparing, videos = [], onBind, picks = {}, onScenes, onPick }) {
   const [sceneFor, setSceneFor] = React.useState(null)
   const [sceneCache, setSceneCache] = React.useState({})
   const [sceneLoading, setSceneLoading] = React.useState(false)
   const [now, setNow] = React.useState(-1)
   const [stuck, setStuck] = React.useState(false)
   const [segDraft, setSegDraft] = React.useState({})
+  const [segReviewDraft, setSegReviewDraft] = React.useState({})
+  const [openSegKey, setOpenSegKey] = React.useState('')
+  const [pickedSegIndex, setPickedSegIndex] = React.useState(0)
   const [previewAt, setPreviewAt] = React.useState(null)
   const player = React.useRef(null)
+  const chapterPlayer = React.useRef(null)
   const wanted = React.useRef(-1)
   const film = Boolean(render?.file)
   const busy = Boolean(build && !['done', 'failed'].includes(build.stage))
   // 播放头在哪一段、哪一镜：亮起来，review 时一眼知道成片走到稿子哪儿了
   const where = film ? locate(plan.segments, now) : { seg: -1, shot: -1 }
+  // 预览跟着「选中的章节」走，不跟播放头抢：review 时主播放器继续走，也不会把正在看的片段换掉。
+  const chapterIndex = pickedSegIndex >= 0 && pickedSegIndex < plan.segments.length
+    ? pickedSegIndex
+    : (where.seg >= 0 ? where.seg : 0)
+  const chapterSeg = plan.segments[chapterIndex] ?? null
+  const chapterStart = Math.max(0, Number(chapterSeg?.startMs) || 0) / 1000
+  const chapterEnd = Math.max(0, Number(chapterSeg?.endMs) || 0) / 1000
+  const syncChapterPlayer = React.useCallback(() => {
+    const video = chapterPlayer.current
+    if (!video || !chapterSeg) return
+    try {
+      if (Number.isFinite(video.duration) && Math.abs(video.currentTime - chapterStart) > 0.12) video.currentTime = chapterStart
+    } catch {}
+  }, [chapterSeg?.visualKey, chapterStart])
+  React.useEffect(() => {
+    const video = chapterPlayer.current
+    if (!video) return
+    try { video.pause() } catch {}
+    syncChapterPlayer()
+  }, [chapterSeg?.visualKey, videoSrc, syncChapterPlayer])
+  const stopChapterAtEnd = (event) => {
+    const video = event.target
+    if (!chapterSeg || chapterEnd <= chapterStart) return
+    if (video.currentTime >= chapterEnd - 0.03) {
+      try { video.pause(); video.currentTime = chapterStart } catch {}
+    }
+  }
   const previewRows = React.useMemo(() => plan.segments.flatMap(segment => (
     (segment.shots ?? [])
       .filter(shot => shot.visualAsset?.file)
@@ -800,16 +918,27 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
           {film ? (
             <>
             <div className="md-video-result">
-              <video
-                ref={player}
-                src={mediaSrc(render.file, render.at)}
-                controls
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={follow}
-                onTimeUpdate={follow}
-                onSeeked={follow}
-              />
+              {videoSrc ? (
+                <video
+                  ref={player}
+                  src={videoSrc}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={follow}
+                  onTimeUpdate={follow}
+                  onSeeked={follow}
+                />
+              ) : (
+                <div className={`md-video-result-loading ${videoError ? 'is-error' : ''}`}>
+                  <span>{videoLoading ? t('成片加载中…') : t('成片加载失败：{error}', { error: videoError || '未知错误' })}</span>
+                  {!videoLoading && onReloadVideo ? (
+                    <button type="button" className="md-btn is-small" onClick={onReloadVideo}>
+                      <Icon name="refresh" size={11} />{t('重新加载')}
+                    </button>
+                  ) : null}
+                </div>
+              )}
               <div className="md-video-result-bar">
                 <small>
                   {t('{n} 个镜头 · {m} 张字幕', { n: render.shotCount ?? 0, m: render.captionCount ?? 0 })}
@@ -844,6 +973,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
               />
               <div className="md-video-review-acts">
                 <small>{t('打包时自动附上每段成片样张，要求 Antigravity 回传字幕样式/安全区。')}</small>
+                <small>{t('只改某一段：展开右侧对应章节，写修改要求后点「只改这一段」。')}</small>
                 <span className="md-grow" />
                 <button
                   type="button"
@@ -893,8 +1023,40 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
         </div>
 
         <div className="md-video-script">
+          {film && chapterSeg ? (
+            <div className="md-chapter-now">
+              <div className="md-chapter-now-head">
+                <b>{t('章节预览 · 片段 {no}｜{title}', { no: chapterSeg.no, title: chapterSeg.title })}</b>
+                <small>{clock(chapterSeg.startMs)}–{clock(chapterSeg.endMs)}</small>
+              </div>
+              {videoSrc ? (
+                <video
+                  ref={chapterPlayer}
+                  className="md-chapter-now-video"
+                  src={videoSrc}
+                  controls
+                  muted
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={syncChapterPlayer}
+                  onTimeUpdate={stopChapterAtEnd}
+                />
+              ) : (
+                <div className="md-chapter-now-empty">
+                  {videoLoading
+                    ? t('本段预览加载中…')
+                    : t('本段预览加载失败：{error}', { error: videoError || '未知错误' })}
+                  {!videoLoading && onReloadVideo ? (
+                    <button type="button" className="md-btn is-small" onClick={onReloadVideo}>{t('重新加载')}</button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
           {plan.refs.length ? (
-            <div className="md-video-refs">
+            <details className="md-video-refs-box">
+              <summary>{t('素材引用 · {n}', { n: plan.refs.length })}</summary>
+              <div className="md-video-refs">
               {plan.refs.map(ref => (
                 <label key={ref.title} className={`md-ref-row ${ref.itemId ? 'is-ok' : 'is-missing'}`}>
                   <span className="md-ref-name">《{ref.title}》·{ref.count}</span>
@@ -910,18 +1072,21 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                   </select>
                 </label>
               ))}
-            </div>
+              </div>
+            </details>
           ) : null}
 
           <ol className="md-shot-list">
             {plan.segments.map((segment, segIndex) => {
               const segKey = segment.visualKey || `s${segment.no}`
               const segGen = segment.shots.filter(shot => shot.kind !== 'clip').length
-              const segPending = segment.shots.filter(shot => shot.kind !== 'clip' && !shot.visualAsset?.file).length
+              const segReview = segmentReviews[segKey] ?? null
+              const reviewDraft = segReviewDraft[segKey] ?? segReview?.notes ?? ''
+              const isOpen = openSegKey === segKey
               return (
                 <li
                   key={segKey}
-                  className={[segment.start === null ? 'is-missing' : '', where.seg === segIndex ? 'is-on' : ''].filter(Boolean).join(' ')}
+                  className={[segment.start === null ? 'is-missing' : '', where.seg === segIndex ? 'is-on' : '', chapterIndex === segIndex ? 'is-picked' : '', isOpen ? 'is-open' : ''].filter(Boolean).join(' ')}
                 >
                   <header>
                     <button
@@ -929,18 +1094,58 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                       className="md-shot-head"
                       disabled={!film}
                       title={film ? t('跳到 {time}', { time: clock(segment.startMs) }) : t('成片还没出来')}
-                      onClick={() => jump(segment.startMs)}
+                      onClick={() => { setPickedSegIndex(segIndex); jump(segment.startMs) }}
                     >
                       <time>{clock(segment.startMs)}</time>
                       <b>{t('片段 {no}｜{title}', { no: segment.no, title: segment.title })}</b>
-                      <small>{t('{n} 镜', { n: segment.shots.length })}</small>
                     </button>
-                    {segGen ? (
-                      <span className={`md-seg-count ${segPending ? 'is-warn' : 'is-ok'}`}>
-                        {t('生成 {a} · 待 {b}', { a: segGen, b: segPending })}
-                      </span>
-                    ) : null}
+                    <button
+                      type="button"
+                      className="md-seg-toggle"
+                      aria-expanded={isOpen}
+                      onClick={() => { setPickedSegIndex(segIndex); setOpenSegKey(isOpen ? '' : segKey) }}
+                    >
+                      {isOpen ? t('收起') : t('改这一段')}
+                    </button>
                   </header>
+                  <div className="md-seg-details">
+                  {segGen ? (
+                    <div className="md-seg-review">
+                      <div className="md-seg-review-head">
+                        <b>{t('只改这一段')}</b>
+                        {segReview?.sentAt ? <small className="is-ok">{t('已发给 Antigravity')}</small> : null}
+                      </div>
+                      <textarea
+                        className="md-video-review-input"
+                        rows={3}
+                        spellCheck={false}
+                        value={reviewDraft}
+                        placeholder={t('这一段哪里有问题、怎么改？只发这一段和本段成片样张。')}
+                        onChange={event => setSegReviewDraft(current => ({ ...current, [segKey]: event.target.value }))}
+                      />
+                      <div className="md-seg-review-acts">
+                        <small>{t('只打包这一段，不会重做整片。')}</small>
+                        <span className="md-grow" />
+                        <button
+                          type="button"
+                          className="md-btn is-small is-primary"
+                          disabled={reviewBusy || busy || !reviewDraft.trim()}
+                          onClick={() => onSendSegmentReview?.(segKey, reviewDraft)}
+                        >
+                          <Icon name="spark" size={11} />{reviewBusy ? t('打包中…') : t('只改这一段')}
+                        </button>
+                      </div>
+                      {segReview?.reply?.notes ? (
+                        <div className="md-video-review-reply">
+                          <div className="md-video-review-reply-head">
+                            <b>{t('Antigravity 修改说明')}</b>
+                            <small>{t('已导入')}</small>
+                          </div>
+                          <p>{segReview.reply.notes}</p>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <ul>
                     {segment.shots.map((shot, index) => {
                       const key = `${segment.no}-${shot.index}`
@@ -983,7 +1188,7 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                             className="md-shot-time"
                             disabled={!film}
                             title={film ? t('跳到 {time}', { time: clock(shot.atMs) }) : t('成片还没出来')}
-                            onClick={() => jump(shot.atMs)}
+                            onClick={() => { setPickedSegIndex(segIndex); jump(shot.atMs) }}
                           >
                             {clock(shot.atMs)}
                           </button>
@@ -1093,12 +1298,13 @@ function PlanView({ plan, stale, onParse, parsing, build, render, onBuild, onExp
                         <button type="button" className="md-btn is-small" disabled={handoffBusy} onClick={onSyncAg}>
                           <Icon name="refresh" size={11} />{t('同步产物')}
                         </button>
-                        <button type="button" className="md-btn is-small is-primary" disabled={handoffBusy} onClick={() => onRegenSegment?.(segKey)}>
+                        <button type="button" className="md-btn is-small is-primary" disabled={handoffBusy} onClick={() => onRegenSegment?.(segKey, segDraft[segKey] ?? segment.visualPrompt ?? '')}>
                           <Icon name="spark" size={11} />{handoffBusy ? t('打包中…') : t('只重做这一段')}
                         </button>
                       </div>
                     </div>
                   ) : null}
+                  </div>
                 </li>
               )
             })}

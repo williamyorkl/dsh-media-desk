@@ -1058,21 +1058,40 @@ async function createVideoHandoff(store, desk, postId, segKey = '') {
     })
   }
   let reviewFrames = []
-  if (!segKey && post.videoReview?.notes && renderOutputPath(store, post)) {
+  const segReview = segKey ? post.segmentReviews?.[segKey] : null
+  const reviewToSend = segKey ? segReview : post.videoReview
+  if (reviewToSend?.notes && renderOutputPath(store, post)) {
     const videoPath = renderOutputPath(store, post)
     try {
-      const extracted = await extractReviewFrames({ plan: plan ?? { segments: [] }, videoPath, filesDir: store.filesDir, postId })
+      const extracted = await extractReviewFrames({ plan: plan ?? { segments: [] }, videoPath, filesDir: store.filesDir, postId, segmentKey: segKey })
       reviewFrames = extracted.frames
     } catch {
       reviewFrames = []
     }
   }
-  const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir, segKey, reviewFrames })
+  const handoff = buildHandoffPayload({
+    state,
+    post,
+    plan: plan ?? { segments: [], global: {} },
+    root: store.root,
+    filesDir: store.filesDir,
+    segKey,
+    reviewFrames,
+    reviewOverride: segKey ? segReview : null,
+  })
   const path = await writeHandoff(store.root, handoff)
   if (handoff.reviewFeedback) {
+    const now = new Date().toISOString()
     await store.mutate(tr('标记审片反馈已经发给 Antigravity'), (draft) => {
       const row = (draft.posts ?? []).find(entry => entry.id === postId)
-      if (row?.videoReview) row.videoReview = { ...row.videoReview, sentAt: new Date().toISOString() }
+      if (segKey && row?.segmentReviews?.[segKey]) {
+        row.segmentReviews = {
+          ...row.segmentReviews,
+          [segKey]: { ...row.segmentReviews[segKey], sentAt: now },
+        }
+      } else if (!segKey && row?.videoReview) {
+        row.videoReview = { ...row.videoReview, sentAt: now }
+      }
       return draft
     }, { undoable: false })
     state = await store.read()
@@ -1096,6 +1115,7 @@ function renderOutputPath(store, post) {
 /** 保存审片反馈（全片）。空意见等于清除。 */
 async function saveVideoReview(store, body) {
   const postId = String(body.postId || '')
+  const segKey = String(body.segmentKey || '').slice(0, 60)
   if (!postId) throw Object.assign(new Error(tr('缺少帖子')), { status: 400 })
   const notes = String(body.notes ?? '').trim().slice(0, 4000)
   const state = await store.read()
@@ -1106,8 +1126,17 @@ async function saveVideoReview(store, body) {
   const row = await store.mutate(tr('保存审片反馈'), (draft) => {
     const target = (draft.posts ?? []).find(entry => entry.id === postId)
     if (!target) return draft
-    if (notes) target.videoReview = { notes, at: now, renderAt: target.videoRender?.at ?? '', renderFile: target.videoRender?.file ?? '' }
-    else delete target.videoReview
+    const review = { notes, at: now, renderAt: target.videoRender?.at ?? '', renderFile: target.videoRender?.file ?? '' }
+    if (segKey) {
+      const reviews = { ...(target.segmentReviews ?? {}) }
+      if (notes) reviews[segKey] = review
+      else delete reviews[segKey]
+      target.segmentReviews = reviews
+    } else if (notes) {
+      target.videoReview = review
+    } else {
+      delete target.videoReview
+    }
     target.updatedAt = now
     return draft
   }, { undoable: false })

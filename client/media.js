@@ -59,3 +59,13 @@ export function mediaPreviewUrl(file, version = '') {
   const query = version && !/^(data|blob):/.test(src) ? `?v=${encodeURIComponent(version)}` : ''
   return `${src}${query}`
 }
+
+/**
+ * 桌面端（dsh-app://）不能直接 fetch 宿主 http 地址：DSH 的来源策略会把跨源媒体
+ * 连令牌一起 403。主播放器因此改走同源相对地址读取整份 Blob，再包成 blob: URL：
+ * 既绕开 403，也保留任意拖动需要的字节长度（dsh-app 转发层会裁掉 content-length）。
+ * 浏览器和测试页（http/file）保持普通相对地址，不用整份下载。
+ */
+export function needsSameOriginMediaFetch(file, protocol = 'http:') {
+  return String(file ?? '').startsWith(FILES) && String(protocol) === 'dsh-app:'
+}

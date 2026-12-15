@@ -82,7 +82,7 @@ export function normalizeVisualAsset(raw) {
  * @param {{state: object, post: object, plan: object, root: string, filesDir: string}} input
  * @returns {object} 可落盘的 handoff 任务包与一键提示词。
  */
-export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey = '', reviewFrames = [] }) {
+export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey = '', reviewFrames = [], reviewOverride = null }) {
   const project = projectOf(state, post)
   const items = state?.items ?? []
   const byId = new Map(items.map(item => [item.id, item]))
@@ -191,19 +191,25 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
   const filmScan = scopedFilmHints.length
     ? `先处理 ${scopedFilmHints.length} 处疑似电影/影视引用（见 filmReferenceCandidates；它们只是线索，以你通读 videoDraft 和全部 segments 后的判断为准）。即使某段目前已有生图/动效，也必须先裁定电影并让电影切片优先。`
     : '先通读 videoDraft 和全部 segments，逐段扫描所有电影/影视作品引用（这次没有机器提示）；如有，必须先做电影裁定，再做其余生图/动效。'
-  const review = !segKey && post?.videoReview?.notes ? post.videoReview : null
+  const globalReview = !segKey && post?.videoReview?.notes ? post.videoReview : null
+  const review = reviewOverride?.notes ? reviewOverride : globalReview
+  const segmentReview = Boolean(segKey && review)
   const captionSpec = normalizeCaptionSpec(post?.captionSpec)
   const captionRule = !segKey
     ? '并必须回传 captionSpec（字幕样式、位置、视觉安全区），这是成片审美的一部分。格式见 SKILL.md 的电影/动效之后的「captionSpec」小节，用 desk_bridge.py caption 写入。'
     : ''
   const reviewRule = review
-    ? `本轮是成片审片返工，不是补缺：先读 reviewFeedback.notes 和 reviewFrames 里的成片样张（共 ${reviewFrames.length} 张，每段多个时间点，用 read_file 逐张看），不要把 visualNeeds.ready=true 当成不需要改。按反馈重做有问题的图片/动效；电影段如果没被点名就保留。每段要一屏一主体、9:16 不塞多列观点、动效必须持续运动到段落结束、素材避开 captionSpec.safeArea。完成后用 desk_bridge.py reply --post ${post?.id || ''} --notes "..." 把修改说明写回 manifest（哪些段替换、每段改了什么、captionSpec 为何这样定、哪些保留），工作台会一键导入并显示。`
+    ? segmentReview
+      ? `本轮是第 ${only?.no ?? '?'} 段的定向审片返工：只改这一段、只替换这一段的视觉，其余段不要动。先读 reviewFeedback.notes，再用 read_file 看 reviewFrames 里本段的成片样张（共 ${reviewFrames.length} 张），不要把 ready=true 当成不需要改。按反馈重做本段；本段要一屏一主体、9:16 不塞多列观点、动效覆盖本段时长并持续运动、素材避开字幕安全区。不用重交 captionSpec，也不要重做电影段或其他段。完成后用 desk_bridge.py reply --post ${post?.id || ''} --segment-key ${segKey} --notes "..." 写回本段修改说明。`
+      : `本轮是成片审片返工，不是补缺：先读 reviewFeedback.notes 和 reviewFrames 里的成片样张（共 ${reviewFrames.length} 张，每段多个时间点，用 read_file 逐张看），不要把 visualNeeds.ready=true 当成不需要改。按反馈重做有问题的图片/动效；电影段如果没被点名就保留。每段要一屏一主体、9:16 不塞多列观点、动效必须持续运动到段落结束、素材避开 captionSpec.safeArea。完成后用 desk_bridge.py reply --post ${post?.id || ''} --notes "..." 把修改说明写回 manifest（哪些段替换、每段改了什么、captionSpec 为何这样定、哪些保留），工作台会一键导入并显示。`
     : ''
   const filmDirective = review
     ? '电影/影视裁定沿用 existingFilmSpecs，除非审片反馈点名电影段；不要无端改判或重做电影。'
     : `${filmScan}${filmRule}`
   const promptText = only
-    ? `请用 media-desk-visual-director 只重做自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉（本段待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画）。${filmScan}${filmRule}产物写回工作台后我这边会只替换这一段。`
+    ? segmentReview
+      ? `请用 media-desk-visual-director 只改自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉，产物写回后我这边只替换这一段。${reviewRule}${filmDirective}`
+      : `请用 media-desk-visual-director 只重做自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉（本段待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画）。${filmScan}${filmRule}产物写回工作台后我这边会只替换这一段。`
     : `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（共 ${segments.length} 段；待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；${movieClips.length} 条已下载电影切片可按需做 Gemini 审美复核）。${reviewRule}${filmDirective}${captionRule}电影裁定完成后，再按段落产出剩余生图/动效，每段单独一张卡，方便逐段验收和重做，产物直接写回工作台并准备进 ChatCut 剪辑。`
 
   return {
@@ -226,13 +232,13 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
     existingFilmSpecs: Array.isArray(post?.filmSpecs) ? post.filmSpecs : [],
     filmReferenceCandidates: scopedFilmHints,
     reviewFeedback: review
-      ? { notes: String(review.notes || '').slice(0, 4000), at: review.at || '', renderAt: review.renderAt || '' }
+      ? { notes: String(review.notes || '').slice(0, 4000), at: review.at || '', renderAt: review.renderAt || '', scope: segKey ? 'segment' : 'all', ...(segKey ? { segmentKey: segKey } : {}) }
       : null,
     reviewFrames: review ? reviewFrames : [],
     captionSpecRequired: !segKey,
     captionSpec: captionSpec || null,
     segments,
-    visualNeeds: needs,
+    visualNeeds: scopedNeeds,
     movieClips,
     promptText,
   }
@@ -277,8 +283,15 @@ export async function readPendingAgManifests(root, state) {
         ? rawReply.trim()
         : String(rawReply?.notes ?? rawReply?.text ?? '').trim()
       const replyAt = rawReply && typeof rawReply === 'object' ? rawReply.at : ''
+      const replySegmentKey = rawReply && typeof rawReply === 'object'
+        ? String(rawReply.segmentKey || '').trim().slice(0, 60)
+        : ''
       const reviewReply = replyNotes
-        ? { notes: replyNotes.slice(0, 4000), at: String(replyAt || updatedAt || new Date().toISOString()) }
+        ? {
+          notes: replyNotes.slice(0, 4000),
+          at: String(replyAt || updatedAt || new Date().toISOString()),
+          ...(replySegmentKey ? { segmentKey: replySegmentKey } : {}),
+        }
         : null
       const assets = {}
       for (const [k, v] of Object.entries(data?.visualAssets ?? {})) {
@@ -364,7 +377,17 @@ export function applyAgPatches(draftState, patches) {
     if (patch.reviewReply) {
       // Antigravity 这轮到底改了什么，跟着审片反馈一起落库；用户重新保存审片意见时会换掉整张
       // videoReview，旧回执自然清除，避免下一轮把上一轮的修改说明误当成新回复。
-      post.videoReview = { ...(post.videoReview ?? {}), reply: patch.reviewReply }
+      if (patch.reviewReply.segmentKey) {
+        const key = patch.reviewReply.segmentKey
+        if (post.segmentReviews?.[key]) {
+          post.segmentReviews = {
+            ...post.segmentReviews,
+            [key]: { ...post.segmentReviews[key], reply: patch.reviewReply },
+          }
+        }
+      } else {
+        post.videoReview = { ...(post.videoReview ?? {}), reply: patch.reviewReply }
+      }
     }
     // 只有在视觉资产/电影裁定真的变了时才重排镜头；captionSpec、审片回执、选点或索引更新
     // 不应该把按真实配音排好的 plan 重建成“按字数估算”，否则界面会误报“成片是改稿前剪的”。

@@ -28,7 +28,8 @@ export function reviewFramePlan(plan) {
       })
     }
   }
-  return out
+  // 索引是整片共用的：只抽一段时也保留同一套编号，避免全局审片和分段审片互相覆盖样张文件。
+  return out.map((point, index) => ({ ...point, index }))
 }
 
 /**
@@ -36,16 +37,15 @@ export function reviewFramePlan(plan) {
  * @param {{plan:object, videoPath:string, filesDir:string, postId:string}} input
  * @returns {Promise<{frames:object[], errors:number}>} frames[].file 是工作台相对路径。
  */
-export async function extractReviewFrames({ plan, videoPath, filesDir, postId }) {
+export async function extractReviewFrames({ plan, videoPath, filesDir, postId, segmentKey = '' }) {
   const points = reviewFramePlan(plan)
   const safePost = String(postId ?? '').replace(/[^\w-]/g, '').slice(-8) || 'post'
   const frames = []
   let errors = 0
-  let index = 0
   for (const point of points) {
-    const name = `review_${safePost}_s${point.segmentNo}_${index}.jpg`
+    if (segmentKey && point.segmentKey !== segmentKey) continue
+    const name = `review_${safePost}_s${point.segmentNo}_${point.index}.jpg`
     const out = join(filesDir, name)
-    index += 1
     const ok = await extractFrame(videoPath, point.timeMs / 1000, out, { width: 360, quality: 5 })
     if (!ok) {
       errors += 1

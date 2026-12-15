@@ -290,9 +290,9 @@ export function videoHandoff(postId, segKey = '') {
   return request('video/handoff', { postId, segKey })
 }
 
-/** 保存成片审片反馈（全片）；空字符串等于清除。 */
-export function videoReview(postId, notes) {
-  return request('video/review', { postId, notes })
+/** 保存成片审片反馈；带 segmentKey 时只保存这一段，空字符串等于清除。 */
+export function videoReview(postId, notes, segmentKey = '') {
+  return request('video/review', { postId, notes, segmentKey })
 }
 
 /** 改一段的视觉卡：段落提示词、某一镜的去向（电影/生图/动效）、清掉已生成资产。 */

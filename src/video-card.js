@@ -5,7 +5,6 @@
 // 时间只是估算（按字数 ÷ 语速），等口播音频生成后换成真实时长（marks）。
 import { SPEAK_RATE, spokenLength } from './duration.js'
 import { assetFor, recordFor, segmentKey, segmentPrompt, slotKey, withKindOverrides } from './segment-visual.js'
-import { isDeepStrictEqual } from 'node:util'
 
 /** 卡片里的分隔写法：全角竖线、半角竖线都认。 */
 const SEGMENT_HEAD = /^\s*(?:#{1,4}\s*)?[【[]?\s*片段\s*(\d+)\s*[｜|]\s*([^】\]]*?)\s*[】\]]?\s*$/
@@ -793,7 +792,8 @@ export function sameVideoPlan(a, b) {
   if (!a || !b) return false
   const content = (plan) => {
     const { at, ...rest } = plan
-    return rest
+    // 这个文件也会被 UI 测试的浏览器包引用，不能 import node:util。
+    return JSON.stringify(rest)
   }
-  return isDeepStrictEqual(content(a), content(b))
+  return content(a) === content(b)
 }
