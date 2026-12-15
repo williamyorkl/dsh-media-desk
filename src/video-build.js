@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { downloadOriginal, refreshCookies } from './clip.js'
@@ -29,6 +29,22 @@ export function assetTypeForFile(filePath) {
   return 'image'
 }
 
+/**
+ * ChatCut 无头导出只会预加载以 type:"font" 属性声明的字体。
+ * 目前视觉导演的动效只使用这两套 ChatCut/Google Fonts 字体；出现时才声明，避免字体悄悄回退。
+ * @param {string} filePath - 动效 HTML 的本地路径。
+ * @returns {object[]} push_asset 的 properties。
+ */
+export function motionFontProperties(filePath) {
+  let source = ''
+  try { source = readFileSync(filePath, 'utf8') } catch {}
+  const known = [
+    { key: 'fontSans', label: '中文字体', type: 'font', defaultValue: 'Noto Sans SC' },
+    { key: 'fontMono', label: '数字字体', type: 'font', defaultValue: 'JetBrains Mono' },
+  ]
+  return known.filter(row => source.includes(`"${row.defaultValue}"`) || source.includes(`'${row.defaultValue}'`) || source.includes(row.defaultValue))
+}
+
 /** 把 media-desk/files/... 或绝对路径解析成本机可读文件路径。 */
 function resolveAssetPath(file, filesDir) {
   const raw = String(file || '').trim()
@@ -45,6 +61,18 @@ export function canvasOf(aspect) {
 // 起点可以是第 0 帧；时长至少 1 帧
 const toFrame = ms => Math.max(0, Math.round((Number(ms) || 0) * BUILD_FPS / 1000))
 const msToFrames = ms => Math.max(1, Math.floor((Number(ms) || 0) * BUILD_FPS / 1000))
+
+/**
+ * 口播主轨要铺多少帧：有段落时间表按时间表，没有就用合并音频的实际时长。
+ * 不能拿视频计划的估算总时长硬拉一条 18 秒的配音，ChatCut 会拒绝越界。
+ * @param {{marks?: object[], voiceDurationMs?: number, planTotalMs?: number}} input
+ * @returns {number}
+ */
+export function voiceTrackFrames({ marks = [], voiceDurationMs = 0, planTotalMs = 0 } = {}) {
+  const markedMs = (marks ?? []).reduce((max, row) => Math.max(max, Number(row?.endMs) || 0), 0)
+  const ms = markedMs || Number(voiceDurationMs) || Number(planTotalMs) || 0
+  return Math.max(1, msToFrames(ms))
+}
 
 /** 规范化读取某镜的 pick（兼容旧的纯数字秒数与新的视觉语义对象）。 */
 export function pickMeta(picks = {}, key = '') {
@@ -326,7 +354,7 @@ export async function exportProject(client, projectId, { resolution = '1080p' } 
  * @param {object} options - 构建参数。
  * @returns {Promise<object>} 工程 id、导出的 mp4 路径等。
  */
-export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, filesDir = '', items = [], picks = {}, visualAssets = null, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
+export async function buildVideoChatCut({ client, post, plan, marks = [], voicePath, voiceDurationMs = 0, filesDir = '', items = [], picks = {}, visualAssets = null, clipSettings = {}, highQuality = true, onProgress = () => {} }) {
   if (!voicePath) throw new Error('还没有配音音频，先生成口播')
   const stage = (name, detail = '') => onProgress({ stage: name, detail, at: new Date().toISOString() })
 
@@ -354,8 +382,7 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
   const voiceAsset = await client.call('push_asset', { projectId, filePath: voicePath, skipTranscription: true, name: '配音' })
   const voiceAssetId = voiceAsset.results?.[0]?.assetId
   if (!voiceAssetId) throw new Error('配音导入失败')
-  const voiceMs = marks.length ? Math.max(...marks.map(row => row.endMs)) : Number(plan.totalMs) || 0
-  const voiceFrames = Math.max(1, msToFrames(voiceMs))
+  const voiceFrames = voiceTrackFrames({ marks, voiceDurationMs, planTotalMs: plan.totalMs })
   await client.call('edit_item', {
     projectId,
     adds: [{ type: 'audio', assetId: voiceAssetId, trackId: voiceTrackId, startFrame: 0, durationFrames: voiceFrames }],
@@ -518,7 +545,11 @@ export async function buildVideoChatCut({ client, post, plan, marks = [], voiceP
             pushArgs.type = 'motion-graphic'
             pushArgs.width = canvas.width
             pushArgs.height = canvas.height
-            pushArgs.duration = Math.max(1_000_000, Math.round(durMs * 1000))
+            // 动效实际要盖住整段（哪怕作者只写了 6–8 秒的循环时长）；否则 edit_item 会超出素材长度。
+            const shotSpanMs = Math.max(1500, nextAt - shot.atMs)
+            pushArgs.duration = Math.max(1_000_000, Math.round(Math.max(durMs, shotSpanMs) * 1000))
+            const properties = motionFontProperties(localFile)
+            if (properties.length) pushArgs.properties = properties
           } else if (assetType === 'svg') {
             pushArgs.type = 'svg'
           } else if (assetType === 'video') {

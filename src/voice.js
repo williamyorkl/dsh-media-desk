@@ -543,6 +543,45 @@ export function voiceMarks(script) {
   return rows
 }
 
+/** 与 video-card 的 normalizeDraft 保持同一套去标点规则，用来判断口播稿有没有对上正文。 */
+function voiceFingerprint(text) {
+  let out = ''
+  for (const ch of String(text ?? '')) {
+    if (!/^[\s\u3000“”"'‘’`，,。.、；;：:！!？?（）()【】\[\]…—–\-·《》<>]$/u.test(ch)) out += ch.toLowerCase()
+  }
+  return out
+}
+
+/** 口播稿里真正会被念出来的字（去掉 [pause: ...]、[uv_break] 这些标签）。 */
+export function voiceSpokenText(script) {
+  return (script?.sections ?? [])
+    .flatMap(section => section.paragraphs ?? [])
+    .map(paragraph => stripVoiceTags(paragraph?.text ?? ''))
+    .join('')
+}
+
+/**
+ * 出片前对配音做体检：口播稿必须对得上当前正文，所有段落都要有当前音频。
+ * 半截旧配音如果硬撑成整条时间轴，ChatCut 会报「source range exceeds asset」。
+ * @param {{script?: object, draft?: string, marks?: object[], durationMs?: number, expectedMs?: number}} input
+ * @returns {{ok: boolean, reason: string, paragraphs: number, ready: number, voiceChars: number, draftChars: number}}
+ */
+export function voiceBuildReadiness({ script = null, draft = '', marks = [], durationMs = 0, expectedMs = 0 } = {}) {
+  const paragraphs = (script?.sections ?? []).flatMap(section => section.paragraphs ?? [])
+  const ready = paragraphs.filter(paragraph => paragraph?.audio?.file && !paragraph.stale).length
+  const voiceChars = voiceFingerprint(voiceSpokenText(script))
+  const draftChars = voiceFingerprint(draft)
+  const seconds = Math.round((Number(durationMs) || 0) / 100) / 10
+  let reason = ''
+  if (!paragraphs.length) reason = '还没有口播稿'
+  else if (voiceChars !== draftChars) reason = '口播稿和当前正文对不上（正文改过，但口播还没重新生成）'
+  else if (ready < paragraphs.length || !marks.length) reason = `配音还没齐（${ready}/${paragraphs.length} 段有音频，合成后只有 ${seconds} 秒）`
+  else if (Number(expectedMs) > 0 && Number(durationMs) + 1200 < Number(expectedMs)) {
+    reason = `配音只有 ${seconds} 秒，当前视频需要 ${Math.round(Number(expectedMs) / 100) / 10} 秒`
+  }
+  return { ok: !reason, reason, paragraphs: paragraphs.length, ready, voiceChars: voiceChars.length, draftChars: draftChars.length }
+}
+
 /** 整篇念下来的时长（含段间停顿）。 */
 export function voiceTotalDuration(script) {
   return Math.round(voicePlan(script).reduce((sum, row) => sum + row.dur + row.gap, 0) * 1000) / 1000

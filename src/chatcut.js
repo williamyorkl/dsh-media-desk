@@ -24,6 +24,18 @@ export function payloadOf(result) {
   return { text: texts.join('\n').trim() }
 }
 
+/** 从失败结果里优先取具体原因（常见于 push_asset 的 results[].error），别只报工具名。 */
+export function chatcutFailureMessage(result, name = '调用') {
+  const data = payloadOf(result)
+  const rows = [
+    ...(Array.isArray(data?.results) ? data.results : []),
+    ...(Array.isArray(result?.structuredContent?.results) ? result.structuredContent.results : []),
+  ]
+  const nested = rows.find(row => row?.error)?.error
+  const message = data?.error || nested || result?.structuredContent?.error || data?.text
+  return String(message || `ChatCut 调用失败：${name}`)
+}
+
 export class ChatCutClient {
   /**
    * @param {{bin?: string, clientId?: string}} [options] - 桥接脚本路径和客户端标识。
@@ -92,8 +104,7 @@ export class ChatCutClient {
     await this.connect()
     const result = await this.#rpc('tools/call', { name, arguments: args }, timeout)
     if (result?.isError) {
-      const data = payloadOf(result)
-      throw new Error(data?.error || data?.text || `ChatCut 调用失败：${name}`)
+      throw new Error(chatcutFailureMessage(result, name))
     }
     return payloadOf(result)
   }

@@ -1,8 +1,11 @@
 // ChatCut 适配层：结果解析、画布尺寸、字幕切卡。
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
-import { payloadOf, REQUIRED_TOOLS } from '../src/chatcut.js'
-import { canvasOf, captionCards, shotSpan } from '../src/video-build.js'
+import { chatcutFailureMessage, payloadOf, REQUIRED_TOOLS } from '../src/chatcut.js'
+import { canvasOf, captionCards, motionFontProperties, shotSpan } from '../src/video-build.js'
 
 test('payloadOf：取第一条能解析的 JSON，后面的提示文字不当结果', () => {
   const result = {
@@ -17,6 +20,30 @@ test('payloadOf：取第一条能解析的 JSON，后面的提示文字不当结
 test('payloadOf：没有 JSON 就把文字拼起来，不抛错', () => {
   assert.deepEqual(payloadOf({ content: [{ type: 'text', text: '出错了' }, { type: 'text', text: '再试一次' }] }), { text: '出错了\n再试一次' })
   assert.deepEqual(payloadOf(null), { text: '' })
+})
+
+test('失败结果：优先保留具体错误（字体不支持），不只剩一个 push_asset', () => {
+  const result = {
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify({ failed: 1, results: [{ error: 'Motion Graphic uses font "SF Mono"', code: 'MOTION_GRAPHIC_FONT_UNAVAILABLE', success: false }] }) }],
+  }
+  assert.match(chatcutFailureMessage(result, 'push_asset'), /SF Mono/)
+  assert.equal(chatcutFailureMessage({ isError: true, content: [{ type: 'text', text: '普通报错' }] }, 'push_asset'), '普通报错')
+})
+
+test('动效字体属性：Noto Sans SC / JetBrains Mono 出现时才声明', async () => {
+  const html = '<style>body{font-family:"Noto Sans SC",sans-serif}.mono{font-family:"JetBrains Mono",monospace}</style>'
+  assert.deepEqual(motionFontProperties('/tmp/does-not-exist'), [])
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-mg-'))
+  try {
+    const file = join(dir, 'motion.html')
+    await writeFile(file, html)
+    const props = motionFontProperties(file)
+    assert.deepEqual(props.map(row => row.defaultValue), ['Noto Sans SC', 'JetBrains Mono'])
+    assert.ok(props.every(row => row.type === 'font'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('必需工具清单不空，且包含导出和字幕', () => {

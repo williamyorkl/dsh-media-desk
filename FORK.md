@@ -426,3 +426,19 @@ dsh plugin --profile desktop add /path/to/dsh-media-desk
 目标帖 `po_mxmwlpi33xg` 的实测：Antigravity 先选了 2026 诺兰版预告片；把「本地搜索只命中再上传预告片、官方预告抽查没有佩涅罗珀守家正片桥段」反馈给它后，它改判为 1997 版，写入 `奥德赛_佩涅罗珀守家二十年`（`The Odyssey (1997)`，query 命中 172 秒正片场景）。工作台随后真的从 URL `https://www.youtube.com/watch?v=N1WIHMW2wl8` 下载、入库、做 18 场视觉索引，匹配段 4 到 42.4 秒佩涅罗珀镜头；界面显示「整段电影」和场景缩略图。
 
 Antigravity 侧的对应修改在本机 `~/.gemini/config/skills/media-desk-visual-director/`（不在仓库内）：`SKILL.md` 增加电影/影视裁定前置步骤和「不用预告片/花絮冒充正片桥段」规则；`scripts/desk_bridge.py` 新增 `film --segment-key ... --alias ... --film ... --scene ... --query-en ...` 子命令，inspect 输出增加 `videoDraft` / `storyboard` / `filmReferenceCandidates` / `existingFilmSpecs` / `segments`。换机器时要一起带走这两个文件。
+
+## ChatCut 出片：旧配音与 MG 字体（2026-12-15 续）
+
+同一帖导出又踩了两个坑：
+
+- **旧配音被硬拉成整条音轨**：帖子的 `voiceScript` 还是 12/14 的旧稿，只有 2 段有音频（合成 18.23 秒），而新视频计划 4 分半。`buildVideoChatCut` 在没有时间表时拿 `plan.totalMs` 给音轨请求 8048 帧，ChatCut 报 `source range exceeds asset ... 18.233s asset fits at most 547 frames`。修复：
+  - `voiceBuildReadiness()` 在出片前强制检查口播稿对得上当前正文、每段都有当前音频、时长覆盖计划；不满足时本地明确报错（去「口播稿」重新生成整篇），不再让 ChatCut 报难懂的范围错误。
+  - `voiceTrackFrames()` 优先按真实 `marks`，其次按合并音频实际时长，绝不再用计划时长把短音频拉长。
+  - `startVideoBuild` 成功后把按真实配音重排过的 `videoPlan` 一起存回，界面时间轴和成片对得上。
+  - 本机实际用原配置的 Qwen 音色把当前 8 段/28 段口播全部生成完（288.6 秒）；旧 `voiceScript` 备份在 `~/.dsh/media-desk/backups/voiceScript-po_mxmwlpi33xg-20261215T101458.json`。
+- **MG 字体让 ChatCut 静默跳过 5 段动效**：`push_asset` 对 `"SF Mono"` 报 `MOTION_GRAPHIC_FONT_UNAVAILABLE`（不在本机/Google Fonts 目录），旧代码 catch 后继续出片，成片会缺 5 段动画。修复：
+  - 现有 5 个动效 HTML 的字体栈改成 ChatCut/Google Fonts 的 `"Noto Sans SC"` + `"JetBrains Mono"`（备份在 `backups/motion-fonts-20261215/`）。
+  - `push_asset` 给 MG 声明 `type:"font"` properties，避免无头导出时字体悄悄回退；MG 的 `duration` 覆盖整段塞满时长。
+  - `ChatCutClient` 失败解析会读取 `results[].error`，不再只剩「ChatCut 调用失败：push_asset」；Antigravity 视觉导演 SKILL 增加字体硬规则。
+- 测试新增：`voiceBuildReadiness`、`voiceTrackFrames`、`chatcutFailureMessage`、`motionFontProperties`。`npm test` **413** 项全绿。
+- 目标帖 E2E 出片成功：**1080×1920 / 30fps / 288.6s / H.264+AAC / 206MB / 18 镜 / 108 字幕**，5 段 MG + 2 张生图 + 《奥德赛 (1997)》电影段全部入片；`videoPlan.timing = voice`，片段 4 入点仍为 0:42。
