@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import {
   clampPause, findVoiceParagraph, mergeVoice, normalizeVoiceScript, qwenBody, qwenSynthesize, repairWavHeader, splitVoiceScript,
   joinWholeText, stripVoiceTags, sweepVoiceFiles, VOICE_PAUSE, VOICE_SECTION_GAP, voiceFileName, voiceHash, voicePlan, voicePython,
-  voiceMarks, voiceScriptForStore, voiceStatus, voiceTotalDuration,
+  voiceBuildReadiness, voiceMarks, voiceScriptForStore, voiceStatus, voiceTotalDuration,
 } from '../src/voice.js'
 import { publicSettings, Settings } from '../src/settings.js'
 
@@ -474,4 +474,52 @@ test('时间表：配音不全或过期时不拿半截音频去重排全篇', ()
   }, 13, '')
   assert.equal(stale.sections[0].paragraphs[0].stale, true)
   assert.deepEqual(voiceMarks(stale), [], '音频哈希过期，时间不可用')
+})
+
+test('出片体检：旧稿或半截配音要在本地挡住，不能硬拉时间轴', () => {
+  const audio = (text) => ({ file: 'voice.wav', dur: 1, hash: voiceHash(text, 13) })
+  const current = normalizeVoiceScript({
+    seed: 13,
+    sections: [{ title: '开场', paragraphs: [
+      { text: '别再信带娃轻松这种鬼话了。', pause: 0.5, audio: audio('别再信带娃轻松这种鬼话了。') },
+      { text: '你的前额叶今天还没下班。', pause: 0.5, audio: audio('你的前额叶今天还没下班。') },
+    ] }],
+  }, 13, '')
+  const ready = voiceBuildReadiness({
+    script: current,
+    draft: '别再信带娃轻松这种鬼话了。你的前额叶今天还没下班。',
+    marks: voiceMarks(current),
+    durationMs: 2000,
+    expectedMs: 2000,
+  })
+  assert.equal(ready.ok, true)
+  assert.equal(ready.paragraphs, 2)
+  assert.equal(ready.ready, 2)
+
+  const oldScript = voiceBuildReadiness({
+    script: current,
+    draft: '这是我后来改过的新正文。',
+    marks: voiceMarks(current),
+    durationMs: 2000,
+    expectedMs: 2000,
+  })
+  assert.equal(oldScript.ok, false)
+  assert.match(oldScript.reason, /口播稿和当前正文对不上/)
+
+  const partial = normalizeVoiceScript({
+    seed: 13,
+    sections: [{ title: '开场', paragraphs: [
+      { text: '别再信带娃轻松这种鬼话了。', audio: audio('别再信带娃轻松这种鬼话了。') },
+      { text: '你的前额叶今天还没下班。', audio: null },
+    ] }],
+  }, 13, '')
+  const half = voiceBuildReadiness({
+    script: partial,
+    draft: '别再信带娃轻松这种鬼话了。你的前额叶今天还没下班。',
+    marks: [],
+    durationMs: 18230,
+    expectedMs: 268269,
+  })
+  assert.equal(half.ok, false)
+  assert.match(half.reason, /配音还没齐（1\/2 段有音频，合成后只有 18\.2 秒）/)
 })

@@ -46,7 +46,7 @@ import { dshHome, Store } from './store.js'
 import {
   findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
   stripVoiceTags, sweepVoiceFiles, VOICE_SEED, VOICE_WHOLE_MAX, voiceFileName, voiceHash, voiceModelDir, voicePlan, voicePython,
-  voiceMarks, voiceScriptForStore, voiceStatus, VoiceWorker, QWEN_TTS_MODEL, QWEN_TTS_VOICE,
+  voiceBuildReadiness, voiceMarks, voiceScriptForStore, voiceStatus, VoiceWorker, QWEN_TTS_MODEL, QWEN_TTS_VOICE,
 } from './voice.js'
 import { postChatTurn } from './post-chat.js'
 import { lastQuestion } from './threads.js'
@@ -1574,6 +1574,20 @@ async function startVideoBuild(store, desk, postId) {
         segmentVisuals: latestPost.segmentVisuals ?? {},
         filmSpecs: latestPost.filmSpecs ?? [],
       })
+      // 配音是旧稿或还没生成完时，不能把 18 秒的音频硬拉成 4 分半的时间轴。
+      // 先在本地挡住，给出人话提示，别让 ChatCut 报 source range exceeds asset。
+      const voiceConfNow = voiceConf(settings)
+      const voiceScriptNow = normalizeVoiceScript(latestPost.voiceScript, voiceConfNow.seed, voiceVariant(voiceConfNow))
+      const voiceCheck = voiceBuildReadiness({
+        script: voiceScriptNow,
+        draft: latestPost.draft ?? '',
+        marks: voice.marks,
+        durationMs: voice.durationMs,
+        expectedMs: plan.totalMs,
+      })
+      if (!voiceCheck.ok) {
+        throw new Error(`${voiceCheck.reason}。请先在「口播稿」里生成整篇配音，再点「在 ChatCut 里剪」。`)
+      }
       client = new ChatCutClient()
       const onProgress = (patch) => {
         job.stage = patch.stage
@@ -1587,6 +1601,7 @@ async function startVideoBuild(store, desk, postId) {
         plan,
         marks: voice.marks,
         voicePath: voice.path,
+        voiceDurationMs: voice.durationMs,
         filesDir: store.filesDir,
         items: latestState.items ?? [],
         picks: latestPost.videoPicks ?? {},
@@ -1604,7 +1619,11 @@ async function startVideoBuild(store, desk, postId) {
       const render = { ...result, file, at: new Date().toISOString() }
       await store.mutate(tr('生成成片'), (draft) => {
         const row = (draft.posts ?? []).find(entry => entry.id === postId)
-        if (row) row.videoRender = render
+        if (row) {
+          row.videoRender = render
+          // 出片用的是按真实配音重排过的 plan；存回去，界面上的时间节点才和成片对得上。
+          row.videoPlan = plan
+        }
         return draft
       }, { undoable: false })
       job.stage = 'done'
