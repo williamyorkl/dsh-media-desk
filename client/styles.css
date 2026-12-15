@@ -1636,6 +1636,7 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-slot-kind button.is-on:nth-child(1) { color: var(--primary); }
 .md-slot-kind button.is-on:nth-child(2) { color: #2fa36c; }
 .md-slot-kind button.is-on:nth-child(3) { color: #8a5fe0; }
+.md-slot-kind.is-wide { align-items: center; height: 21px; padding: 0 7px; font-size: 10.5px; line-height: 21px; color: #2fa36c; background: color-mix(in srgb, #2fa36c 12%, transparent); border-color: color-mix(in srgb, #2fa36c 30%, transparent); }
 .md-slot-text { flex: 1; min-width: 0; }
 .md-shot-note { flex: none; padding: 0 5px; height: 18px; line-height: 18px; border-radius: 4px; background: color-mix(in srgb, #d39a2c 14%, transparent); color: #b9821f; font-size: 10px; }
 .md-seg-prompt { margin-top: 6px; display: flex; flex-direction: column; gap: 5px; }

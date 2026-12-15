@@ -42,7 +42,8 @@ function withoutCitationNotes(value) {
 function markdownFieldKey(label) {
   const name = String(label ?? '').replace(/[（(].*$/u, '').replace(/[\s*_]/g, '')
   if (/^口播/.test(name)) return 'voice'
-  if (/^画面/.test(name)) return 'picture'
+  // 「画面拆分建议」「出镜与画面安排」「出镜与穿插彩蛋分镜」都是画面栏
+  if (/画面|分镜|镜头|出镜/.test(name)) return 'picture'
   if (/^字幕/.test(name)) return 'caption'
   if (/^音效/.test(name)) return 'sfx'
   if (/^是否(?:适合)?口播/.test(name)) return 'fit'
@@ -55,6 +56,8 @@ function readMarkdownFields(block) {
   const out = {}
   let current = ''
   for (const line of String(block ?? '').split('\n')) {
+    // 段与段之间的分割线不是画面内容
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) continue
     const bold = MD_BOLD_FIELD.exec(line)
     if (bold) {
       const key = markdownFieldKey(bold[2])
@@ -620,6 +623,7 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
   const bound = retimed.map((segment) => {
     // 同一段里后面的电影镜头没写片名时，跟着前面那条走；生图/SVG动画镜头不继承电影片名
     const record = recordFor(segmentVisuals, segment)
+    const visualKey = record?.key || segmentKey(segment)
     let carried = ''
     const shots = parseShots(segment.picture).map((shot, i) => {
       if (shot.kind !== 'clip') return { ...shot, material: '', inherited: false }
@@ -638,12 +642,33 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
       if (shot.atMs < cursor || shot.atMs > segment.endMs) shot.atMs = cursor
       cursor = shot.atMs
     }
+    // Antigravity 的段落级视觉卡（visualAssets 的 key 是段落 key，而不是「段号-镜号」）：
+    // 一张图/一段动效盖住整段，就不再铺这段里的分镜；清掉资产后会回到原来的分镜。
+    const segmentAsset = visualAssets?.[visualKey] ?? null
+    const segmentShots = segmentAsset?.file
+      ? [{
+        index: 0,
+        kind: segmentAsset.kind === 'image' ? 'image' : 'motion',
+        prompt: segmentAsset.prompt || segmentPrompt(segment, record) || segment.title,
+        text: segmentAsset.prompt || segmentPrompt(segment, record) || segment.title,
+        material: '',
+        trigger: '',
+        flashMs: 0,
+        durationMs: Math.max(1500, segment.endMs - segment.startMs),
+        effect: '',
+        keepAudio: false,
+        atMs: segment.startMs,
+        visualAsset: segmentAsset,
+        segmentWide: true,
+      }]
+      : spreadShots(shaped, segment.startMs, segment.endMs)
     // 几个镜头挤在同一时刻的，按顺序摊开，别在成片里变成一串 0.5 秒闪
     return {
       ...segment,
-      visualKey: record?.key || segmentKey(segment),
+      visualKey,
       visualPrompt: segmentPrompt(segment, record),
-      shots: spreadShots(shaped, segment.startMs, segment.endMs),
+      ...(segmentAsset?.file ? { visualAsset: segmentAsset } : {}),
+      shots: segmentShots,
     }
   })
 
@@ -681,7 +706,7 @@ export function buildVideoPlan({ raw, draft, items = [], marks = [], bindings = 
       const shot = segment.shots[i]
       const key = `${segment.no}-${shot.index}`
       // 段落卡是新的归属，老格式的扁平表当兜底
-      const asset = assetFor(record, shot, i) ?? visualAssets?.[key] ?? null
+      const asset = shot.visualAsset ?? assetFor(record, shot, i) ?? visualAssets?.[key] ?? null
       if (asset?.file) shot.visualAsset = asset
       if (shot.kind === 'clip') {
         const hit = resolve(shot, previous)

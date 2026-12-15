@@ -100,7 +100,13 @@ export async function postVideoCard(id, raw) {
 }
 export async function postVideoPlan(id) {
   const post = snapshot.state.posts.find(row => row.id === id)
-  const plan = buildVideoPlan({ raw: post?.videoCard?.raw ?? '', draft: post?.draft ?? '', items: snapshot.state.items })
+  const plan = buildVideoPlan({
+    raw: post?.videoCard?.raw ?? '',
+    draft: post?.draft ?? '',
+    items: snapshot.state.items,
+    visualAssets: post?.visualAssets ?? {},
+    segmentVisuals: post?.segmentVisuals ?? {},
+  })
   patchPost(id, { videoPlan: plan })
   return { plan }
 }
@@ -182,9 +188,22 @@ export async function draftImport(id, payload = {}) {
   }
   if (applied.storyboard) {
     const at = '2026-12-14T12:05:00.000Z'
+    const draftText = '导入的第一段。\n\n导入的第二段。'
+    const basePlan = buildVideoPlan({ raw: IMPORTED_CARD, draft: draftText, items: snapshot.state.items })
+    const visualKey = basePlan.segments[0].visualKey
+    const visualAsset = {
+      kind: 'image',
+      file: 'media-desk/files/ag_image_segment.jpg',
+      source: 'antigravity',
+      model: 'gemini-pro-image',
+      prompt: '整段视觉：温暖手绘风',
+      at,
+    }
+    const visualAssets = { [visualKey]: visualAsset }
     Object.assign(patch, {
       videoCard: { raw: IMPORTED_CARD, at, origin: 'antigravity', source: payload.filename || '视频口播分镜脚本-Antigravity.md' },
-      videoPlan: buildVideoPlan({ raw: IMPORTED_CARD, draft: '导入的第一段。\n\n导入的第二段。', items: snapshot.state.items }),
+      visualAssets,
+      videoPlan: buildVideoPlan({ raw: IMPORTED_CARD, draft: draftText, items: snapshot.state.items, visualAssets }),
     })
   }
   patchPost(id, patch)

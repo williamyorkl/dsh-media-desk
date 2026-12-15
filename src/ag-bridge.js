@@ -64,7 +64,8 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
       }
       if (shot.kind === 'image' || shot.kind === 'motion') {
         const nextAt = segment.shots[i + 1]?.atMs ?? segment.endMs
-        const existing = post?.visualAssets?.[key] ?? null
+        // 段落级资产按段落 key 挂在 visualAssets 上，plan 已把它落到这一镜的 visualAsset
+        const existing = shot.visualAsset ?? post?.visualAssets?.[key] ?? null
         needs.push({
           key,
           segmentKey: segment.visualKey || '',

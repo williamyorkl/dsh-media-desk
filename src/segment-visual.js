@@ -194,7 +194,7 @@ export function groupSegments(plan, records) {
     const record = recordFor(records, segment)
     const shots = (segment.shots ?? []).map((shot, index) => {
       const kind = normalizeKind(kindFor(record, shot, index) ?? shot.kind)
-      const asset = assetFor(record, shot, index)
+      const asset = assetFor(record, shot, index) ?? (shot.visualAsset?.file ? shot.visualAsset : null)
       const nextAt = segment.shots[index + 1]?.atMs ?? segment.endMs
       return {
         slot: slotKey(shot),

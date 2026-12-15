@@ -68,6 +68,24 @@ test('video-build：assetTypeForFile 正确区分 ChatCut 资产类型', () => {
   assert.equal(assetTypeForFile('media-desk/files/ag_img_1.jpg'), 'image')
 })
 
+test('ag-bridge：按段落 key 同步的视觉卡落到 plan，任务包不再重复算待生成', () => {
+  const base = buildVideoPlan({ raw: CARD_WITH_VISUALS, draft: DRAFT, items: [] })
+  const key = base.segments[0].visualKey
+  const asset = normalizeVisualAsset({ kind: 'motion', file: 'media-desk/files/seg_card.svg', source: 'motion-harness', model: 'gemini-pro-svg' })
+  const plan = buildVideoPlan({ raw: CARD_WITH_VISUALS, draft: DRAFT, items: [], visualAssets: { [key]: asset } })
+  assert.equal(plan.segments[0].shots.length, 1)
+  assert.equal(plan.segments[0].shots[0].segmentWide, true)
+  assert.equal(plan.segments[0].shots[0].visualAsset.file, asset.file)
+  const post = { id: 'po_test', draft: DRAFT, videoCard: { raw: CARD_WITH_VISUALS }, visualAssets: { [key]: asset }, videoPicks: {} }
+  const state = { projects: [], items: [], posts: [post] }
+  const handoff = buildHandoffPayload({ state, post, plan, root: '/tmp', filesDir: '/tmp' })
+  assert.equal(handoff.counts.pendingImages, 0)
+  assert.equal(handoff.counts.pendingMotions, 0)
+  assert.equal(handoff.segments[0].shots.length, 1)
+  assert.equal(handoff.segments[0].shots[0].asset.file, asset.file)
+  assert.equal(handoff.segments[0].shots[0].ready, true)
+})
+
 test('ag-bridge：打包 handoff 与无感同步 Antigravity 视觉清单（幂等零重复写）', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ag-bridge-'))
   try {

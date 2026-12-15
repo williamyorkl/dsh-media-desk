@@ -58,6 +58,67 @@ test('parseCard：缺片段头时给提示，不抛错', () => {
   assert.match(card.warnings[0], /片段头/)
 })
 
+test('parseCard：出镜与画面安排 / 穿插彩蛋分镜都算画面栏，分割线不混进镜头', () => {
+  const card = parseCard(`# 《测试》口播视频分镜与素材规划
+
+### 第 1 段 · 开场
+
+- **口播正文**：
+  第一句。
+- **出镜与画面安排**：
+  1. **前 2 秒**：实拍钩子。
+  2. **尾句**：口播近景。
+
+---
+
+### 第 2 段 · 结尾
+
+- **口播正文**：
+  第二句。
+- **出镜与穿插彩蛋分镜（重点！）**：
+  1. 彩蛋镜头。
+`)
+  assert.equal(card.segments.length, 2)
+  assert.match(card.segments[0].picture, /实拍钩子/)
+  assert.match(card.segments[1].picture, /彩蛋镜头/)
+  assert.doesNotMatch(card.segments[0].picture, /---/)
+  assert.deepEqual(card.warnings, [])
+})
+
+test('parseCard：Antigravity 段落 key 对应的视觉卡盖住整段，刷新后能直接显示', () => {
+  const raw = `# 《测试》口播视频分镜与素材规划
+
+### 第 1 段 · 开场
+
+- **口播正文**：
+  第一句。
+- **出镜与画面安排**：
+  1. 电影镜头。
+  2. 第二个镜头。
+
+### 第 2 段 · 结尾
+
+- **口播正文**：
+  第二句。
+- **出镜与画面安排**：
+  1. 结尾镜头。
+`
+  const draft = '第一句。\n\n第二句。'
+  const base = buildVideoPlan({ raw, draft, items: [] })
+  assert.ok(base.segments[0].shots.length >= 2)
+  const key = base.segments[0].visualKey
+  const asset = { kind: 'motion', file: 'media-desk/files/ag_motion_test.html', source: 'motion-harness', model: 'gemini-pro-svg' }
+  const plan = buildVideoPlan({ raw, draft, items: [], visualAssets: { [key]: asset } })
+  assert.equal(plan.segments[0].shots.length, 1)
+  assert.equal(plan.segments[0].shots[0].segmentWide, true)
+  assert.equal(plan.segments[0].shots[0].visualAsset.file, asset.file)
+  assert.equal(plan.segments[0].visualAsset.file, asset.file)
+  assert.equal(plan.visualNeeds.find(row => row.segmentNo === 1)?.ready, true)
+  // 第 2 段没有段落级资产，照旧按卡片分镜
+  assert.ok(plan.segments[1].shots.length >= 1)
+  assert.equal(plan.segments[1].shots[0].segmentWide, undefined)
+})
+
 test('parseShots：一句话拆成多个镜头，带上素材/触发/效果', () => {
   const shots = parseShots('使用《教父》素材——葬礼上泰西欧笑着走近迈克尔；念到“狠狠捅了你一刀”时，硬切迈克尔眼神变冷的特写，快闪 0.5 秒。')
   assert.equal(shots.length, 2)
