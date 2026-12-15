@@ -103,15 +103,17 @@ export function VideoPanel({ post }) {
   }
 
   const parse = async () => {
-    if (parsing) return
-    if (dirty && !(await save())) return
+    if (parsing) return false
+    if (dirty && !(await save())) return false
     setParsing(true)
     try {
       const data = await postVideoPlan(post.id)
       setPlan(data.plan)
       setView('plan')
+      return true
     } catch (err) {
       toast(err.message, { error: true })
+      return false
     } finally {
       setParsing(false)
     }
@@ -389,7 +391,7 @@ export function VideoPanel({ post }) {
           onHandoff={sendToAntigravity}
           handoff={handoff}
           handoffBusy={handoffBusy}
-          onSyncAg={async () => { await loadDesk().catch(() => {}); await parse(); toast(t('已同步 Antigravity 产物')) }}
+          onSyncAg={async () => { await loadDesk().catch(() => {}); if (await parse()) toast(t('已同步 Antigravity 产物')) }}
           onClearVisual={clearVisualAsset}
           onSegmentPatch={patchSegment}
           onRegenSegment={regenSegment}
