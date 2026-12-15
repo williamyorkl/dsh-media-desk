@@ -151,7 +151,7 @@ test('任务包：按段落分组，带段落提示词与待生成数；只打�
   const post = { id: 'po_seg', projectId: 'pj_1', title: '段落卡', draft: DRAFT, videoCard: { raw: CARD } }
   const handoff = buildHandoffPayload({ state, post, plan, root: '/tmp/x', filesDir: '/tmp/x/files' })
 
-  assert.equal(handoff.version, 3)
+  assert.equal(handoff.version, 4)
   assert.equal(handoff.scope, 'all')
   assert.equal(handoff.segments.length, 2)
   assert.equal(handoff.segments[0].needs.length, 1)

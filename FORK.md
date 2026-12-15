@@ -442,3 +442,13 @@ Antigravity 侧的对应修改在本机 `~/.gemini/config/skills/media-desk-visu
   - `ChatCutClient` 失败解析会读取 `results[].error`，不再只剩「ChatCut 调用失败：push_asset」；Antigravity 视觉导演 SKILL 增加字体硬规则。
 - 测试新增：`voiceBuildReadiness`、`voiceTrackFrames`、`chatcutFailureMessage`、`motionFontProperties`。`npm test` **413** 项全绿。
 - 目标帖 E2E 出片成功：**1080×1920 / 30fps / 288.6s / H.264+AAC / 206MB / 18 镜 / 108 字幕**，5 段 MG + 2 张生图 + 《奥德赛 (1997)》电影段全部入片；`videoPlan.timing = voice`，片段 4 入点仍为 0:42。
+
+## 审片反馈 → Antigravity 返工 → 字幕规范（2026-12-15 续）
+
+成片做出来之后，用户审片意见原本只能口头传，handoff 里没有审片入口。现在补成闭环：
+
+- 成片播放器下方新增「审片反馈」：保存到 `post.videoReview`（意见、审片时对应的成片版本、发送时间）。点「保存并发回 Antigravity 修订」会先保存意见，再打包发回。
+- `video/handoff` 在存在审片反馈时，用 ffmpeg 从当前成片抽**逐段成片样张**：动效段取 4 个时间点（能看到有没有 6 秒后停住），生图/电影段取中点；文件写 `media-desk/files/review_*.jpg`。handoff 升到 v4，带 `reviewFeedback`、`reviewFrames`（inspect 里会给 `fileAbs`）、`captionSpecRequired` 和当前 `captionSpec`。`desk_bridge.py inspect` 新增 `reviewFeedback` / `reviewFrames` / `captionSpec` / `render`。
+- 新增字幕审美契约 `captionSpec`（`style` + `layout` + `safeArea`）：Antigravity 用 `desk_bridge.py caption --post ... --font-family ... --left ... --safe-top ...` 回传；host 同步进 `post.captionSpec`；`buildVideoChatCut` 用 `captionStyleArgs()` / `captionLayoutArgs()` 调 ChatCut `set_track_style` / `update_track`。审片已发出但新 `captionSpec` 还没回来时，`video/build` 会在本地拦住并提示；UI 显示「等待回传」。
+- 全局 handoff 始终要求回传 `captionSpec`；`Antigravity` skill 增加审片返工优先步骤和全片审美铁律：9:16 一屏一主体、不得多列并排；动效时长必须覆盖当前段落并持续在动；素材避开 `captionSpec.safeArea`；字幕样式/位置由 Antigravity 定，插件只执行。
+- 测试：`test/caption-review.test.js` 覆盖 captionSpec 规范化→ChatCut 参数、审片样张时间点、handoff 审片字段、字幕规范同步与待回传拦截；`npm test` **418** 项全绿。

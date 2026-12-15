@@ -9,6 +9,7 @@ import { canvasOf } from './video-build.js'
 import { buildVideoPlan } from './video-card.js'
 import { groupSegments, mergeSegmentAssets, segmentKey, slotKey } from './segment-visual.js'
 import { normalizeFilmSpecs } from './film-fetch.js'
+import { normalizeCaptionSpec } from './caption-spec.js'
 
 export function agAssetsDir(root) {
   return join(root, 'ag-assets')
@@ -79,7 +80,7 @@ export function normalizeVisualAsset(raw) {
  * @param {{state: object, post: object, plan: object, root: string, filesDir: string}} input
  * @returns {object} 可落盘的 handoff 任务包与一键提示词。
  */
-export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey = '' }) {
+export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey = '', reviewFrames = [] }) {
   const project = projectOf(state, post)
   const items = state?.items ?? []
   const byId = new Map(items.map(item => [item.id, item]))
@@ -188,12 +189,23 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
   const filmScan = scopedFilmHints.length
     ? `先处理 ${scopedFilmHints.length} 处疑似电影/影视引用（见 filmReferenceCandidates；它们只是线索，以你通读 videoDraft 和全部 segments 后的判断为准）。即使某段目前已有生图/动效，也必须先裁定电影并让电影切片优先。`
     : '先通读 videoDraft 和全部 segments，逐段扫描所有电影/影视作品引用（这次没有机器提示）；如有，必须先做电影裁定，再做其余生图/动效。'
+  const review = !segKey && post?.videoReview?.notes ? post.videoReview : null
+  const captionSpec = normalizeCaptionSpec(post?.captionSpec)
+  const captionRule = !segKey
+    ? '并必须回传 captionSpec（字幕样式、位置、视觉安全区），这是成片审美的一部分。格式见 SKILL.md 的电影/动效之后的「captionSpec」小节，用 desk_bridge.py caption 写入。'
+    : ''
+  const reviewRule = review
+    ? `本轮是成片审片返工，不是补缺：先读 reviewFeedback.notes 和 reviewFrames 里的成片样张（共 ${reviewFrames.length} 张，每段多个时间点，用 read_file 逐张看），不要把 visualNeeds.ready=true 当成不需要改。按反馈重做有问题的图片/动效；电影段如果没被点名就保留。每段要一屏一主体、9:16 不塞多列观点、动效必须持续运动到段落结束、素材避开 captionSpec.safeArea。`
+    : ''
+  const filmDirective = review
+    ? '电影/影视裁定沿用 existingFilmSpecs，除非审片反馈点名电影段；不要无端改判或重做电影。'
+    : `${filmScan}${filmRule}`
   const promptText = only
     ? `请用 media-desk-visual-director 只重做自媒体工作台帖子《${post?.title || '未命名'}》第 ${only.no} 段《${only.title}》的视觉（本段待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画）。${filmScan}${filmRule}产物写回工作台后我这边会只替换这一段。`
-    : `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（共 ${segments.length} 段；待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；${movieClips.length} 条已下载电影切片可按需做 Gemini 审美复核）。${filmScan}${filmRule}电影裁定完成后，再按段落产出剩余生图/动效，每段单独一张卡，方便逐段验收和重做，产物直接写回工作台并准备进 ChatCut 剪辑。`
+    : `请用 media-desk-visual-director 处理自媒体工作台帖子《${post?.title || '未命名'}》的视觉任务包（共 ${segments.length} 段；待生成：${pendingImg} 张空镜生图、${pendingMg} 段 SVG 过渡动画；${movieClips.length} 条已下载电影切片可按需做 Gemini 审美复核）。${reviewRule}${filmDirective}${captionRule}电影裁定完成后，再按段落产出剩余生图/动效，每段单独一张卡，方便逐段验收和重做，产物直接写回工作台并准备进 ChatCut 剪辑。`
 
   return {
-    version: 3,
+    version: 4,
     scope: segKey ? 'segment' : 'all',
     scopeKey: segKey || '',
     generatedAt: new Date().toISOString(),
@@ -211,6 +223,12 @@ export function buildHandoffPayload({ state, post, plan, root, filesDir, segKey 
     videoDraft: String(post?.draft || '').slice(0, 20_000),
     existingFilmSpecs: Array.isArray(post?.filmSpecs) ? post.filmSpecs : [],
     filmReferenceCandidates: scopedFilmHints,
+    reviewFeedback: review
+      ? { notes: String(review.notes || '').slice(0, 4000), at: review.at || '', renderAt: review.renderAt || '' }
+      : null,
+    reviewFrames: review ? reviewFrames : [],
+    captionSpecRequired: !segKey,
+    captionSpec: captionSpec || null,
     segments,
     visualNeeds: needs,
     movieClips,
@@ -251,6 +269,7 @@ export async function readPendingAgManifests(root, state) {
       const updatedAt = String(data?.updatedAt || '')
       if (updatedAt && post.agSyncAt && Date.parse(updatedAt) <= Date.parse(post.agSyncAt)) continue
       const filmSpecs = normalizeFilmSpecs(data?.filmSpecs, [])
+      const captionSpec = normalizeCaptionSpec(data?.captionSpec)
       const assets = {}
       for (const [k, v] of Object.entries(data?.visualAssets ?? {})) {
         const norm = normalizeVisualAsset(v)
@@ -283,8 +302,8 @@ export async function readPendingAgManifests(root, state) {
       }
       const picks = data?.videoPicks && typeof data.videoPicks === 'object' ? data.videoPicks : {}
       const visualIndexes = data?.visualIndexes && typeof data.visualIndexes === 'object' ? data.visualIndexes : {}
-      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length && !filmSpecs.length) continue
-      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes, filmSpecs })
+      if (!Object.keys(assets).length && !Object.keys(segmentVisuals).length && !Object.keys(picks).length && !Object.keys(visualIndexes).length && !filmSpecs.length && !captionSpec) continue
+      patches.push({ postId, updatedAt: updatedAt || new Date().toISOString(), assets, segmentVisuals, picks, visualIndexes, filmSpecs, captionSpec })
     } catch {}
   }
   return { changed: patches.length > 0, patches }
@@ -323,6 +342,9 @@ export function applyAgPatches(draftState, patches) {
     }
     if (Object.keys(patch.picks).length) {
       post.videoPicks = { ...(post.videoPicks ?? {}), ...patch.picks }
+    }
+    if (patch.captionSpec) {
+      post.captionSpec = patch.captionSpec
     }
     if (post.videoCard?.raw) {
       post.videoPlan = buildVideoPlan({

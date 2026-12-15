@@ -40,6 +40,8 @@ import { normalizePolishResult, polishPrompts } from './polish.js'
 import { cardGenPrompts, findExistingFilmItem, formatSection, normalizeFilmSpecs, resolveClipSource } from './film-fetch.js'
 import { fallbackMatchShots, hasVisualIndex, indexVideoScenes, matchShotsPrompts, normalizeShotMatches, visionConfig } from './visual-index.js'
 import { applyRevision, Producer } from './produce.js'
+import { extractReviewFrames } from './review-frames.js'
+import { captionSpecPending } from './caption-spec.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
 import { dshHome, Store } from './store.js'
@@ -1055,9 +1057,61 @@ async function createVideoHandoff(store, desk, postId, segKey = '') {
       filmSpecs: post.filmSpecs ?? [],
     })
   }
-  const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir, segKey })
+  let reviewFrames = []
+  if (!segKey && post.videoReview?.notes && renderOutputPath(store, post)) {
+    const videoPath = renderOutputPath(store, post)
+    try {
+      const extracted = await extractReviewFrames({ plan: plan ?? { segments: [] }, videoPath, filesDir: store.filesDir, postId })
+      reviewFrames = extracted.frames
+    } catch {
+      reviewFrames = []
+    }
+  }
+  const handoff = buildHandoffPayload({ state, post, plan: plan ?? { segments: [], global: {} }, root: store.root, filesDir: store.filesDir, segKey, reviewFrames })
   const path = await writeHandoff(store.root, handoff)
+  if (handoff.reviewFeedback) {
+    await store.mutate(tr('标记审片反馈已经发给 Antigravity'), (draft) => {
+      const row = (draft.posts ?? []).find(entry => entry.id === postId)
+      if (row?.videoReview) row.videoReview = { ...row.videoReview, sentAt: new Date().toISOString() }
+      return draft
+    }, { undoable: false })
+    state = await store.read()
+  }
   return { handoff, path, promptText: handoff.promptText, state }
+}
+
+/** 成片在本机的可读路径：优先用 files 里的拷贝（网页播放的那一份），否则回退 ChatCut 导出路径。 */
+function renderOutputPath(store, post) {
+  const render = post?.videoRender
+  if (!render) return ''
+  const candidates = []
+  if (typeof render.file === 'string' && render.file.startsWith('media-desk/files/')) {
+    candidates.push(join(store.filesDir, render.file.slice('media-desk/files/'.length)))
+  }
+  if (render.outputPath) candidates.push(render.outputPath)
+  if (typeof render.file === 'string') candidates.push(render.file)
+  return candidates.find(path => path && existsSync(path)) || ''
+}
+
+/** 保存审片反馈（全片）。空意见等于清除。 */
+async function saveVideoReview(store, body) {
+  const postId = String(body.postId || '')
+  if (!postId) throw Object.assign(new Error(tr('缺少帖子')), { status: 400 })
+  const notes = String(body.notes ?? '').trim().slice(0, 4000)
+  const state = await store.read()
+  const post = (state.posts ?? []).find(row => row.id === postId)
+  if (!post) throw Object.assign(new Error(tr('找不到这个帖子')), { status: 404 })
+  if (!post.videoRender?.file && !post.videoRender?.outputPath) throw Object.assign(new Error(tr('成片还没出来，先出片再审')), { status: 400 })
+  const now = new Date().toISOString()
+  const row = await store.mutate(tr('保存审片反馈'), (draft) => {
+    const target = (draft.posts ?? []).find(entry => entry.id === postId)
+    if (!target) return draft
+    if (notes) target.videoReview = { notes, at: now, renderAt: target.videoRender?.at ?? '', renderFile: target.videoRender?.file ?? '' }
+    else delete target.videoReview
+    target.updatedAt = now
+    return draft
+  }, { undoable: false })
+  return { post: (row.posts ?? []).find(entry => entry.id === postId) ?? null }
 }
 
 /**
@@ -1588,6 +1642,9 @@ async function startVideoBuild(store, desk, postId) {
       if (!voiceCheck.ok) {
         throw new Error(`${voiceCheck.reason}。请先在「口播稿」里生成整篇配音，再点「在 ChatCut 里剪」。`)
       }
+      if (captionSpecPending(latestPost.videoReview, latestPost.captionSpec)) {
+        throw new Error('审片反馈已经发给 Antigravity，但视觉导演还没回传 captionSpec（字幕样式/安全区）。请先同步它的修订，再重新出片。')
+      }
       client = new ChatCutClient()
       const onProgress = (patch) => {
         job.stage = patch.stage
@@ -1606,6 +1663,7 @@ async function startVideoBuild(store, desk, postId) {
         items: latestState.items ?? [],
         picks: latestPost.videoPicks ?? {},
         visualAssets: latestPost.visualAssets ?? {},
+        captionSpec: latestPost.captionSpec ?? null,
         clipSettings: settings.clip ?? {},
         onProgress,
       })
@@ -2409,6 +2467,7 @@ async function route(ctx, store, desk, req, res) {
     case 'post/polish': return json(res, 200, await polishPost(ctx, store, body))
     case 'video/card-gen': return json(res, 200, await generateVideoCard(ctx, store, desk, String(body.postId || '')))
     case 'video/prepare': return json(res, 200, await startVideoPrepare(ctx, store, desk, body))
+    case 'video/review': return json(res, 200, await saveVideoReview(store, body))
     case 'video/prepare-job': {
       const job = desk.prepareJobs.get(String(body.postId || ''))
       return json(res, 200, { job: job ? { stage: job.stage, detail: job.detail, error: job.error ?? null, log: job.log ?? [], summary: job.summary ?? null } : null })

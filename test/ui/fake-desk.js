@@ -338,6 +338,7 @@ export const videoCardGen = stub
 export const videoHandoff = stub
 export const videoPrepare = stub
 export const videoPrepareJob = stub
+export const videoReview = stub
 export const videoSegment = stub
 export async function videoJob() {
   return { job: { stage: 'done', detail: '成片好了', result: { file: '', shotCount: 2, captionCount: 3 } } }

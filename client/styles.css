@@ -1515,6 +1515,16 @@ button.md-receipt:hover { transform: translateX(2px); }
 .md-ref-pick { flex: 1; min-width: 0; height: 24px; border: 0; border-radius: 5px; background: var(--card); color: var(--ink2); font-size: 11.5px; padding: 0 6px; }
 .md-video-result-bar { display: flex; flex-direction: column; gap: 5px; }
 .md-video-result-acts { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
+.md-video-review { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: .5px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--ink) 2%, transparent); }
+.md-video-review-head { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; }
+.md-video-review-head b { font-size: 12.5px; }
+.md-video-review-head small { color: var(--ink3); font-size: 11px; line-height: 16px; }
+.md-video-review-head small.is-ok { color: #2fa36c; }
+.md-video-review-head small.is-warn { color: #d39a2c; }
+.md-video-review-input { box-sizing: border-box; width: 100%; min-height: 64px; resize: vertical; padding: 8px 9px; border: .5px solid var(--line); border-radius: 8px; outline: none; background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--ink); font: inherit; font-size: 12px; line-height: 18px; }
+.md-video-review-input:focus { border-color: color-mix(in srgb, var(--primary) 65%, transparent); }
+.md-video-review-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.md-video-review-acts small { flex-basis: 100%; color: var(--ink3); font-size: 11px; line-height: 16px; }
 .md-video-stale { margin: 0; padding: 5px 7px; border-radius: 7px; background: color-mix(in srgb, #d39a2c 12%, transparent); color: #b9821f; font-size: 11px; line-height: 16px; }
 
 /* 视频稿：单镜头的场景起点 */
