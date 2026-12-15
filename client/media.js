@@ -44,16 +44,16 @@ export function mediaFrameUrl(file, media, { protocol = 'http:', version = '' } 
 }
 
 /**
- * iframe 预览用的地址：保持相对地址，桌面端由 dsh-app://app 同源代理到宿主。
- * DSH 会按来源策略拒绝 dsh-app 页面里直接访问宿主 http 地址的 iframe（403 forbidden），
+ * 弹窗预览用的地址：保持相对地址，桌面端由 dsh-app://app 同源代理到宿主。
+ * DSH 会按来源策略拒绝 dsh-app 页面里直接访问宿主 http 地址的媒体（403 forbidden），
  * 即使 URL 带了媒体令牌也一样；同源相对地址会由桌面端转发并自动补上登录凭证。
- * 预览不需要拖动进度条，所以不吃 mediaUrl 的「绝对地址 + 令牌」改道。
- * "打开原文件"仍用 mediaFrameUrl，让外部浏览器能直接播。
+ * 预览只做展示，所以不吃 mediaUrl 的「绝对地址 + 令牌」改道。
+ * "打开原文件"仍用 mediaFrameUrl / mediaUrl，让外部浏览器能直接播。
  * @param {string} file - 相对地址，如 media-desk/files/a.html；外链、data:、blob: 原样返回。
  * @param {string} [version] - 缓存参数，一般是生成时间。
- * @returns {string} iframe 可以直接用的同源地址。
+ * @returns {string} img/video/iframe 可以直接用的同源地址。
  */
-export function mediaFramePreviewUrl(file, version = '') {
+export function mediaPreviewUrl(file, version = '') {
   const src = String(file ?? '')
   if (!src) return src
   const query = version && !/^(data|blob):/.test(src) ? `?v=${encodeURIComponent(version)}` : ''

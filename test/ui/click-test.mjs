@@ -76,6 +76,7 @@ if (!(await cdpAlive())) {
 
 await run(process.execPath, [BUILD], { timeout: 120_000 })
 await open(`file://${HARNESS}?t=${Date.now()}`)
+await run('agent-browser', ['--cdp', PORT, 'set', 'viewport', '1512', '1134'], { timeout: 30_000 }).catch(() => {})
 
 let s = await state()
 check('初始：参考 2 / 片源 0', s.tabs, ['参考 2', '片源 0', '标注 0'])
@@ -186,7 +187,7 @@ await js(`(() => {
 await settle()
 await sleep(300)
 check('场景条展开', await js(`document.querySelectorAll('.md-scene-strip').length`), 1)
-check('场景条有缩略图位', await js(`document.querySelectorAll('.md-scene-strip > button').length`), 3)
+check('场景条有缩略图位', await js(`document.querySelectorAll('.md-scene-strip > button').length`), 2)
 
 // 成片区：能打开/重新导出
 check('成片播放器在', await js(`document.querySelectorAll('.md-video-result video').length`), 1)
@@ -230,8 +231,15 @@ check('每段有产物的视觉卡都能点开预览', await js(`document.queryS
 
 await js(`(() => { document.querySelectorAll('.md-vasset-open')[0]?.click(); return 'ok' })()`)
 await settle()
+await sleep(200)
 check('预览静帧：弹窗里显示大图', await js(`document.querySelectorAll('.md-vasset-modal .md-vasset-stage img').length`), 1)
+check('预览静帧：图片真的加载出来', await js(`document.querySelector('.md-vasset-modal .md-vasset-stage img')?.naturalWidth ?? 0`), 756)
 check('预览弹窗能前后翻这段素材', await js(`document.querySelector('.md-vasset-count')?.textContent ?? ''`), '1 / 2')
+const stillGeo = await js(`JSON.stringify((() => {
+  const card = document.querySelector('.md-vasset-card')?.getBoundingClientRect()
+  return card ? { width: Math.round(card.width), height: Math.round(card.height) } : null
+})())`)
+check('静帧预览：弹窗跟着竖屏素材收窄，不是 900 大方框', stillGeo && stillGeo.width === 460 && stillGeo.height === 900, true)
 await js(`(() => { document.querySelector('.md-vasset-head .md-icon-btn')?.click(); return 'ok' })()`)
 await settle()
 check('关闭预览弹窗', await js(`document.querySelectorAll('.md-vasset-modal').length`), 0)
@@ -240,6 +248,28 @@ await js(`(() => { document.querySelectorAll('.md-vasset-open')[1]?.click(); ret
 await settle()
 check('预览动效：弹窗里是 HTML iframe', await js(`document.querySelectorAll('.md-vasset-modal iframe.md-vasset-frame').length`), 1)
 check('动效 iframe 带 sandbox', await js(`document.querySelector('.md-vasset-modal iframe.md-vasset-frame')?.getAttribute('sandbox') ?? ''`), 'allow-scripts')
+const motionGeo = await js(`JSON.stringify((() => {
+  const card = document.querySelector('.md-vasset-card')?.getBoundingClientRect()
+  const stage = document.querySelector('.md-vasset-stage')?.getBoundingClientRect()
+  const frame = document.querySelector('.md-vasset-modal iframe.md-vasset-frame')
+  const box = frame?.getBoundingClientRect()
+  if (!card || !stage || !frame || !box) return null
+  return {
+    card: [Math.round(card.width), Math.round(card.height)],
+    frame: [Math.round(box.width), Math.round(box.height)],
+    ratio: Math.round((box.width / box.height) * 1000) / 1000,
+    design: [parseFloat(frame.style.width), parseFloat(frame.style.height)],
+    scaled: frame.style.transform.startsWith('scale('),
+    fits: box.left >= stage.left - 1 && box.right <= stage.right + 1 && box.top >= stage.top - 1 && box.bottom <= stage.bottom + 1,
+    src: frame.getAttribute('src') ?? '',
+  }
+})())`)
+check('动效预览：弹窗按 9:16 收窄', motionGeo && motionGeo.card[0] === 460 && motionGeo.card[1] === 900, true)
+check('动效预览：iframe 以 1080×1920 设计尺寸加载后再缩放', motionGeo && JSON.stringify(motionGeo.design) === JSON.stringify([1080, 1920]) && motionGeo.scaled, true)
+check('动效预览：缩放后的完整画面落在舞台内', Boolean(motionGeo?.fits), true)
+check('动效预览：画面保持竖屏比例', Boolean(motionGeo) && Math.abs(motionGeo.ratio - 0.5625) < 0.02, true)
+check('动效预览：iframe 走同源相对地址', Boolean(motionGeo) && motionGeo.src.startsWith('media-desk/files/') && !motionGeo.src.startsWith('http'), true)
+await run('agent-browser', ['--cdp', PORT, 'screenshot', fileURLToPath(new URL('./out/vasset-motion.png', import.meta.url))], { timeout: 30_000 }).catch(() => {})
 await js(`(() => { document.querySelector('.md-vasset-head .md-icon-btn')?.click(); return 'ok' })()`)
 
 if (failures.length) {

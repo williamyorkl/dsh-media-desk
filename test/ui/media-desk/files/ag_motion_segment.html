@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>动效预览回归 fixture</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #090B10; display: flex; align-items: center; justify-content: center;
+    }
+    #stage {
+      position: relative; width: 1080px; height: 1920px; overflow: hidden;
+      padding: 120px;
+      background: radial-gradient(ellipse 90% 55% at 50% 30%, #141A29 0%, #090B10 74%);
+      color: #F2F5FA; font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+    .kicker { color: #F6C84C; font-family: "SF Mono", Menlo, monospace; font-size: 28px; letter-spacing: 4px; }
+    .meta { color: #8C97AB; font-size: 26px; }
+    .rule { width: 100%; height: 2px; margin: 32px 0 92px; background: #F6C84C; }
+    .brain {
+      width: 100%; height: 600px; border: 3px solid #F6C84C; border-radius: 48% 52% 46% 54%;
+      display: flex; align-items: center; justify-content: center; font-size: 72px; font-weight: 700; letter-spacing: 8px;
+      background: radial-gradient(circle at 34% 44%, rgba(246, 200, 76, .35), rgba(246, 200, 76, .03) 64%);
+    }
+    .chart {
+      width: 100%; height: 420px; margin-top: 92px; padding: 36px 48px;
+      border: 2px solid #F6C84C; border-radius: 12px; background: rgba(246, 200, 76, .06);
+    }
+    .chart b { display: block; font-size: 76px; font-weight: 600; }
+    .chart span { display: block; margin-top: 24px; color: #E58A8A; font-size: 30px; }
+    .foot {
+      position: absolute; left: 120px; right: 120px; bottom: 100px;
+      font-size: 44px; font-weight: 600; text-align: center; color: #F6C84C;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div class="row">
+      <span class="kicker">02 / COGNITIVE LOAD</span>
+      <span class="meta">大脑总指挥 · CEO</span>
+    </div>
+    <div class="rule"></div>
+    <div class="brain">前额叶 / PFC</div>
+    <div class="chart">
+      <b>前额叶负载对比</b>
+      <span>警戒满载线 95% · 上班可摸鱼 vs 带娃 99% 满载</span>
+    </div>
+    <div class="foot">无数小决定 + 碎片睡眠 = 执行功能被掏空</div>
+  </div>
+</body>
+</html>

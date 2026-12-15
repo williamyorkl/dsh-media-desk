@@ -1,7 +1,8 @@
 // 视频稿：把确认后的核心视频稿自动转为剪辑卡、搜片下载电影切片（只下名场面，不下整片）、执行视觉镜头语义索引并交给 ChatCut 剪辑。
 import React from 'react'
-import { loadDesk, mediaFramePreviewSrc, mediaFrameSrc, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
+import { loadDesk, mediaFrameSrc, mediaPreviewSrc, mediaSrc, postVideoCard, postVideoPlan, toast, useDesk, videoBind, videoBuild, videoCardGen, videoExport, videoHandoff, videoJob, videoOpen, videoPick, videoPrepare, videoPrepareJob, videoScenes, videoSegment } from './desk.js'
 import { t } from './i18n.js'
+import { previewBox } from './preview-layout.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon, IconButton } from './ui.jsx'
 
@@ -27,9 +28,37 @@ function assetPreviewMode(asset) {
   return 'image'
 }
 
+/** 预览弹窗可用的窗口尺寸。 */
+function useViewportSize() {
+  const read = () => (typeof window === 'undefined'
+    ? { width: 1280, height: 800 }
+    : { width: window.innerWidth, height: window.innerHeight })
+  const [size, setSize] = React.useState(read)
+  React.useEffect(() => {
+    const onResize = () => setSize(read())
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  return size
+}
+
 /** 整段或单镜视觉资产的预览弹窗：图片看大图，HTML 动效直接用 iframe 播。 */
-function VisualPreview({ rows, index, onIndex, onClose }) {
+export function VisualPreview({ rows, index, onIndex, onClose }) {
   const current = rows[index]
+  const asset = current?.asset
+  const mode = assetPreviewMode(asset)
+  const assetKey = `${asset?.file ?? ''}#${index}`
+  const viewport = useViewportSize()
+  const [natural, setNatural] = React.useState({ key: '', width: 0, height: 0 })
+  const naturalSize = natural.key === assetKey ? natural : null
+  const [chrome, setChrome] = React.useState({ head: 0, foot: 0 })
+  const headRef = React.useRef(null)
+  const footRef = React.useRef(null)
+  const design = { width: Number(asset?.width) || 1080, height: Number(asset?.height) || 1920 }
+  const knownWidth = Number(asset?.width) || naturalSize?.width || (mode === 'frame' ? design.width : 0)
+  const knownHeight = Number(asset?.height) || naturalSize?.height || (mode === 'frame' ? design.height : 0)
+  const ratio = knownWidth > 0 && knownHeight > 0 ? knownWidth / knownHeight : 9 / 16
+  const layout = previewBox(viewport, ratio, chrome)
   React.useEffect(() => {
     const onKey = (event) => {
       if (event.key === 'Escape') {
@@ -44,15 +73,35 @@ function VisualPreview({ rows, index, onIndex, onClose }) {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [index, rows.length, onIndex, onClose])
+  React.useLayoutEffect(() => {
+    if (!current) return undefined
+    const head = headRef.current
+    const foot = footRef.current
+    if (!head || !foot) return undefined
+    const measure = () => {
+      const next = { head: head.offsetHeight, foot: foot.offsetHeight }
+      setChrome(prev => (prev.head === next.head && prev.foot === next.foot ? prev : next))
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    observer?.observe(head)
+    observer?.observe(foot)
+    return () => observer?.disconnect()
+  }, [current, index, ratio])
   if (!current) return null
-  const { asset, segment, shot } = current
-  const mode = assetPreviewMode(asset)
-  // 预览 iframe 走同源相对地址；「打开原文件」用带媒体令牌的绝对地址（外部浏览器直接打开可播）。
+  const { segment, shot } = current
+  const captureNatural = (event) => {
+    const el = event.currentTarget
+    const width = Number(el.naturalWidth || el.videoWidth) || 0
+    const height = Number(el.naturalHeight || el.videoHeight) || 0
+    if (width && height) setNatural({ key: assetKey, width, height })
+  }
+  // 预览走同源相对地址；「打开原文件」用带媒体令牌的绝对地址（外部浏览器直接打开可播）。
   const directSrc = mode === 'frame' ? mediaFrameSrc(asset.file, asset.at) : mediaSrc(asset.file, asset.at)
-  const src = mode === 'frame' ? mediaFramePreviewSrc(asset.file, asset.at) : directSrc
-  const ratio = asset.width && asset.height ? `${asset.width} / ${asset.height}` : '9 / 16'
+  const src = mediaPreviewSrc(asset.file, asset.at)
   const typeText = mode === 'frame' ? t('SVG 动效') : mode === 'video' ? t('视频') : t('静帧')
   const segmentText = t('片段 {no}｜{title}', { no: segment.no, title: segment.title })
+  const frameScale = layout.mediaWidth / design.width
   return (
     <div
       className="md-vasset-modal"
@@ -61,29 +110,40 @@ function VisualPreview({ rows, index, onIndex, onClose }) {
       aria-label={t('视觉资产预览')}
       onClick={event => { if (event.target === event.currentTarget) onClose() }}
     >
-      <div className="md-vasset-card">
-        <div className="md-vasset-head">
+      <div className="md-vasset-card" style={{ width: layout.width, height: layout.height }}>
+        <div className="md-vasset-head" ref={headRef}>
           <div>
-            <b>{segmentText}</b>
+            <b title={segmentText}>{segmentText}</b>
             <small>{shot.segmentWide ? t('整段视觉') : t('第 {n} 镜', { n: (shot.index ?? 0) + 1 })} · {typeText}</small>
           </div>
           <IconButton icon="close" label={t('关闭')} onClick={onClose} />
         </div>
         <div className="md-vasset-stage">
           {mode === 'frame' ? (
-            <iframe
-              key={src}
-              className="md-vasset-frame"
-              style={{ aspectRatio: ratio }}
-              src={src}
-              title={segmentText}
-              sandbox="allow-scripts"
-            />
+            <div className="md-vasset-viewport" style={{ width: layout.mediaWidth, height: layout.mediaHeight }}>
+              <iframe
+                key={src}
+                className="md-vasset-frame"
+                style={{ width: design.width, height: design.height, transform: `scale(${frameScale})` }}
+                src={src}
+                title={segmentText}
+                sandbox="allow-scripts"
+                scrolling="no"
+              />
+            </div>
           ) : null}
-          {mode === 'video' ? <video key={src} src={src} controls autoPlay loop playsInline /> : null}
-          {mode === 'image' ? <img key={src} src={src} alt={asset.prompt || segmentText} /> : null}
+          {mode === 'video' ? (
+            <div className="md-vasset-viewport" style={{ width: layout.mediaWidth, height: layout.mediaHeight }}>
+              <video key={src} src={src} controls autoPlay loop playsInline onLoadedMetadata={captureNatural} />
+            </div>
+          ) : null}
+          {mode === 'image' ? (
+            <div className="md-vasset-viewport" style={{ width: layout.mediaWidth, height: layout.mediaHeight }}>
+              <img key={src} src={src} alt={asset.prompt || segmentText} onLoad={captureNatural} />
+            </div>
+          ) : null}
         </div>
-        <div className="md-vasset-foot">
+        <div className="md-vasset-foot" ref={footRef}>
           <div className="md-vasset-info">
             <b>{asset.prompt || segment.title}</b>
             <small>{[asset.model, asset.source, asset.file].filter(Boolean).join(' · ')}</small>
