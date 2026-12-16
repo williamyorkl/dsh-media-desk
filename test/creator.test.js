@@ -5,6 +5,8 @@ import {
   normalizeCreatorInsights, parseLink, platformLabel,
 } from '../src/creator.js'
 import { reaArgs } from '../src/rea.js'
+import { extractUrl } from '../src/url.js'
+import { cleanProfileName, fetchCreatorProfile, profileFromXhsHtml, resolveSharedLink } from '../src/creator-profile.js'
 import { buildSeed, migrateState } from '../src/seed.js'
 import plugin from '../src/host.js'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -35,6 +37,77 @@ test('parseLink 区分博主主页、单条 Post 和认不出的链接', () => {
   assert.equal(parseLink('https://www.instagram.com/someone/').kind, 'profile')
   assert.equal(parseLink('https://example.com/author').kind, 'link')
   assert.equal(parseLink('not a link'), null)
+})
+
+test('extractUrl：从整段分享文案里抽出第一条链接，并去掉句尾标点', () => {
+  assert.equal(extractUrl('点击链接或复制口令查看Ta的主页>> https://xhslink.com/o/6dmbVQP6NDL'), 'https://xhslink.com/o/6dmbVQP6NDL')
+  assert.equal(extractUrl('看这个 http://xhslink.com/a/abc，复制打开'), 'http://xhslink.com/a/abc')
+  assert.equal(extractUrl('见 https://example.com/a?x=1&y=2。'), 'https://example.com/a?x=1&y=2')
+  assert.equal(extractUrl('（https://example.com/a).'), 'https://example.com/a')
+  assert.equal(extractUrl('这里没有链接'), '')
+})
+
+test('parseLink：小红书链接保留 xsec_token，打开时不容易被送回登录页', () => {
+  const link = parseLink('https://www.xiaohongshu.com/user/profile/5cf3ab44000000001202b66c?xsec_token=abc%3D&xsec_source=app_share&xhsshare=CopyLink')
+  assert.equal(link.kind, 'profile')
+  assert.equal(link.handle, '5cf3ab44000000001202b66c')
+  assert.match(link.url, /xsec_token=abc%3D/)
+  assert.match(link.url, /xsec_source=app_share/)
+  const note = parseLink('https://www.xiaohongshu.com/explore/65f0a1b2c3d4e5f6a7b8c9d0?xsec_token=tok')
+  assert.equal(note.kind, 'post')
+  assert.match(note.url, /xsec_token=tok/)
+})
+
+const XHS_HTML = `<!doctype html><html><head>
+<title>@张骏 的个人主页</title>
+<meta name="description" content="张骏在「小红书」上有834.1万位粉丝，已关注445人，来「小红书」查看更多张骏分享的视频和笔记">
+</head><body>
+<script>var state={"userInfo":{"nickname":"张骏","desc":"有时候我想一点东西","fans":"834.1万"}};</script>
+<img src="https://sns-avatar-qc.xhscdn.com/avatar/6319c6a96d8a6c925a62bf05.jpg">
+</body></html>`
+
+test('profileFromXhsHtml / cleanProfileName：解析昵称、简介、头像、粉丝数', () => {
+  const info = profileFromXhsHtml(XHS_HTML)
+  assert.equal(info.name, '张骏')
+  assert.equal(info.bio, '有时候我想一点东西')
+  assert.equal(info.followers, 8341000)
+  assert.equal(info.avatar, 'https://sns-avatar-qc.xhscdn.com/avatar/6319c6a96d8a6c925a62bf05.jpg')
+  assert.equal(cleanProfileName('@张骏 的个人主页', 'xiaohongshu'), '张骏')
+  assert.equal(cleanProfileName('Some Channel - YouTube', 'youtube'), 'Some Channel')
+})
+
+test('resolveSharedLink：短链先跟 302 找到主页，再交给 parseLink；fetchCreatorProfile 抓主页资料', async () => {
+  const profileUrl = 'https://www.xiaohongshu.com/user/profile/5cf3ab44000000001202b66c?xsec_token=abc%3D&xsec_source=app_share'
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(String(url))
+    if (String(url).includes('xhslink.com')) {
+      return new Response(null, { status: 302, headers: { location: profileUrl } })
+    }
+    return new Response(XHS_HTML, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+  }
+  const checkUrl = async value => new URL(value)
+  const parsed = await resolveSharedLink('复制口令查看Ta的主页 https://xhslink.com/o/6dmbVQP6NDL', { fetchImpl, checkUrl })
+  assert.equal(parsed.kind, 'profile')
+  assert.equal(parsed.platform, 'xiaohongshu')
+  assert.equal(parsed.handle, '5cf3ab44000000001202b66c')
+  assert.equal(parsed.url, profileUrl)
+  assert.ok(calls.some(url => url.includes('xhslink.com')))
+  const info = await fetchCreatorProfile(parsed, { fetchImpl, checkUrl })
+  assert.equal(info.name, '张骏')
+  assert.equal(info.followers, 8341000)
+})
+
+test('resolveSharedLink：小红书笔记短链跟到单条内容，保留 xsec_token', async () => {
+  const noteUrl = 'https://www.xiaohongshu.com/explore/65f0a1b2c3d4e5f6a7b8c9d0?xsec_token=tok%3D&xsec_source=app_share'
+  const fetchImpl = async (url) => {
+    if (String(url).includes('xhslink.com')) return new Response(null, { status: 302, headers: { location: noteUrl } })
+    return new Response('<!doctype html><title>笔记</title>', { status: 200, headers: { 'content-type': 'text/html' } })
+  }
+  const parsed = await resolveSharedLink('【标题】 https://xhslink.com/a/abc，快来看', { fetchImpl, checkUrl: async value => new URL(value) })
+  assert.equal(parsed.kind, 'post')
+  assert.equal(parsed.platform, 'xiaohongshu')
+  assert.equal(parsed.url, noteUrl)
 })
 
 test('creatorFromLink：名字优先用用户输入，其次用主页 handle', () => {
@@ -199,7 +272,7 @@ test('host 路由：收藏博主、去重改名、编辑、删除，以及 Post 
     assert.deepEqual(initial.body.state.creatorVideos, [])
     assert.equal(typeof initial.body.reaAvailable, 'boolean')
 
-    const added = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone/videos', note: '学钩子' })
+    const added = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone/videos', note: '学钩子', fetchProfile: false })
     assert.equal(added.status, 200)
     assert.equal(added.body.name, '@someone')
     assert.equal(added.body.existing, false)
@@ -207,7 +280,7 @@ test('host 路由：收藏博主、去重改名、编辑、删除，以及 Post 
     assert.equal(added.body.state.creators[0].platform, 'youtube')
     assert.equal(added.body.state.creators[0].url, 'https://www.youtube.com/@someone')
 
-    const again = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone', name: '阿哲' })
+    const again = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone', name: '阿哲', fetchProfile: false })
     assert.equal(again.status, 200)
     assert.equal(again.body.existing, true)
     assert.equal(again.body.creatorId, creatorId)

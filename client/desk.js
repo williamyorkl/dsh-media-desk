@@ -771,7 +771,9 @@ export async function addCreator(payload) {
   try {
     const data = await request('creator/add', payload)
     setDesk({ state: data.state, canUndo: true })
-    toast(data.existing ? t('这个博主已经收藏过了') : t('已收藏博主「{name}」', { name: data.name }), { undo: !data.existing })
+    if (data.existing) toast(data.profileFetched ? t('已更新博主「{name}」的主页资料', { name: data.name }) : t('这个博主已经收藏过了'), { undo: !data.existing })
+    else if (data.profileError) toast(t('已收藏博主「{name}」，但主页资料没抓到：{error}', { name: data.name, error: data.profileError }), { error: true, undo: true })
+    else toast(data.profileFetched ? t('已收藏博主「{name}」，主页资料也抓好了', { name: data.name }) : t('已收藏博主「{name}」', { name: data.name }), { undo: true })
     return data
   } catch (err) {
     report(err)
@@ -783,7 +785,8 @@ export async function updateCreator(payload) {
   try {
     const data = await request('creator/update', payload)
     setDesk({ state: data.state, canUndo: true })
-    toast(t('博主资料已更新'))
+    if (data.profileError) toast(t('博主资料已更新，但主页资料没抓到：{error}', { error: data.profileError }), { error: true })
+    else toast(data.profileFetched ? t('博主资料和主页资料都已更新') : t('博主资料已更新'))
     return data
   } catch (err) {
     report(err)

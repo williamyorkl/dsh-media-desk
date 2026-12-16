@@ -81,6 +81,28 @@ function hostIs(host, name) {
   return host === name || host.endsWith(`.${name}`)
 }
 
+function platformOfHost(host) {
+  if (hostIs(host, 'xiaohongshu.com') || hostIs(host, 'xhslink.com') || hostIs(host, 'xhslink.cn')) return 'xiaohongshu'
+  if (hostIs(host, 'douyin.com') || hostIs(host, 'iesdouyin.com')) return 'douyin'
+  if (hostIs(host, 'bilibili.com') || host === 'b23.tv') return 'bilibili'
+  if (hostIs(host, 'youtube.com') || host === 'youtu.be') return 'youtube'
+  if (hostIs(host, 'tiktok.com')) return 'tiktok'
+  if (hostIs(host, 'instagram.com')) return 'instagram'
+  if (hostIs(host, 'x.com') || hostIs(host, 'twitter.com')) return 'x'
+  if (hostIs(host, 'mp.weixin.qq.com')) return 'wechat'
+  return 'web'
+}
+
+/** 小红书分享页把视频/主页 token 放在 query 里；去掉它经常会被送回登录页。 */
+function withXhsAccess(base, source) {
+  const out = new URL(base)
+  for (const key of ['xsec_token', 'xsec_source']) {
+    const value = source.searchParams.get(key)
+    if (value) out.searchParams.set(key, value)
+  }
+  return out.toString()
+}
+
 function cleanUrl(raw) {
   try {
     const url = new URL(raw)
@@ -92,6 +114,11 @@ function cleanUrl(raw) {
   } catch {
     return ''
   }
+}
+
+/** 用于去重的稳定链接：去掉追踪参数和小红书的临时 token。 */
+export function linkKey(raw) {
+  return cleanUrl(String(raw ?? ''))
 }
 
 /**
@@ -109,7 +136,7 @@ export function parseLink(raw) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
   const host = url.hostname.toLowerCase()
   const path = url.pathname.replace(/\/+$/, '') || '/'
-  const fallback = () => ({ url: cleanUrl(url.toString()), platform: 'web', kind: 'link', handle: '' })
+  const fallback = () => ({ url: cleanUrl(url.toString()), platform: platformOfHost(host), kind: 'link', handle: '' })
 
   if (hostIs(host, 'youtube.com') || host === 'youtu.be') {
     if (host === 'youtu.be') {
@@ -129,9 +156,9 @@ export function parseLink(raw) {
 
   if (hostIs(host, 'xiaohongshu.com')) {
     const profile = /^\/user\/profile\/([0-9a-f]{24})/i.exec(path)?.[1]
-    if (profile) return { url: `https://www.xiaohongshu.com/user/profile/${profile}`, platform: 'xiaohongshu', kind: 'profile', handle: profile }
+    if (profile) return { url: withXhsAccess(`https://www.xiaohongshu.com/user/profile/${profile}`, url), platform: 'xiaohongshu', kind: 'profile', handle: profile }
     const note = /^\/(?:explore|discovery\/item)\/([0-9a-f]{24})/i.exec(path)?.[1]
-    if (note) return { url: `https://www.xiaohongshu.com/explore/${note}`, platform: 'xiaohongshu', kind: 'post', handle: '' }
+    if (note) return { url: withXhsAccess(`https://www.xiaohongshu.com/explore/${note}`, url), platform: 'xiaohongshu', kind: 'post', handle: '' }
     return fallback()
   }
   if (hostIs(host, 'xhslink.com') || hostIs(host, 'xhslink.cn')) {

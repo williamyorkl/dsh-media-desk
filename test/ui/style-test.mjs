@@ -119,6 +119,24 @@ check('添加视频：默认是单条 Post，当前博主已被选中', await js
   owner: 'cr_1',
 })
 
+// 复制来的整段分享文案可以填进主页输入框；不会被浏览器 type=url 的「请输入网址」拦住
+await js(`document.querySelectorAll('.md-capture-tabs button')[0].click(); 'ok'`)
+await sleep(150)
+await js(`(() => {
+  const input = document.querySelector('.md-dialog .md-field input')
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+  set.call(input, '点击链接或复制口令查看Ta的主页>> https://xhslink.com/o/6dmbVQP6NDL')
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  return 'ok'
+})()`)
+await sleep(150)
+check('主页输入框是文本输入，整段分享文案不会触发网址校验', await js(`JSON.stringify((() => {
+  const input = document.querySelector('.md-dialog .md-field input')
+  return { type: input?.type, valid: input?.validity.valid, value: input?.value.includes('xhslink.com') }
+})())`), { type: 'text', valid: true, value: true })
+await js(`document.querySelector('.md-dialog-head .md-icon-btn')?.click(); 'ok'`)
+await sleep(150)
+
 // 窄屏：详情页和拆解弹窗不能横向溢出
 await run('agent-browser', ['--cdp', PORT, 'set', 'viewport', '430', '900'], { timeout: 30_000 }).catch(() => {})
 await open()

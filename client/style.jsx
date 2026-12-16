@@ -3,9 +3,10 @@
 import React from 'react'
 import {
   addCreator, addCreatorVideo, analyzeCreatorVideo, deleteCreator, deleteCreatorVideo,
-  fetchCreatorVideo, mediaSrc, openCreatorVideoReport, retryCreatorVideoClip, setDesk, updateCreator, useDesk,
+  fetchCreatorVideo, mediaSrc, openCreatorVideoReport, retryCreatorVideoClip, setDesk, toast, updateCreator, useDesk,
 } from './desk.js'
-import { t, useLang } from './i18n.js'
+import { lang, t, useLang } from './i18n.js'
+import { extractUrl } from '../src/url.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 import { hash } from './util.js'
 
@@ -46,6 +47,16 @@ function platformFromUrl(raw) {
 function mmss(seconds) {
   const total = Math.max(0, Math.round(Number(seconds) || 0))
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+function compactNumber(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  try {
+    return new Intl.NumberFormat(lang() === 'en' ? 'en-US' : 'zh-CN', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+  } catch {
+    return String(n)
+  }
 }
 
 function videoDuration(video) {
@@ -178,9 +189,19 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
   const submit = async (event) => {
     event.preventDefault()
     if (busy) return
+    const creatorLink = extractUrl(url)
+    const videoLink = extractUrl(videoUrl)
+    if (tab === 'creator' && !creatorLink) {
+      toast(t('没找到链接，请贴一条链接或包含链接的分享文案'), { error: true })
+      return
+    }
+    if (tab === 'post' && !videoLink) {
+      toast(t('没找到链接，请贴一条链接或包含链接的分享文案'), { error: true })
+      return
+    }
     setBusy(true)
     if (tab === 'creator') {
-      const data = await addCreator({ url, name, note })
+      const data = await addCreator({ url: creatorLink, name, note })
       setBusy(false)
       if (data) onClose()
       return
@@ -191,14 +212,23 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
         setBusy(false)
         return
       }
-      const created = await addCreator({ name: newName, url: newUrl, platform: platformFromUrl(videoUrl) })
+      let profileLink = ''
+      if (newUrl.trim()) {
+        profileLink = extractUrl(newUrl)
+        if (!profileLink) {
+          toast(t('没找到链接，请贴一条链接或包含链接的分享文案'), { error: true })
+          setBusy(false)
+          return
+        }
+      }
+      const created = await addCreator({ name: newName, url: profileLink, platform: platformFromUrl(videoLink) })
       if (!created) {
         setBusy(false)
         return
       }
       creatorId = created.creatorId
     }
-    const added = await addCreatorVideo({ creatorId, url: videoUrl, title: videoTitle })
+    const added = await addCreatorVideo({ creatorId, url: videoLink, title: videoTitle })
     setBusy(false)
     if (added) onClose()
   }
@@ -213,8 +243,8 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
           <>
             <label className="md-field">
               <span>{t('主页链接')}</span>
-              <input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" />
-              <small>{t('支持小红书、抖音、B 站、YouTube、TikTok、Instagram、X 的博主主页；其他网站也可以存链接。')}</small>
+              <input type="text" inputMode="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder={t('粘贴主页链接或整段分享文案')} />
+              <small>{t('可以直接粘贴整段分享文案，系统会自动提取链接并抓取主页。支持小红书、抖音、B 站、YouTube、TikTok、Instagram、X。')}</small>
             </label>
             <label className="md-field">
               <span>{t('博主名字（可选）')}</span>
@@ -229,8 +259,8 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
           <>
             <label className="md-field">
               <span>{t('视频链接')}</span>
-              <input type="url" required value={videoUrl} onChange={e => setVideoUrl(e.target.value)} placeholder="https://" />
-              <small>{t('会挂到下面的博主下，并自动抓取原视频。')}</small>
+              <input type="text" inputMode="url" required value={videoUrl} onChange={e => setVideoUrl(e.target.value)} placeholder={t('粘贴视频链接或整段分享文案')} />
+              <small>{t('可以直接粘贴整段分享文案，系统会自动提取链接；视频会挂到下面的博主下并自动抓取原视频。')}</small>
             </label>
             <label className="md-field">
               <span>{t('挂到哪个博主')}</span>
@@ -247,7 +277,7 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
                 </label>
                 <label className="md-field">
                   <span>{t('博主主页（可选）')}</span>
-                  <input type="url" value={newUrl} onChange={e => setNewUrl(e.target.value)} placeholder={t('有主页就贴上，之后点开能直达')} />
+                  <input type="text" inputMode="url" value={newUrl} onChange={e => setNewUrl(e.target.value)} placeholder={t('粘贴主页链接或分享文案')} />
                 </label>
               </div>
             ) : null}
@@ -261,7 +291,7 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
           <span style={{ flex: 1 }} />
           <button type="button" className="md-btn" onClick={onClose}>{t('取消')}</button>
           <button type="submit" className="md-btn is-primary" disabled={busy}>
-            {busy ? t('保存中…') : tab === 'creator' ? t('收藏博主') : t('挂上视频')}
+            {busy ? (tab === 'creator' ? t('正在抓取主页…') : t('保存中…')) : tab === 'creator' ? t('收藏博主') : t('挂上视频')}
           </button>
         </div>
       </form>
@@ -292,7 +322,7 @@ function CreatorCard({ creator, videos, onOpen }) {
           </span>
           <span className="md-slib-creator-arrow" aria-hidden="true"><Icon name="chevR" size={15} /></span>
         </div>
-        {creator.note ? <p className="md-slib-creator-note">{creator.note}</p> : null}
+        {creator.note || creator.bio ? <p className="md-slib-creator-note">{creator.note || creator.bio}</p> : null}
         <div className="md-slib-creator-foot">
           <span>{analyzed ? t('已拆解 {n} 条', { n: analyzed }) : t('还没有拆解')}</span>
           {videos.some(isBusyVideo) ? <span className="md-slib-live-dot">{t('后台处理中')}</span> : null}
@@ -599,9 +629,11 @@ function CreatorDetail({ creator, videos, onBack, onAddVideo, onOpenVideo }) {
           <span className="md-slib-kicker">{platformLabel(creator.platform)}{creator.handle ? ` · ${creator.handle}` : ''}</span>
           <h1>{creator.name}</h1>
           {creator.note ? <p>{creator.note}</p> : null}
+          {creator.bio ? <p className="md-slib-profile-bio">{creator.bio}</p> : null}
           <div className="md-slib-profile-stats">
             <span><b>{videos.length}</b> {t('条视频')}</span>
             <span><b>{analyzed}</b> {t('条已拆解')}</span>
+            {creator.followers ? <span><b>{compactNumber(creator.followers)}</b> {t('粉丝')}</span> : null}
           </div>
         </div>
         <div className="md-slib-profile-actions">
@@ -651,7 +683,7 @@ export function StyleView() {
   const analyzedCount = videos.filter(video => video.analysis?.status === 'done').length
   const q = query.trim().toLowerCase()
   const shownCreators = q
-    ? creators.filter(creator => [creator.name, creator.handle, platformLabel(creator.platform), creator.note].some(value => String(value ?? '').toLowerCase().includes(q)))
+    ? creators.filter(creator => [creator.name, creator.handle, platformLabel(creator.platform), creator.note, creator.bio].some(value => String(value ?? '').toLowerCase().includes(q)))
     : creators
   return (
     <div className="md-board-page md-slib-page">
