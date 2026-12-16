@@ -5,7 +5,7 @@ import { buildVideoPlan } from '../../src/video-card.js'
 import { mediaFrameUrl, mediaPreviewUrl, mediaUrl } from '../../client/media.js'
 
 let snapshot = {
-  state: { posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {} },
+  state: { posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {}, creators: [], creatorVideos: [] },
   settings: { layout: {}, language: 'zh' },
   view: 'post', postId: null, mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false,
   chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all',
@@ -348,3 +348,16 @@ export async function videoExport() { return { started: true } }
 export async function videoOpen() { return { projectId: 'p1' } }
 export async function videoScenes() { return { scenes: [{ t: 0, thumb: '' }, { t: 12.4, thumb: '' }] } }
 export async function videoPick() { return { picks: {} } }
+
+// 风格库：页面回归只用渲染和点击，后台任务用不到
+export const addCreator = stub
+export const updateCreator = stub
+export const deleteCreator = stub
+export const addCreatorVideo = stub
+export const deleteCreatorVideo = stub
+export const analyzeCreatorVideo = stub
+export const retryCreatorVideoClip = stub
+export const openCreatorVideoReport = stub
+export async function fetchCreatorVideo(id) {
+  return { video: snapshot.state.creatorVideos.find(video => video.id === id) ?? null, live: { clip: false, analysis: false } }
+}

@@ -1,182 +1,728 @@
-// 风格：按博主类型分板块的预设，加上从自己账号提炼的专属风格。选哪张，就按哪张写。
+// 风格库：收藏博主 → 把 Post 挂到博主下 → 用 REA Video 拆单条视频。
+// 旧的写作风格预设和写作规则搬到写稿顶栏的「写作风格与规则」里，不在这一页。
 import React from 'react'
-import { dispatchOps, exportSkills, extractStyle, learnSkills, setDesk, useDesk } from './desk.js'
-import { ConnectDialog } from './connect.jsx'
-import { lang, t, useLang } from './i18n.js'
+import {
+  addCreator, addCreatorVideo, analyzeCreatorVideo, deleteCreator, deleteCreatorVideo,
+  fetchCreatorVideo, mediaSrc, openCreatorVideoReport, retryCreatorVideoClip, setDesk, updateCreator, useDesk,
+} from './desk.js'
+import { t, useLang } from './i18n.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
-import { STYLE_CATEGORIES, hash, styleIcon } from './util.js'
+import { hash } from './util.js'
 
-function AddStyleDialog({ initialTab, onClose, onConnect }) {
+const PLATFORM_LABELS = {
+  xiaohongshu: '小红书',
+  douyin: '抖音',
+  bilibili: 'B站',
+  youtube: 'YouTube',
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  x: 'X',
+  wechat: '公众号',
+  channels: '视频号',
+  web: '网页',
+}
+
+function platformLabel(platform) {
+  return t(PLATFORM_LABELS[platform] ?? platform ?? '网页')
+}
+
+function platformFromUrl(raw) {
+  try {
+    const host = new URL(raw).hostname.toLowerCase()
+    if (host.includes('xiaohongshu') || host.includes('xhslink')) return 'xiaohongshu'
+    if (host.includes('douyin')) return 'douyin'
+    if (host.includes('bilibili') || host === 'b23.tv') return 'bilibili'
+    if (host.includes('youtube') || host === 'youtu.be') return 'youtube'
+    if (host.includes('tiktok')) return 'tiktok'
+    if (host.includes('instagram')) return 'instagram'
+    if (host === 'x.com' || host.includes('twitter')) return 'x'
+    if (host.includes('weixin')) return 'wechat'
+    return 'web'
+  } catch {
+    return 'web'
+  }
+}
+
+function mmss(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0))
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+function videoDuration(video) {
+  const clipDur = Number(video?.clip?.video?.dur)
+  if (Number.isFinite(clipDur) && clipDur > 0) return clipDur / 1000
+  const reaDur = Number(video?.analysis?.rea?.source?.duration)
+  return Number.isFinite(reaDur) && reaDur > 0 ? reaDur : 0
+}
+
+function firstViral(video) {
+  return video?.analysis?.insights?.viral?.[0] ?? null
+}
+
+function videoStatus(video) {
+  if (video.analysis?.status === 'done') return { key: 'done', label: t('已拆解') }
+  if (video.analysis?.status === 'running') return { key: 'running', label: t('拆解中') }
+  if (video.analysis?.status === 'error') return { key: 'error', label: t('拆解失败') }
+  if (video.clip?.status === 'error') return { key: 'error', label: t('抓取失败') }
+  if (video.clip?.status === 'running' || video.clip?.status === 'queued') return { key: 'running', label: t('抓取中') }
+  if (video.clip?.video?.src) return { key: 'ready', label: t('待拆解') }
+  if (video.clip?.status === 'done') return { key: 'empty', label: t('没有视频') }
+  return { key: 'empty', label: t('待抓取') }
+}
+
+function isBusyVideo(video) {
+  return video.clip?.status === 'running' || video.clip?.status === 'queued' || video.analysis?.status === 'running'
+}
+
+function statusKey(video) {
+  return `${video.clip?.status ?? ''}|${video.clip?.updatedAt ?? video.updatedAt ?? ''}|${video.analysis?.status ?? ''}|${video.analysis?.finishedAt ?? ''}`
+}
+
+/** 后台抓取/拆解在轮询时只更新真正有变化的条目，避免每 2 秒把整棵风格库重画一遍。 */
+function useLiveVideos(videos) {
+  const busyIds = videos.filter(isBusyVideo).map(video => video.id).join(',')
+  React.useEffect(() => {
+    if (!busyIds) return undefined
+    const ids = busyIds.split(',')
+    let alive = true
+    let timer = null
+    const tick = async () => {
+      try {
+        const answers = await Promise.all(ids.map(id => fetchCreatorVideo(id).catch(() => null)))
+        if (!alive) return
+        const updates = new Map(answers.filter(row => row?.video).map(row => [row.video.id, row.video]))
+        setDesk((state) => {
+          let changed = false
+          const next = (state.state.creatorVideos ?? []).map((row) => {
+            const hit = updates.get(row.id)
+            if (!hit) return row
+            const rowKey = `${row.clip?.status ?? ''}|${row.clip?.updatedAt ?? row.updatedAt ?? ''}|${row.analysis?.status ?? ''}|${row.analysis?.finishedAt ?? ''}`
+            if (rowKey === statusKey(hit)) return row
+            changed = true
+            return { ...row, ...hit, clip: { ...row.clip, ...hit.clip } }
+          })
+          return changed ? { state: { ...state.state, creatorVideos: next } } : state
+        })
+      } catch { /* 网络抖动下一轮再试 */ }
+      if (alive) timer = setTimeout(tick, 1800)
+    }
+    tick()
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [busyIds])
+}
+
+function editCreator(creator) {
+  setDesk({
+    dialog: {
+      title: t('编辑博主'),
+      initial: { name: creator.name, url: creator.url ?? '', note: creator.note ?? '' },
+      fields: [
+        { name: 'name', label: t('名字'), required: true },
+        { name: 'url', label: t('主页链接'), placeholder: 'https://' },
+        { name: 'note', label: t('备注（可选）'), type: 'textarea', rows: 2, placeholder: t('这个博主要学什么？比如：开头 3 秒的钩子、松弛的口播。') },
+      ],
+      onSubmit: (values) => {
+        updateCreator({ id: creator.id, name: values.name, url: values.url, note: values.note })
+      },
+    },
+  })
+}
+
+function confirmDeleteCreator(creator, videoCount) {
+  setDesk({
+    dialog: {
+      title: t('删除博主「{name}」', { name: creator.name }),
+      fields: [{ name: 'hint', type: 'hidden', label: t('博主下面的 {n} 条视频和拆解结果也会一起删掉。', { n: videoCount }) }],
+      submitLabel: t('删除'),
+      onSubmit: () => deleteCreator(creator.id),
+    },
+  })
+}
+
+function confirmDeleteVideo(video) {
+  setDesk({
+    dialog: {
+      title: t('删除这条视频？'),
+      fields: [{ name: 'hint', type: 'hidden', label: t('视频和它的 REA 拆解结果会一起从风格库里删掉。') }],
+      submitLabel: t('删除'),
+      onSubmit: () => deleteCreatorVideo(video.id),
+    },
+  })
+}
+
+function CreatorAvatar({ creator, large = false }) {
+  const initial = (creator.name || '?').slice(0, 1).toUpperCase()
+  return (
+    <span className={`md-slib-avatar tone-${hash(creator.id) % 6} ${large ? 'is-large' : ''}`} aria-hidden="true">
+      {creator.avatar ? <img src={creator.avatar} alt="" /> : initial}
+    </span>
+  )
+}
+
+function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClose }) {
+  useLang()
+  const creators = useDesk(s => s.state.creators ?? [])
   const [tab, setTab] = React.useState(initialTab)
-  const [text, setText] = React.useState('')
-  const [urls, setUrls] = React.useState('')
+  const [url, setUrl] = React.useState('')
   const [name, setName] = React.useState('')
+  const [note, setNote] = React.useState('')
+  const [videoUrl, setVideoUrl] = React.useState('')
+  const [videoTitle, setVideoTitle] = React.useState('')
+  const [owner, setOwner] = React.useState(initialCreatorId || creators[0]?.id || '__new__')
+  const [newName, setNewName] = React.useState('')
+  const [newUrl, setNewUrl] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const submit = async (event) => {
     event.preventDefault()
+    if (busy) return
     setBusy(true)
-    const ok = await extractStyle(tab === 'text' ? { text, name } : { urls: urls.split(/\s+/).filter(Boolean), name })
+    if (tab === 'creator') {
+      const data = await addCreator({ url, name, note })
+      setBusy(false)
+      if (data) onClose()
+      return
+    }
+    let creatorId = owner
+    if (creatorId === '__new__') {
+      if (!newName.trim()) {
+        setBusy(false)
+        return
+      }
+      const created = await addCreator({ name: newName, url: newUrl, platform: platformFromUrl(videoUrl) })
+      if (!created) {
+        setBusy(false)
+        return
+      }
+      creatorId = created.creatorId
+    }
+    const added = await addCreatorVideo({ creatorId, url: videoUrl, title: videoTitle })
     setBusy(false)
-    if (ok) onClose()
+    if (added) onClose()
   }
   return (
-    <Dialog title={t('添加我的风格')} onClose={onClose} width={520}>
+    <Dialog title={t('收藏到风格库')} onClose={onClose} width={520}>
       <div className="md-capture-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'text'} className={tab === 'text' ? 'is-on' : ''} onClick={() => setTab('text')}>{t('贴内容')}</button>
-        <button type="button" role="tab" aria-selected={tab === 'url'} className={tab === 'url' ? 'is-on' : ''} onClick={() => setTab('url')}>{t('贴链接')}</button>
+        <button type="button" role="tab" aria-selected={tab === 'creator'} className={tab === 'creator' ? 'is-on' : ''} onClick={() => setTab('creator')}>{t('博主主页')}</button>
+        <button type="button" role="tab" aria-selected={tab === 'post'} className={tab === 'post' ? 'is-on' : ''} onClick={() => setTab('post')}>{t('单条 Post')}</button>
       </div>
       <form className="md-form" onSubmit={submit}>
-        {tab === 'text' ? (
-          <label className="md-field">
-            <span>{t('内容')}</span>
-            <textarea rows={8} required value={text} onChange={e => setText(e.target.value)} placeholder={t('贴几篇你写过的稿子，越多越准。')} />
-          </label>
+        {tab === 'creator' ? (
+          <>
+            <label className="md-field">
+              <span>{t('主页链接')}</span>
+              <input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" />
+              <small>{t('支持小红书、抖音、B 站、YouTube、TikTok、Instagram、X 的博主主页；其他网站也可以存链接。')}</small>
+            </label>
+            <label className="md-field">
+              <span>{t('博主名字（可选）')}</span>
+              <input value={name} onChange={e => setName(e.target.value)} placeholder={t('不填就用主页里的账号名')} />
+            </label>
+            <label className="md-field">
+              <span>{t('备注（可选）')}</span>
+              <textarea rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder={t('这个博主要学什么？')} />
+            </label>
+          </>
         ) : (
-          <label className="md-field">
-            <span>{t('链接')}</span>
-            <textarea rows={4} required value={urls} onChange={e => setUrls(e.target.value)} placeholder={t('你自己发过的内容链接\n一行一个，最多 5 个')} />
-            <small>{t('只读公开页面。小红书、抖音、B 站和 TikTok、Instagram、X 要登录才能看，')}<button type="button" className="md-inline-link" onClick={onConnect}>{t('改用导入账号')}</button>{t('。')}</small>
-          </label>
+          <>
+            <label className="md-field">
+              <span>{t('视频链接')}</span>
+              <input type="url" required value={videoUrl} onChange={e => setVideoUrl(e.target.value)} placeholder="https://" />
+              <small>{t('会挂到下面的博主下，并自动抓取原视频。')}</small>
+            </label>
+            <label className="md-field">
+              <span>{t('挂到哪个博主')}</span>
+              <select value={owner} onChange={e => setOwner(e.target.value)}>
+                {creators.map(creator => <option key={creator.id} value={creator.id}>{creator.name} · {platformLabel(creator.platform)}</option>)}
+                <option value="__new__">{t('新增一位博主')}</option>
+              </select>
+            </label>
+            {owner === '__new__' ? (
+              <div className="md-slib-new-creator">
+                <label className="md-field">
+                  <span>{t('博主名字')}</span>
+                  <input required value={newName} onChange={e => setNewName(e.target.value)} placeholder={t('比如：阿哲不加班')} />
+                </label>
+                <label className="md-field">
+                  <span>{t('博主主页（可选）')}</span>
+                  <input type="url" value={newUrl} onChange={e => setNewUrl(e.target.value)} placeholder={t('有主页就贴上，之后点开能直达')} />
+                </label>
+              </div>
+            ) : null}
+            <label className="md-field">
+              <span>{t('视频标题（可选）')}</span>
+              <input value={videoTitle} onChange={e => setVideoTitle(e.target.value)} placeholder={t('不填就等原视频抓取后自动补上')} />
+            </label>
+          </>
         )}
-        <label className="md-field">
-          <span>{t('名字（可选）')}</span>
-          <input value={name} onChange={e => setName(e.target.value)} placeholder={t('比如我的口播风格')} />
-        </label>
         <div className="md-form-foot">
           <span style={{ flex: 1 }} />
           <button type="button" className="md-btn" onClick={onClose}>{t('取消')}</button>
-          <button type="submit" className="md-btn is-primary" disabled={busy}>{busy ? <span className="md-shimmer">{t('正在提炼…')}</span> : t('提炼风格')}</button>
+          <button type="submit" className="md-btn is-primary" disabled={busy}>
+            {busy ? t('保存中…') : tab === 'creator' ? t('收藏博主') : t('挂上视频')}
+          </button>
         </div>
       </form>
     </Dialog>
   )
 }
 
-function editStyle(style) {
-  const sep = lang() === 'en' ? ', ' : '、'
-  setDesk({
-    dialog: {
-      title: t('编辑风格'),
-      initial: { ...style, icon: styleIcon(style), words: (style.words ?? []).join(sep), avoid: (style.avoid ?? []).join(sep) },
-      fields: [
-        { name: 'name', label: t('名字'), required: true },
-        { name: 'icon', label: t('图标'), hint: t('一个 emoji') },
-        { name: 'summary', label: t('一句话概括'), type: 'textarea', rows: 2 },
-        { name: 'tone', label: t('语气'), type: 'textarea', rows: 2 },
-        { name: 'sentences', label: t('句式'), type: 'textarea', rows: 2 },
-        { name: 'opening', label: t('开头'), type: 'textarea', rows: 2 },
-        { name: 'structure', label: t('结构'), type: 'textarea', rows: 2 },
-        { name: 'words', label: t('常用词'), hint: t('用顿号分隔') },
-        { name: 'avoid', label: t('绝不要'), hint: t('用顿号分隔') },
-      ],
-      onSubmit: (values) => {
-        const list = value => String(value ?? '').split(/[、,，]/).map(v => v.trim()).filter(Boolean)
-        dispatchOps([{ op: 'update_style', id: style.id, name: values.name, icon: values.icon ?? '', summary: values.summary ?? '', tone: values.tone ?? '', sentences: values.sentences ?? '', opening: values.opening ?? '', structure: values.structure ?? '', words: list(values.words), avoid: list(values.avoid) }], { label: t('修改风格') })
-      },
-      onDelete: style.preset ? undefined : () => dispatchOps([{ op: 'delete_style', id: style.id }], { label: t('删除风格「{name}」', { name: style.name }) }),
-    },
-  })
+function CreatorCard({ creator, videos, onOpen }) {
+  const cover = videos.map(video => video.clip?.video?.poster).find(Boolean) || ''
+  const analyzed = videos.filter(video => video.analysis?.status === 'done').length
+  const open = (event) => {
+    if (event?.key && event.key !== 'Enter' && event.key !== ' ') return
+    event?.preventDefault?.()
+    onOpen()
+  }
+  return (
+    <article className="md-slib-creator" role="button" tabIndex={0} onClick={open} onKeyDown={open} aria-label={t('查看 {name} 的视频', { name: creator.name })}>
+      <div className="md-slib-creator-cover">
+        {cover ? <img src={mediaSrc(cover)} alt="" loading="lazy" /> : <span className={`md-slib-cover-initial tone-${hash(creator.id) % 6}`} aria-hidden="true">{(creator.name || '?').slice(0, 1)}</span>}
+        <span className="md-slib-cover-badge">{t('{n} 条视频', { n: videos.length })}</span>
+      </div>
+      <div className="md-slib-creator-body">
+        <div className="md-slib-creator-row">
+          <CreatorAvatar creator={creator} />
+          <span className="md-slib-creator-copy">
+            <strong>{creator.name}</strong>
+            <small>{platformLabel(creator.platform)}{creator.handle ? ` · ${creator.handle}` : ''}</small>
+          </span>
+          <span className="md-slib-creator-arrow" aria-hidden="true"><Icon name="chevR" size={15} /></span>
+        </div>
+        {creator.note ? <p className="md-slib-creator-note">{creator.note}</p> : null}
+        <div className="md-slib-creator-foot">
+          <span>{analyzed ? t('已拆解 {n} 条', { n: analyzed }) : t('还没有拆解')}</span>
+          {videos.some(isBusyVideo) ? <span className="md-slib-live-dot">{t('后台处理中')}</span> : null}
+        </div>
+      </div>
+    </article>
+  )
 }
 
-function StyleCard({ style, active }) {
+function VideoCard({ video, onOpen }) {
+  const status = videoStatus(video)
+  const hit = firstViral(video)
+  const duration = videoDuration(video)
+  const cover = video.clip?.video?.poster || ''
+  const open = (event) => {
+    if (event?.key && event.key !== 'Enter' && event.key !== ' ') return
+    event?.preventDefault?.()
+    onOpen()
+  }
   return (
-    <article className={`md-style ${active ? 'is-active' : ''}`}>
-      <header>
-        <span className={`md-style-icon tone-${hash(style.id) % 6}`} aria-hidden="true">{styleIcon(style)}</span>
-        <div>
-          <strong>{style.name}</strong>
-          <small>{active ? t('正在使用') : style.preset ? t(style.category) : style.source ?? t('手动')}</small>
-        </div>
-        <span className="md-grow" />
-        <IconButton icon="edit" label={t('编辑「{name}」', { name: style.name })} onClick={() => editStyle(style)} />
-      </header>
-      {style.summary ? <p className="md-style-summary">{style.summary}</p> : null}
-      {style.samples?.[0] ? <blockquote>{style.samples[0]}</blockquote> : null}
-      <footer>
-        <button type="button" className={`md-pill is-small ${active ? '' : 'is-primary'}`} onClick={() => dispatchOps([{ op: 'set_style', id: active ? null : style.id }], { label: t('切换风格'), silent: true })}>{active ? t('不用了') : t('用这个写')}</button>
-      </footer>
+    <article className={`md-slib-video-card ${status.key === 'done' ? 'is-done' : ''}`} role="button" tabIndex={0} onClick={open} onKeyDown={open} aria-label={t('查看视频拆解：{title}', { title: video.title || t('未命名视频') })}>
+      <div className="md-slib-video-cover">
+        {cover ? <img src={mediaSrc(cover)} alt="" loading="lazy" /> : <span className={`md-slib-cover-initial tone-${hash(video.id) % 6}`} aria-hidden="true"><Icon name="film" size={30} /></span>}
+        <span className="md-slib-video-play" aria-hidden="true"><Icon name="play" size={12} fill /></span>
+        {duration ? <span className="md-slib-video-duration">{mmss(duration)}</span> : null}
+      </div>
+      <div className="md-slib-video-body">
+        <span className={`md-slib-status is-${status.key}`}>{status.label}</span>
+        <strong>{video.title || t('未命名视频')}</strong>
+        <small>{platformLabel(video.platform)}</small>
+        {hit ? <p className="md-slib-video-hit"><b>{t('爆点')}</b> {mmss(hit.start)} · {hit.label}</p> : null}
+      </div>
     </article>
+  )
+}
+
+function TimeChip({ start, end, onSeek }) {
+  return (
+    <button type="button" className="md-slib-time" onClick={() => onSeek(start)} title={t('跳到视频的这一段')}>
+      {mmss(start)}{end && end > start ? `–${mmss(end)}` : ''}
+    </button>
+  )
+}
+
+function AnalysisPanel({ video, onSeek }) {
+  const analysis = video.analysis
+  const clip = video.clip
+  const fetching = clip?.status === 'running' || clip?.status === 'queued'
+  if (fetching) {
+    return (
+      <div className="md-slib-analysis-state">
+        <span className="md-slib-kicker"><span className="md-slib-pulse" aria-hidden="true" />{t('正在抓取原视频')}</span>
+        <b>{t('先把视频抓下来')}</b>
+        <p>{t('抓取完成后就能用 REA Video 看镜头、字幕、包装和声音。')}</p>
+        <div className="md-slib-skeleton"><i /><i /><i /><i /></div>
+      </div>
+    )
+  }
+  if (clip?.status === 'error') {
+    return (
+      <div className="md-slib-analysis-state">
+        <b>{t('原视频没抓下来')}</b>
+        <p>{clip.error || t('复制原链接，确认这条内容公开可见后再试。')}</p>
+        <button type="button" className="md-btn is-small" onClick={() => retryCreatorVideoClip(video.id)}><Icon name="refresh" size={13} />{t('重新抓取')}</button>
+      </div>
+    )
+  }
+  if (!clip?.video?.src) {
+    return (
+      <div className="md-slib-analysis-state">
+        <b>{t('这条链接里没有可用的视频')}</b>
+        <p>{t('REA Video 需要视频文件。可以换一条有视频的 Post，或者到原链接确认内容是不是视频。')}</p>
+      </div>
+    )
+  }
+  if (analysis?.status === 'running') {
+    return (
+      <div className="md-slib-analysis-state">
+        <span className="md-slib-kicker"><span className="md-slib-pulse" aria-hidden="true" />{t('REA Video 正在进行逆向拆解')}</span>
+        <b>{t('先看镜头和声音，再归纳内容策略')}</b>
+        <p>{t('这一步可能要几分钟。可以先关掉窗口，完成后回来再看。')}</p>
+        <div className="md-slib-skeleton"><i /><i /><i /><i /><i /><i /></div>
+      </div>
+    )
+  }
+  if (analysis?.status === 'error') {
+    return (
+      <div className="md-slib-analysis-state">
+        <b>{t('这次拆解没完成')}</b>
+        <p>{analysis.error || t('可以重新拆解一次；如果一直失败，先在终端确认 rea-video 能正常运行。')}</p>
+        <button type="button" className="md-btn is-primary is-small" onClick={() => analyzeCreatorVideo(video.id, { force: true })}><Icon name="refresh" size={13} />{t('重新拆解')}</button>
+      </div>
+    )
+  }
+  if (analysis?.status !== 'done' || !analysis.insights) {
+    return (
+      <div className="md-slib-analysis-cta">
+        <span className="md-slib-cta-icon" aria-hidden="true"><Icon name="spark" size={22} /></span>
+        <b>{t('用 REA Video 拆解这条视频')}</b>
+        <p>{t('先看镜头、字幕、包装和声音，再归纳出：')}</p>
+        <ul>
+          <li>{t('哪一段最能抓人、为什么爆')}</li>
+          <li>{t('哪一段会引起共鸣')}</li>
+          <li>{t('整条视频的结构')}</li>
+          <li>{t('博主的表达方式')}</li>
+        </ul>
+        <button type="button" className="md-btn is-primary" onClick={() => analyzeCreatorVideo(video.id)}><Icon name="bolt" size={14} />{t('拆解这条视频')}</button>
+        <small>{t('只依据 REA Video 的镜头、字幕、包装和声音，不会编造播放数据。')}</small>
+      </div>
+    )
+  }
+  const { insights, rea, insightSource, model, modelError, engineVersion } = analysis
+  const vlm = rea?.summary?.vlm
+  const vlmText = !vlm || vlm === 'off' || vlm === 'not_configured'
+    ? t('画面识别未开启')
+    : vlm === 'ok' ? t('画面识别已开启')
+      : vlm === 'partial' ? t('画面识别部分开启')
+        : vlm === 'failed' ? t('画面识别未生效')
+          : vlm
+  return (
+    <div className="md-slib-analysis">
+      <section className="md-slib-summary">
+        <span className="md-slib-kicker">{t('一句话拆解')}</span>
+        <p>{insights.summary || t('这条视频的结构已经拆出，一句话概括还没生成。')}</p>
+      </section>
+
+      <section className="md-slib-section">
+        <header className="md-slib-section-head">
+          <h3>{t('哪一段爆')}</h3>
+          <small>{insights.viral?.length ? t('点时间跳到原视频') : ''}</small>
+        </header>
+        {insights.viral?.length ? insights.viral.map((item, index) => (
+          <article key={`${item.start}-${index}`} className="md-slib-burst">
+            <header>
+              <TimeChip start={item.start} end={item.end} onSeek={onSeek} />
+              <span className="md-slib-burst-label">{item.label}</span>
+            </header>
+            {item.quote ? <blockquote>{item.quote}</blockquote> : null}
+            <div className="md-slib-why">
+              <b>{t('为什么爆')}</b>
+              <p>{item.why || t('待确认：REA 材料里还没有足够信息说明这里为什么有效。')}</p>
+            </div>
+            {item.evidence ? <small className="md-slib-evidence">{t('依据：{text}', { text: item.evidence })}</small> : null}
+          </article>
+        )) : <p className="md-slib-empty-line">{t('还没有识别到明确的爆点段。')}</p>}
+      </section>
+
+      <section className="md-slib-section">
+        <header className="md-slib-section-head">
+          <h3>{t('哪一段引起共鸣')}</h3>
+          <small>{insights.resonance?.length ? t('哪句话会让观众觉得说的是自己') : ''}</small>
+        </header>
+        {insights.resonance?.length ? insights.resonance.map((item, index) => (
+          <article key={`${item.start}-${index}`} className="md-slib-resonance">
+            <header>
+              <TimeChip start={item.start} end={item.end} onSeek={onSeek} />
+              <span className="md-slib-resonance-label">{item.label}</span>
+            </header>
+            {item.quote ? <blockquote>{item.quote}</blockquote> : null}
+            {item.why ? <p>{item.why}</p> : null}
+          </article>
+        )) : <p className="md-slib-empty-line">{t('没有从这条视频里识别到明确的共鸣段。')}</p>}
+      </section>
+
+      <section className="md-slib-section">
+        <header className="md-slib-section-head">
+          <h3>{t('视频结构')}</h3>
+          <small>{t('按原片时间顺序')}</small>
+        </header>
+        {insights.structure?.length ? (
+          <>
+            <div className="md-slib-timeline" aria-hidden="true">
+              {insights.structure.map((item, index) => (
+                <button
+                  type="button" tabIndex={-1} key={`${item.start}-${index}`}
+                  style={{ flexGrow: Math.max(0.3, item.end - item.start), opacity: 0.45 + (index % 3) * 0.2 }}
+                  onClick={() => onSeek(item.start)} title={`${mmss(item.start)} · ${item.label}`}
+                />
+              ))}
+            </div>
+            <ol className="md-slib-structure-list">
+              {insights.structure.map((item, index) => (
+                <li key={`${item.start}-${index}`}>
+                  <TimeChip start={item.start} end={item.end} onSeek={onSeek} />
+                  <div>
+                    <b>{item.label}</b>
+                    <p>{item.description}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
+        ) : <p className="md-slib-empty-line">{t('还没有拆出明确的段落结构。')}</p>}
+      </section>
+
+      <section className="md-slib-section">
+        <header className="md-slib-section-head">
+          <h3>{t('表达方式')}</h3>
+          <small>{t('语气、句式、节奏与包装')}</small>
+        </header>
+        {insights.expression?.length ? (
+          <div className="md-slib-expression">
+            {insights.expression.map((item, index) => (
+              <article key={`${item.aspect}-${index}`}>
+                <span>{item.aspect}</span>
+                <p>{item.detail}</p>
+              </article>
+            ))}
+          </div>
+        ) : <p className="md-slib-empty-line">{t('还没有拆出表达方式。')}</p>}
+      </section>
+
+      <div className="md-slib-analysis-foot">
+        <span>{insightSource === 'model' ? t('AI 归纳：{model}', { model: model || '—' }) : t('AI 归纳未完成，以下由 REA 结构自动提取')}</span>
+        {modelError && insightSource !== 'model' ? <span title={modelError}>{t('模型调用失败')}</span> : null}
+        <span>{engineVersion ? `REA Video ${engineVersion}` : 'REA Video'}</span>
+        <span>{vlmText}</span>
+      </div>
+
+      <details className="md-slib-rea-raw">
+        <summary>{t('REA Video 的原始判断')}</summary>
+        {rea?.summary?.verdict ? <p>{rea.summary.verdict}</p> : null}
+        {rea?.story?.hook ? <p><b>{t('开头怎么抓人')}</b>{rea.story.hook}</p> : null}
+        {rea?.story?.highlights?.length ? (
+          <>
+            <b>{t('核心看点')}</b>
+            <ul>{rea.story.highlights.map((row, index) => <li key={index}>{row}</li>)}</ul>
+          </>
+        ) : null}
+      </details>
+    </div>
+  )
+}
+
+function VideoDialog({ video, creator, onClose }) {
+  useLang()
+  const modalOpen = useDesk(s => Boolean(s.dialog))
+  const videoRef = React.useRef(null)
+  const analysis = video.analysis
+  const clip = video.clip
+  const fetching = clip?.status === 'running' || clip?.status === 'queued'
+  const analyzing = analysis?.status === 'running'
+  const canAnalyze = Boolean(clip?.video?.src) && !fetching && !analyzing
+  const seek = (seconds) => {
+    const el = videoRef.current
+    if (!el) return
+    el.currentTime = Math.max(0, Number(seconds) || 0)
+    el.play().catch(() => {})
+  }
+  const duration = videoDuration(video)
+  return (
+    <Dialog title={t('视频拆解')} onClose={() => { if (!modalOpen) onClose() }} width="min(1120px, 100%)">
+      <div className="md-slib-video-dialog">
+        <div className="md-slib-video-left">
+          <div className="md-slib-player">
+            {clip?.video?.src ? (
+              <video ref={videoRef} src={mediaSrc(clip.video.src)} poster={clip.video.poster ? mediaSrc(clip.video.poster) : undefined} controls playsInline preload="metadata" />
+            ) : (
+              <div className="md-slib-player-empty">
+                {fetching ? <span className="md-shimmer">{t('正在抓取原视频…')}</span> : <span>{t('没有可播放的视频')}</span>}
+              </div>
+            )}
+          </div>
+          <h2 className="md-slib-dialog-title">{video.title || t('未命名视频')}</h2>
+          <div className="md-slib-dialog-meta">
+            {creator ? <span>{creator.name}</span> : null}
+            <span>{platformLabel(video.platform)}</span>
+            {duration ? <span>{mmss(duration)}</span> : null}
+            {video.url ? <a className="md-slib-outlink" href={video.url} target="_blank" rel="noreferrer">{t('打开原链接')}<Icon name="upRight" size={12} /></a> : null}
+          </div>
+          <div className="md-slib-dialog-actions">
+            {clip?.status === 'error' ? (
+              <button type="button" className="md-btn is-primary is-small" onClick={() => retryCreatorVideoClip(video.id)}><Icon name="refresh" size={13} />{t('重新抓取')}</button>
+            ) : (
+              <button type="button" className="md-btn is-primary is-small" disabled={!canAnalyze} onClick={() => analyzeCreatorVideo(video.id, { force: Boolean(analysis?.status === 'done') })}>
+                <Icon name={analysis?.status === 'done' ? 'refresh' : 'bolt'} size={13} />
+                {fetching ? t('原视频抓取中…') : analyzing ? t('拆解中…') : analysis?.status === 'done' ? t('重新拆解') : t('拆解这条视频')}
+              </button>
+            )}
+            {analysis?.status === 'done' ? (
+              <button type="button" className="md-btn is-small" onClick={() => openCreatorVideoReport(video.id)}><Icon name="upRight" size={13} />{t('打开完整报告')}</button>
+            ) : null}
+            <span className="md-grow" />
+            <IconButton icon="trash" label={t('删除这条视频')} onClick={() => confirmDeleteVideo(video)} />
+          </div>
+        </div>
+        <div className="md-slib-video-right">
+          <AnalysisPanel video={video} onSeek={seek} />
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+function CreatorDetail({ creator, videos, onBack, onAddVideo, onOpenVideo }) {
+  useLang()
+  const analyzed = videos.filter(video => video.analysis?.status === 'done').length
+  return (
+    <>
+      <button type="button" className="md-back md-slib-back" onClick={onBack}><Icon name="chevL" size={13} />{t('返回风格库')}</button>
+      <section className="md-tile md-slib-profile">
+        <CreatorAvatar creator={creator} large />
+        <div className="md-slib-profile-copy">
+          <span className="md-slib-kicker">{platformLabel(creator.platform)}{creator.handle ? ` · ${creator.handle}` : ''}</span>
+          <h1>{creator.name}</h1>
+          {creator.note ? <p>{creator.note}</p> : null}
+          <div className="md-slib-profile-stats">
+            <span><b>{videos.length}</b> {t('条视频')}</span>
+            <span><b>{analyzed}</b> {t('条已拆解')}</span>
+          </div>
+        </div>
+        <div className="md-slib-profile-actions">
+          {creator.url ? <a className="md-btn is-small md-slib-link-btn" href={creator.url} target="_blank" rel="noreferrer"><Icon name="upRight" size={13} />{t('打开主页')}</a> : null}
+          <button type="button" className="md-btn is-primary is-small" onClick={onAddVideo}><Icon name="plus" size={13} />{t('添加视频')}</button>
+          <IconButton icon="edit" label={t('编辑博主')} onClick={() => editCreator(creator)} />
+          <IconButton icon="trash" label={t('删除博主')} onClick={() => confirmDeleteCreator(creator, videos.length)} />
+        </div>
+      </section>
+      <section className="md-slib-videos" aria-label={t('博主的视频')}>
+        <header className="md-slib-videos-head">
+          <h2>{t('视频')}</h2>
+          <span>{t('点开看 REA Video 拆解')}</span>
+          <span className="md-grow" />
+          <button type="button" className="md-pill is-small" onClick={onAddVideo}><Icon name="plus" size={12} />{t('挂一条视频')}</button>
+        </header>
+        {videos.length ? (
+          <div className="md-slib-video-grid">{videos.map(video => <VideoCard key={video.id} video={video} onOpen={() => onOpenVideo(video.id)} />)}</div>
+        ) : (
+          <div className="md-slib-empty">
+            <span className="md-slib-empty-icon" aria-hidden="true"><Icon name="film" size={24} /></span>
+            <b>{t('这个博主还没有视频')}</b>
+            <p>{t('把想学的 Post 或视频链接挂进来，再一条一条拆开看。')}</p>
+            <button type="button" className="md-btn is-primary is-small" onClick={onAddVideo}><Icon name="plus" size={13} />{t('添加第一条视频')}</button>
+          </div>
+        )}
+      </section>
+    </>
   )
 }
 
 export function StyleView() {
   useLang()
-  const styles = useDesk(s => s.state.styles ?? [])
-  const activeId = useDesk(s => s.state.activeStyleId)
-  const skills = useDesk(s => s.state.skills)
-  const [adding, setAdding] = React.useState(null)
-  const [connecting, setConnecting] = React.useState(false)
-  const [category, setCategory] = React.useState('全部')
-  const active = styles.find(row => row.id === activeId)
-  const mine = styles.filter(row => !row.preset)
-  const presets = styles.filter(row => row.preset)
-  const categories = STYLE_CATEGORIES.filter(name => presets.some(row => row.category === name))
-  const shown = category === '全部' ? categories : categories.filter(name => name === category)
-  const proposed = skills.filter(s => s.status === 'proposed')
-  const rules = skills.filter(s => s.status !== 'proposed')
-  const rule = skill => (
-    <li key={skill.id} className="md-rule">
-      <div>
-        <strong>{skill.name}</strong>
-        <p>{skill.rule}</p>
-      </div>
-      {skill.status === 'proposed'
-        ? <button type="button" className="md-pill is-small is-primary" onClick={() => dispatchOps([{ op: 'update_skill', id: skill.id, status: 'active' }], { label: t('启用规则「{name}」', { name: skill.name }), silent: true })}>{t('启用')}</button>
-        : <button type="button" className="md-pill is-small" onClick={() => dispatchOps([{ op: 'update_skill', id: skill.id, status: 'proposed' }], { label: t('停用规则「{name}」', { name: skill.name }), silent: true })}>{t('停用')}</button>}
-      <IconButton icon="trash" label={t('删除规则「{name}」', { name: skill.name })} onClick={() => dispatchOps([{ op: 'delete_skill', id: skill.id }], { label: t('删除规则「{name}」', { name: skill.name }) })} />
-    </li>
-  )
+  const creators = useDesk(s => s.state.creators ?? [])
+  const videos = useDesk(s => s.state.creatorVideos ?? [])
+  const reaAvailable = useDesk(s => s.reaAvailable)
+  const [creatorId, setCreatorId] = React.useState(null)
+  const [videoId, setVideoId] = React.useState(null)
+  const [collect, setCollect] = React.useState(null)
+  const [query, setQuery] = React.useState('')
+  useLiveVideos(videos)
+  const activeCreator = creators.find(row => row.id === creatorId) ?? null
+  const activeVideo = videos.find(row => row.id === videoId) ?? null
+  const activeCreatorVideos = activeCreator
+    ? videos.filter(video => video.creatorId === activeCreator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    : []
+  const analyzedCount = videos.filter(video => video.analysis?.status === 'done').length
+  const q = query.trim().toLowerCase()
+  const shownCreators = q
+    ? creators.filter(creator => [creator.name, creator.handle, platformLabel(creator.platform), creator.note].some(value => String(value ?? '').toLowerCase().includes(q)))
+    : creators
   return (
-    <div className="md-board-page">
-      <div className="md-style-page">
-        <section className="md-tile md-i-hero md-style-hero">
-          <div className="md-hero-copy">
-            <h1 className="md-i-line">
-              {active ? <>{t('现在按')} <span className="md-inline-emoji" aria-hidden="true">{styleIcon(active)}</span> <b>{active.name}</b> {t('的风格写。')}</> : <>{t('选一种预设直接开写，')}<br />{t('或者抓自己的账号，提炼你的风格。')}</>}
-            </h1>
-            <div className="md-hero-actions">
-              <button type="button" className="md-pill is-primary" onClick={() => setConnecting(true)}><Icon name="user" size={14} />{t('抓我的账号')}</button>
-              <button type="button" className="md-pill" onClick={() => setAdding('text')}><Icon name="pen" size={14} />{t('贴内容')}</button>
-              <button type="button" className="md-pill" onClick={() => setAdding('url')}><Icon name="link" size={14} />{t('贴链接')}</button>
+    <div className="md-board-page md-slib-page">
+      {!activeCreator ? (
+        <>
+          <section className="md-tile md-i-hero md-style-hero md-slib-hero">
+            <div className="md-hero-copy">
+              <h1 className="md-i-line">{t('收藏博主，')}<br />{t('拆解他们怎么拍出爆款。')}</h1>
+              <p className="md-slib-lead">{t('喜欢一个博主，把他的主页存下来；想看哪条，就把视频挂到他下面，再用 REA Video 拆开。')}</p>
+              <div className="md-hero-actions">
+                <button type="button" className="md-pill is-primary" onClick={() => setCollect({ tab: 'creator' })}><Icon name="plus" size={14} />{t('收藏博主')}</button>
+                <button type="button" className="md-pill" onClick={() => setCollect({ tab: 'post' })}><Icon name="film" size={14} />{t('添加视频')}</button>
+              </div>
+              <div className="md-slib-hero-stats">
+                <span><b>{creators.length}</b> {t('位博主')}</span>
+                <span><b>{videos.length}</b> {t('条视频')}</span>
+                <span><b>{analyzedCount}</b> {t('条已拆解')}</span>
+              </div>
             </div>
-          </div>
-        </section>
-
-        {mine.length ? (
-          <section className="md-style-section" aria-label={t('我的风格')}>
-            <h2><span aria-hidden="true">✍️</span>{t('我的风格')}</h2>
-            <div className="md-style-grid">{mine.map(style => <StyleCard key={style.id} style={style} active={style.id === activeId} />)}</div>
           </section>
-        ) : null}
-
-        <div className="md-style-filter" role="tablist" aria-label={t('博主类型')}>
-          {['全部', ...categories].map(name => <button type="button" key={name} role="tab" aria-selected={category === name} className={category === name ? 'is-on' : ''} onClick={() => setCategory(name)}>{t(name)}</button>)}
-        </div>
-
-        {shown.map(name => (
-          <section key={name} className="md-style-section" aria-label={t(name)}>
-            <h2>{t(name)}</h2>
-            <div className="md-style-grid">{presets.filter(row => row.category === name).map(style => <StyleCard key={style.id} style={style} active={style.id === activeId} />)}</div>
-          </section>
-        ))}
-
-        <section className="md-tile md-rules">
-          <header className="md-tile-head">
-            <h2>{t('写作规则')}</h2>
-            <span className="md-tile-meta">{t('每种风格都会遵守')}</span>
-            <span className="md-grow" />
-            <button type="button" className="md-pill is-small" onClick={learnSkills}><Icon name="spark" size={13} />{t('从数据中学习')}</button>
-            <button type="button" className="md-pill is-small" onClick={exportSkills}><Icon name="bolt" size={13} />{t('导出为 Skill')}</button>
-          </header>
-          <ul>
-            {proposed.map(rule)}
-            {rules.map(rule)}
-            {!proposed.length && !rules.length ? <li className="md-muted md-rule-empty">{t('在对话里说「以后标题都不要超过 20 个字」，这里就会多一条。')}</li> : null}
-          </ul>
-        </section>
-      </div>
-      {adding ? <AddStyleDialog initialTab={adding} onClose={() => setAdding(null)} onConnect={() => { setAdding(null); setConnecting(true) }} /> : null}
-      {connecting ? <ConnectDialog onClose={() => setConnecting(false)} /> : null}
+          {reaAvailable === false ? (
+            <div className="md-slib-warning"><Icon name="bolt" size={14} />{t('还没找到 rea-video 命令。可以先收藏博主和视频；装好 REA Video CLI 后就能拆解。')}</div>
+          ) : null}
+          {creators.length ? (
+            <div className="md-slib-toolbar">
+              <div>
+                <h2>{t('收藏的博主')}</h2>
+                <span>{t('共 {n} 位', { n: creators.length })}</span>
+              </div>
+              <label className="md-slib-search">
+                <Icon name="search" size={14} />
+                <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('搜博主、账号或备注')} aria-label={t('搜博主、账号或备注')} />
+              </label>
+            </div>
+          ) : null}
+          {creators.length ? (
+            shownCreators.length ? (
+              <div className="md-slib-creator-grid">
+                {shownCreators.map(creator => (
+                  <CreatorCard key={creator.id} creator={creator} videos={videos.filter(video => video.creatorId === creator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))} onOpen={() => setCreatorId(creator.id)} />
+                ))}
+              </div>
+            ) : (
+              <div className="md-slib-empty">
+                <b>{t('没有匹配的博主')}</b>
+                <p>{t('换一个关键词，或者把想收藏的博主主页贴进来。')}</p>
+              </div>
+            )
+          ) : (
+            <div className="md-slib-empty md-slib-empty-large">
+              <span className="md-slib-empty-icon" aria-hidden="true"><Icon name="user" size={26} /></span>
+              <b>{t('还没有收藏博主')}</b>
+              <p>{t('把喜欢的博主主页存进来，再把想学的 Post 挂到他下面。灵感库继续用来收帖子和观点。')}</p>
+              <div className="md-slib-empty-actions">
+                <button type="button" className="md-btn is-primary is-small" onClick={() => setCollect({ tab: 'creator' })}><Icon name="plus" size={13} />{t('收藏第一位博主')}</button>
+                <button type="button" className="md-btn is-small" onClick={() => setCollect({ tab: 'post' })}><Icon name="film" size={13} />{t('先贴一条 Post')}</button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <CreatorDetail
+          creator={activeCreator}
+          videos={activeCreatorVideos}
+          onBack={() => { setCreatorId(null); setVideoId(null) }}
+          onAddVideo={() => setCollect({ tab: 'post', creatorId: activeCreator.id })}
+          onOpenVideo={setVideoId}
+        />
+      )}
+      {collect ? <CollectDialog initialTab={collect.tab} initialCreatorId={collect.creatorId ?? null} onClose={() => setCollect(null)} /> : null}
+      {activeVideo ? <VideoDialog video={activeVideo} creator={creators.find(row => row.id === activeVideo.creatorId) ?? null} onClose={() => setVideoId(null)} /> : null}
     </div>
   )
 }

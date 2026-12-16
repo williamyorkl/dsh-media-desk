@@ -44,6 +44,8 @@ import { extractReviewFrames } from './review-frames.js'
 import { captionSpecPending } from './caption-spec.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
+import { creatorInsightPrompts, extractReaBreakdown, normalizeCreatorInsights, parseLink, platformLabel as creatorPlatformLabel, sameCreator } from './creator.js'
+import { reaBinary, runReaDecompose } from './rea.js'
 import { dshHome, Store } from './store.js'
 import {
   findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
@@ -2303,6 +2305,383 @@ function voiceStatusView(desk, settings) {
   return { ...voiceStatus(settings), backend: 'local', voice: conf.qwen.voice, model: conf.qwen.model, running: Boolean(desk.voice?.running), jobs }
 }
 
+// ---------------------------------------------------------------------------
+// 风格库：博主 → 视频 → REA Video 拆解
+// ---------------------------------------------------------------------------
+
+function creatorNameOf(parsed, typed = '') {
+  const given = typeof typed === 'string' ? typed.trim().slice(0, 80) : ''
+  if (given) return given
+  if (parsed?.handle) return parsed.handle
+  try {
+    return new URL(parsed.url).hostname.replace(/^www\./, '')
+  } catch {
+    return creatorPlatformLabel(parsed?.platform)
+  }
+}
+
+async function addCreatorRoute(store, body) {
+  const raw = typeof body.url === 'string' ? body.url.trim() : ''
+  const typedName = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : ''
+  let parsed = null
+  let name = typedName
+  if (raw) {
+    parsed = parseLink(raw)
+    if (!parsed) throw Object.assign(new Error(tr('这个链接打不开，请检查一下')), { status: 400 })
+    if (parsed.kind === 'post' || parsed.kind === 'short') {
+      throw Object.assign(new Error(tr('这是单条 Post 链接，请到「单条 Post」里收藏，并选择博主')), { status: 400 })
+    }
+    name = creatorNameOf(parsed, typedName)
+  } else {
+    if (!typedName) throw Object.assign(new Error(tr('请贴一个博主主页链接，或者填博主名字')), { status: 400 })
+    const known = ['xiaohongshu', 'douyin', 'bilibili', 'youtube', 'tiktok', 'instagram', 'x', 'wechat', 'channels', 'web']
+    parsed = { url: '', platform: known.includes(body.platform) ? body.platform : 'web', kind: 'profile', handle: '' }
+  }
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 600) : undefined
+  const now = new Date().toISOString()
+  let result = null
+  const state = await store.mutate(tr('收藏博主「{name}」', { name }), (draft) => {
+    draft.creators ??= []
+    draft.creatorVideos ??= []
+    const existing = draft.creators.find(row => sameCreator(row, parsed)
+      || (!parsed.url && !row.url && row.platform === parsed.platform && String(row.name).toLowerCase() === name.toLowerCase()))
+    if (existing) {
+      if (typedName) existing.name = typedName
+      if (note !== undefined) existing.note = note
+      if (!existing.url && parsed.url) existing.url = parsed.url
+      if (parsed.handle && !existing.handle) existing.handle = parsed.handle
+      if (parsed.url && existing.platform === 'web') existing.platform = parsed.platform
+      existing.updatedAt = now
+      result = { creatorId: existing.id, name: existing.name, existing: true }
+      return draft
+    }
+    const creator = {
+      id: newId('cr'), name, platform: parsed.platform, handle: parsed.handle || '',
+      url: parsed.url, avatar: '', note: note ?? '', createdAt: now, updatedAt: now,
+    }
+    draft.creators.unshift(creator)
+    result = { creatorId: creator.id, name: creator.name, existing: false }
+    return draft
+  })
+  return { ...result, state }
+}
+
+async function updateCreatorRoute(store, body) {
+  const id = String(body.id || '')
+  const state = await store.read()
+  const current = (state.creators ?? []).find(row => row.id === id)
+  if (!current) throw Object.assign(new Error(tr('找不到这个博主')), { status: 404 })
+  let nextUrl = current.url
+  let nextPlatform = current.platform
+  let nextHandle = current.handle
+  if (typeof body.url === 'string' && body.url.trim() && body.url.trim() !== current.url) {
+    const parsed = parseLink(body.url)
+    if (!parsed) throw Object.assign(new Error(tr('这个链接打不开，请检查一下')), { status: 400 })
+    if (parsed.kind === 'post' || parsed.kind === 'short') {
+      throw Object.assign(new Error(tr('博主主页只能填主页链接；单条 Post 请挂在视频下')), { status: 400 })
+    }
+    nextUrl = parsed.url
+    nextPlatform = parsed.platform
+    nextHandle = parsed.handle || ''
+  }
+  let nextName
+  if (typeof body.name === 'string') {
+    nextName = body.name.trim().slice(0, 80)
+    if (!nextName) throw Object.assign(new Error(tr('博主需要一个名字')), { status: 400 })
+  }
+  const nextNote = typeof body.note === 'string' ? body.note.trim().slice(0, 600) : current.note
+  const nextAvatar = typeof body.avatar === 'string' ? body.avatar.trim().slice(0, 2000) : current.avatar
+  const now = new Date().toISOString()
+  const updated = await store.mutate(tr('更新博主「{name}」', { name: current.name }), (draft) => {
+    const creator = (draft.creators ?? []).find(row => row.id === id)
+    if (creator) Object.assign(creator, {
+      ...(nextName !== undefined ? { name: nextName } : {}),
+      url: nextUrl, platform: nextPlatform, handle: nextHandle, note: nextNote, avatar: nextAvatar, updatedAt: now,
+    })
+    return draft
+  })
+  return { creatorId: id, state: updated }
+}
+
+async function deleteCreatorRoute(store, body) {
+  const id = String(body.id || '')
+  const state = await store.read()
+  const creator = (state.creators ?? []).find(row => row.id === id)
+  if (!creator) throw Object.assign(new Error(tr('找不到这个博主')), { status: 404 })
+  const next = await store.mutate(tr('删除博主「{name}」', { name: creator.name }), (draft) => {
+    draft.creators = (draft.creators ?? []).filter(row => row.id !== id)
+    draft.creatorVideos = (draft.creatorVideos ?? []).filter(row => row.creatorId !== id)
+    return draft
+  })
+  return { creatorId: id, state: next }
+}
+
+async function addCreatorVideoRoute(store, desk, body) {
+  const creatorId = String(body.creatorId || '')
+  const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
+  if (!rawUrl) throw Object.assign(new Error(tr('请贴一条视频或 Post 链接')), { status: 400 })
+  const state = await store.read()
+  const creator = (state.creators ?? []).find(row => row.id === creatorId)
+  if (!creator) throw Object.assign(new Error(tr('先选一个博主')), { status: 400 })
+  const parsed = parseLink(rawUrl)
+  if (!parsed) throw Object.assign(new Error(tr('这个链接打不开，请检查一下')), { status: 400 })
+  if (parsed.kind === 'profile') {
+    throw Object.assign(new Error(tr('这是博主主页链接，请贴单条视频或 Post 的链接')), { status: 400 })
+  }
+  const duplicate = (state.creatorVideos ?? []).find(row => row.url === parsed.url)
+  if (duplicate) {
+    const other = (state.creators ?? []).find(row => row.id === duplicate.creatorId)
+    throw Object.assign(new Error(tr('这条视频已经挂在「{name}」下了', { name: other?.name ?? tr('另一位博主') })), { status: 409 })
+  }
+  const now = new Date().toISOString()
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 200) : ''
+  const video = {
+    id: newId('cv'), creatorId, title, url: parsed.url, platform: parsed.platform,
+    clip: { status: 'queued', platform: parsed.platform, sourceUrl: parsed.url },
+    analysis: null, createdAt: now, updatedAt: now,
+  }
+  const next = await store.mutate(tr('收藏视频《{title}》', { title: title || creator.name }), (draft) => {
+    draft.creatorVideos ??= []
+    draft.creatorVideos.unshift(video)
+    const owner = (draft.creators ?? []).find(row => row.id === creatorId)
+    if (owner) owner.updatedAt = now
+    return draft
+  })
+  // 先让视频条目出现在库里，再在后台抓原视频；失败只影响这条，不影响收藏动作。
+  startCreatorClip(store, desk, video.id).catch(() => {})
+  return { videoId: video.id, creatorId, creatorName: creator.name, state: next }
+}
+
+async function deleteCreatorVideoRoute(store, body) {
+  const id = String(body.id || '')
+  const state = await store.read()
+  const video = (state.creatorVideos ?? []).find(row => row.id === id)
+  if (!video) throw Object.assign(new Error(tr('找不到这条视频')), { status: 404 })
+  const next = await store.mutate(tr('删除视频《{title}》', { title: video.title || tr('未命名视频') }), (draft) => {
+    draft.creatorVideos = (draft.creatorVideos ?? []).filter(row => row.id !== id)
+    return draft
+  })
+  return { videoId: id, state: next }
+}
+
+/** 后台抓原视频。和灵感剪藏的区别：只要视频本体，不做 ASR/OCR；逐字稿由 REA Video 自己产出。 */
+async function startCreatorClip(store, desk, id) {
+  if (!id) throw Object.assign(new Error(tr('缺少视频')), { status: 400 })
+  if (desk.creatorClips.has(id)) return { started: false, running: true }
+  const state = await store.read()
+  const video = (state.creatorVideos ?? []).find(row => row.id === id)
+  if (!video) throw Object.assign(new Error(tr('找不到这条视频')), { status: 404 })
+  if (!/^https?:\/\//.test(String(video.url ?? ''))) throw Object.assign(new Error(tr('这条视频没有可用的链接')), { status: 400 })
+  desk.creatorClips.set(id, { startedAt: new Date().toISOString() })
+  const startedAt = new Date().toISOString()
+  await store.mutate(tr('抓取视频《{title}》', { title: video.title || tr('未命名视频') }), (draft) => {
+    const row = (draft.creatorVideos ?? []).find(entry => entry.id === id)
+    if (row) row.clip = { status: 'running', platform: row.platform, sourceUrl: row.url, startedAt }
+    return draft
+  }, { undoable: false })
+  ;(async () => {
+    const finish = async (patch, label) => store.mutate(label, (draft) => {
+      const row = (draft.creatorVideos ?? []).find(entry => entry.id === id)
+      if (!row) return draft
+      const now = new Date().toISOString()
+      row.clip = patch
+      if (patch.platform) row.platform = patch.platform
+      if (patch.title && !row.title) row.title = String(patch.title).slice(0, 200)
+      row.updatedAt = now
+      return draft
+    }, { undoable: false })
+    try {
+      const settings = await desk.settings.read()
+      const clip = await buildClip({
+        url: video.url, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: video.title,
+        purpose: 'footage',
+        onStage: partial => finish(partial, tr('抓取视频：原视频就绪')),
+      })
+      await finish(clip, tr('抓取视频完成'))
+    } catch (err) {
+      await finish({ status: 'error', platform: video.platform, sourceUrl: video.url, error: err.message, fetchedAt: new Date().toISOString() }, tr('抓取视频失败')).catch(() => {})
+    } finally {
+      desk.creatorClips.delete(id)
+    }
+  })()
+  return { started: true, running: true }
+}
+
+async function retryCreatorClipRoute(store, desk, body) {
+  const id = String(body.id || '')
+  const state = await store.read()
+  const video = (state.creatorVideos ?? []).find(row => row.id === id)
+  if (!video) throw Object.assign(new Error(tr('找不到这条视频')), { status: 404 })
+  if (desk.creatorClips.has(id)) return { started: false, running: true, state }
+  await startCreatorClip(store, desk, id)
+  return { started: true, state: await store.read() }
+}
+
+async function downloadCreatorVideo(store, clip, dir) {
+  const src = String(clip?.video?.src ?? '')
+  if (!src) throw Object.assign(new Error(tr('原视频还没抓下来，先等抓取完成')), { status: 400 })
+  if (src.startsWith('media-desk/files/')) {
+    const local = join(store.filesDir, src.slice('media-desk/files/'.length))
+    if (!existsSync(local)) throw Object.assign(new Error(tr('原视频文件不见了，重新抓取后再试')), { status: 400 })
+    return local
+  }
+  const res = await fetch(src, { signal: AbortSignal.timeout(180_000) })
+  if (!res.ok) throw Object.assign(new Error(tr('下载原视频失败（{status}）', { status: res.status })), { status: 502 })
+  const type = String(res.headers.get('content-type') || '').toLowerCase()
+  const ext = /webm/.test(type) ? '.webm' : /quicktime/.test(type) ? '.mov' : '.mp4'
+  const file = join(dir, `source${ext}`)
+  await writeFile(file, Buffer.from(await res.arrayBuffer()))
+  return file
+}
+
+async function startCreatorAnalysisRoute(ctx, store, desk, body) {
+  const id = String(body.id || '')
+  if (!id) throw Object.assign(new Error(tr('缺少视频')), { status: 400 })
+  if (desk.creatorJobs.has(id)) return { started: false, running: true, state: await store.read() }
+  const state = await store.read()
+  const video = (state.creatorVideos ?? []).find(row => row.id === id)
+  if (!video) throw Object.assign(new Error(tr('找不到这条视频')), { status: 404 })
+  if (video.analysis?.status === 'done' && !body.force) return { started: false, done: true, state }
+  if (video.clip?.status === 'running' || video.clip?.status === 'queued') {
+    throw Object.assign(new Error(tr('原视频还在抓取中，等它完成再拆解')), { status: 409 })
+  }
+  if (!video.clip?.video?.src) throw Object.assign(new Error(tr('这条链接里没有可用的视频')), { status: 400 })
+  if (!reaBinary()) throw Object.assign(new Error(tr('还没找到 rea-video 命令，先安装 REA Video Skill 的 CLI')), { status: 400 })
+  const lang = currentLang() === 'en' ? 'en' : 'zh'
+  const startedAt = new Date().toISOString()
+  desk.creatorJobs.set(id, { startedAt, lang })
+  const next = await store.mutate(tr('拆解视频《{title}》', { title: video.title || tr('未命名视频') }), (draft) => {
+    const row = (draft.creatorVideos ?? []).find(entry => entry.id === id)
+    if (row) {
+      row.analysis = { status: 'running', engine: 'rea-video', lang, startedAt, finishedAt: null, error: null }
+      row.updatedAt = startedAt
+    }
+    return draft
+  }, { undoable: false })
+  ;(async () => {
+    try {
+      await withLang(lang, () => runCreatorAnalysis(ctx, store, id, lang))
+    } catch (err) {
+      const at = new Date().toISOString()
+      await store.mutate(tr('REA 拆解失败'), (draft) => {
+        const row = (draft.creatorVideos ?? []).find(entry => entry.id === id)
+        if (row) row.analysis = { ...(row.analysis ?? {}), status: 'error', error: err.message, finishedAt: at }
+        return draft
+      }, { undoable: false }).catch(() => {})
+    } finally {
+      desk.creatorJobs.delete(id)
+    }
+  })()
+  return { started: true, state: next }
+}
+
+/** REA Video 负责事实拆解，模型只做用户要的「爆点 / 共鸣 / 结构 / 表达」归纳；模型不可用时用确定性保底。 */
+async function runCreatorAnalysis(ctx, store, id, lang) {
+  let dir = null
+  try {
+    const state = await store.read()
+    const video = (state.creatorVideos ?? []).find(row => row.id === id)
+    if (!video) return
+    const creator = (state.creators ?? []).find(row => row.id === video.creatorId) ?? null
+    dir = await mkdtemp(join(tmpdir(), 'desk-rea-'))
+    const videoFile = await downloadCreatorVideo(store, video.clip, dir)
+    const outDir = join(store.root, 'creators', id, `rea-${Date.now()}`)
+    await mkdir(outDir, { recursive: true })
+    await runReaDecompose({ videoFile, outDir, lang })
+    const raw = JSON.parse(await readFile(join(outDir, 'breakdown.json'), 'utf8'))
+    const rea = extractReaBreakdown(raw)
+    let insights = null
+    let insightSource = 'fallback'
+    let model = ''
+    let modelError = ''
+    try {
+      const { system, user } = creatorInsightPrompts(video, creator, rea)
+      const answer = await callModel(ctx, {
+        system, user, maxTokens: 3500, signal: AbortSignal.timeout(240_000),
+      })
+      insights = normalizeCreatorInsights(extractJson(answer.text), rea, { lang })
+      insightSource = 'model'
+      model = answer.model || ''
+    } catch (err) {
+      modelError = String(err?.message ?? err).slice(0, 400)
+      insights = normalizeCreatorInsights(null, rea, { lang })
+    }
+    const finishedAt = new Date().toISOString()
+    const reportPath = join(outDir, 'report.html')
+    await store.mutate(tr('REA 拆解完成'), (draft) => {
+      const row = (draft.creatorVideos ?? []).find(entry => entry.id === id)
+      if (!row) return draft
+      row.analysis = {
+        status: 'done', engine: 'rea-video', engineVersion: rea.toolVersion, lang,
+        startedAt: row.analysis?.startedAt ?? finishedAt, finishedAt,
+        outDir, reportPath: existsSync(reportPath) ? reportPath : '',
+        rea, insights, insightSource, model, modelError,
+        error: null,
+      }
+      row.updatedAt = finishedAt
+      return draft
+    }, { undoable: false })
+  } catch (err) {
+    const at = new Date().toISOString()
+    await store.mutate(tr('REA 拆解失败'), (draft) => {
+      const row = (draft.creatorVideos ?? []).find(entry => entry.id === id)
+      if (row) {
+        row.analysis = {
+          ...(row.analysis ?? {}), status: 'error', engine: 'rea-video', lang,
+          error: String(err?.message ?? err).slice(0, 1000), finishedAt: at,
+        }
+        row.updatedAt = at
+      }
+      return draft
+    }, { undoable: false })
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+async function creatorVideoView(store, desk, id) {
+  const state = await store.read()
+  const video = (state.creatorVideos ?? []).find(row => row.id === id)
+  if (!video) throw Object.assign(new Error(tr('找不到这条视频')), { status: 404 })
+  return { video, live: { clip: desk.creatorClips.has(id), analysis: desk.creatorJobs.has(id) } }
+}
+
+async function openCreatorReportRoute(store, body) {
+  const state = await store.read()
+  const video = (state.creatorVideos ?? []).find(row => row.id === String(body.id || ''))
+  const path = video?.analysis?.reportPath
+  if (!path || !existsSync(path)) throw Object.assign(new Error(tr('完整报告还没生成')), { status: 400 })
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open'
+  await new Promise((resolve, reject) => execFile(command, [path], (err) => {
+    if (err) reject(Object.assign(new Error(tr('打开完整报告失败：{error}', { error: err.message })), { status: 500 }))
+    else resolve()
+  }))
+  return { path }
+}
+
+/** 进程重启后内存里的后台任务没了：把还标着 running 的博主视频标成中断，避免界面一直转圈。 */
+async function healCreatorJobs(store, desk, current) {
+  const stale = (current?.creatorVideos ?? []).filter(video =>
+    (video.clip?.status === 'running' && !desk.creatorClips.has(video.id))
+    || (video.analysis?.status === 'running' && !desk.creatorJobs.has(video.id)))
+  if (!stale.length) return current
+  const ids = new Set(stale.map(row => row.id))
+  return store.mutate(tr('恢复中断的博主视频任务'), (draft) => {
+    const now = new Date().toISOString()
+    for (const video of draft.creatorVideos ?? []) {
+      if (!ids.has(video.id)) continue
+      if (video.clip?.status === 'running' && !desk.creatorClips.has(video.id)) {
+        video.clip = { ...video.clip, status: 'error', error: tr('上一次抓取被中断了，点重试再抓一次'), fetchedAt: now }
+      }
+      if (video.analysis?.status === 'running' && !desk.creatorJobs.has(video.id)) {
+        video.analysis = { ...video.analysis, status: 'error', error: tr('上一次拆解被中断了，点重新拆解再试'), finishedAt: now }
+      }
+      video.updatedAt = now
+    }
+    return draft
+  }, { undoable: false })
+}
+
 async function route(ctx, store, desk, req, res) {
   const url = new URL(req.url || '/', 'http://local')
   const path = url.pathname.replace(/^\/media-desk\/?/, '')
@@ -2323,6 +2702,7 @@ async function route(ctx, store, desk, req, res) {
     if (path === 'state') {
       if (!desk.settled) { desk.settled = true; await desk.producer.settleAll().catch(() => {}) }
       let state = await syncAgIfNeeded(store)
+      state = await healCreatorJobs(store, desk, state)
       // 自定义标签没初始化过就补上默认几类
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
@@ -2337,7 +2717,7 @@ async function route(ctx, store, desk, req, res) {
           return draft
         }, { undoable: false })
       }
-      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED, voiceVariant(voiceConf(await desk.settings.read()))), media: { base: mediaToken.base(req), token: mediaToken.token }, model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0 })
+      return json(res, 200, { state: withVoiceScripts(state, VOICE_SEED, voiceVariant(voiceConf(await desk.settings.read()))), media: { base: mediaToken.base(req), token: mediaToken.token }, model: engineLabel(ctx), modelOk: modelStatus.ok, modelError: modelStatus.error, canUndo: store.undo.length > 0, reaAvailable: Boolean(reaBinary()) })
     }
     if (path === 'production') {
       const id = url.searchParams.get('id') ?? ''
@@ -2345,6 +2725,10 @@ async function route(ctx, store, desk, req, res) {
       const state = await store.read()
       const item = state.items.find(row => row.id === id)
       return json(res, 200, { production: item?.production ?? null, status: item?.status, live: desk.producer.status(id) })
+    }
+    if (path === 'creator-video') {
+      const id = url.searchParams.get('id') ?? ''
+      return json(res, 200, await creatorVideoView(store, desk, id))
     }
     if (path === 'clip') {
       const id = url.searchParams.get('id') ?? ''
@@ -2466,6 +2850,14 @@ async function route(ctx, store, desk, req, res) {
       return json(res, 200, { path })
     }
     case 'style/extract': return json(res, 200, await extractStyle(ctx, store, body))
+    case 'creator/add': return json(res, 200, await addCreatorRoute(store, body))
+    case 'creator/update': return json(res, 200, await updateCreatorRoute(store, body))
+    case 'creator/delete': return json(res, 200, await deleteCreatorRoute(store, body))
+    case 'creator-video/add': return json(res, 200, await addCreatorVideoRoute(store, desk, body))
+    case 'creator-video/delete': return json(res, 200, await deleteCreatorVideoRoute(store, body))
+    case 'creator-video/analyze': return json(res, 200, await startCreatorAnalysisRoute(ctx, store, desk, body))
+    case 'creator-video/clip': return json(res, 200, await retryCreatorClipRoute(store, desk, body))
+    case 'creator-video/open-report': return json(res, 200, await openCreatorReportRoute(store, body))
     case 'monid/import': return json(res, 200, await importAccountRoute(ctx, store, desk, body))
     case 'settings': {
       const before = modelInfo(ctx)
@@ -2935,6 +3327,8 @@ export default {
       settings, producer, monid, versionCheck: createVersionCheck(), clips: new Map(),
       // 口播音频：常驻 worker（懒建）、后台补齐任务、最近的 worker 日志；以及自动配片/剪辑任务
       voice: null, voiceJobs: new Map(), voiceLog: [], videoJobs: new Map(), prepareJobs: new Map(),
+      // 风格库：博主的原视频抓取、REA Video 拆解任务（按视频 id）
+      creatorClips: new Map(), creatorJobs: new Map(),
     }
     // 启动时恢复用户在工作台里选过的助手模型
     settings.read().then(saved => setAssistantModel(saved.assistant)).catch(() => {})

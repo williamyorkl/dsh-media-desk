@@ -41,6 +41,31 @@ git push origin main
 - UI 回归已覆盖：`test/ui/click-test.mjs` 新增六步流程条、拆解立意、情绪节拍、按片段修改；`test/ui/video-test.mjs` 改为从流程条点「剪辑」进入成片区
 - 改了这里再跑：`npm test`、`npm run build`、`node test/ui/build.mjs`、`CDP_PORT=<port> node test/ui/click-test.mjs` 和 `video-test.mjs`
 
+## 风格库：博主 → 视频 → REA Video 拆解
+
+原来的「风格」页是写作风格预设 + 写作规则，现在拆成两块：
+
+- **风格库**（导航「风格库」）：只做博主收藏、视频挂载、单条视频的 REA 拆解。数据在 `state.creators` / `state.creatorVideos`（SQLite 文档层自动落库），旧的 `styles` / `skills` 不动
+- **写作风格与规则**：原页面内容搬到 `client/writing.jsx`，入口在写稿顶栏风格下拉旁边的铅笔图标；抓账号、贴内容、贴链接、写作规则、导出 Skill 全保留
+
+### 数据和接口
+
+- `creators`：`{id,name,platform,handle,url,note,avatar}`；`creatorVideos`：`{id,creatorId,title,url,platform,clip,analysis}`
+- `POST creator/add|update|delete`；`POST creator-video/add|delete|analyze|clip|open-report`；`GET creator-video?id=`
+- 添加视频后后台调用 `buildClip({purpose:'footage'})` 只抓原视频（不做 ASR/OCR）；逐字稿交给 REA Video 自己产出
+- 纯逻辑在 `src/creator.js`：链接识别（主页 / 单条 Post / short link）、REA breakdown 裁剪、第二轮归纳的提示词、结果规范化、无模型时的保底
+- `src/rea.js` 找本机 `rea-video`，跑 `decompose --lang zh|en --no-moments`；没装时接口返回人话，风格库仍可收藏
+- 拆解是后台任务（`desk.creatorJobs` / `desk.creatorClips`），页面按视频轮询；进程重启后 GET state 会把孤儿 `running` 标成中断，避免一直转圈
+- 第二轮用助手模型只做用户要的「哪一段爆 / 为什么爆 / 哪段共鸣 / 视频结构 / 表达方式」；模型不可用时用 REA 的叙事线、字幕、包装自动提取，界面标明 `AI 归纳未完成`
+- REA 报告的 VLM 状态从 `analysis.vlm.status` 取短值（旧版 `summary.vlm` 是一长段提示），界面显示「画面识别未开启/已开启/部分开启」
+
+### 验证
+
+- 单测 `test/creator.test.js`：链接识别、REA 裁剪、保底归纳、主机路由（收藏/去重/编辑/删除/错误提示）
+- 真实 REA 冒烟（14 秒样例）：CLI 17.6 秒跑完；用假 LLM 验证模型归纳结果能落库并生成报告
+- UI 回归 `test/ui/style-test.mjs` + `test/ui/harness-style.html`：博主卡→详情→拆解弹窗、时间跳转、添加视频弹窗、窄屏不溢出；`test/ui/harness-writing.html` 检查写作风格与规则弹窗
+- 改了这里：`npm test`、`npm run build`、`node test/ui/build.mjs`，有 CDP 再跑 `CDP_PORT=<port> node test/ui/style-test.mjs`
+
 ## 和上游同步
 
 上游发新版时不要直接 `git pull` 了事，先看清它改了什么。

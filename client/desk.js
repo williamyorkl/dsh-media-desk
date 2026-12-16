@@ -8,6 +8,7 @@ const BASE = 'media-desk/'
 
 let snapshot = {
   state: null, model: null, modelOk: null, modelError: null, canUndo: false, error: null, media: null,
+  reaAvailable: null,
   view: 'home', mode: 'scatter', focusId: null, sheetOrigin: null, dockOpen: false, studioDock: false, chatQuote: null, chatScope: null, chatHistory: false, pendingAsk: null, pendingRewrite: null, query: '', kindFilter: 'all', related: null, projectFilter: null, projectId: null, postId: null, selectMode: false, selection: [],
   railCollapsed: {}, lightbox: null, live: {}, settings: null, settingsOpen: false, layoutOpen: false, modelPickOpen: false, thinking: false, toast: null, capture: null, dialog: null,
 }
@@ -57,7 +58,7 @@ export async function loadDesk() {
     const settings = await request('settings')
     setLanguagePreference(settings.language)
     const data = await request('state')
-    setDesk({ settings, state: data.state, media: data.media ?? null, model: data.model, modelOk: data.modelOk, modelError: data.modelError, canUndo: data.canUndo, error: null })
+    setDesk({ settings, state: data.state, media: data.media ?? null, model: data.model, modelOk: data.modelOk, modelError: data.modelError, canUndo: data.canUndo, error: null, reaAvailable: Boolean(data.reaAvailable) })
   } catch (err) {
     setDesk({ error: err.message })
   }
@@ -762,4 +763,106 @@ export async function exportSkills() {
 
 export function fetchInsights() {
   return request('insights')
+}
+
+// 风格库：博主 → 视频 → REA Video 拆解
+
+export async function addCreator(payload) {
+  try {
+    const data = await request('creator/add', payload)
+    setDesk({ state: data.state, canUndo: true })
+    toast(data.existing ? t('这个博主已经收藏过了') : t('已收藏博主「{name}」', { name: data.name }), { undo: !data.existing })
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function updateCreator(payload) {
+  try {
+    const data = await request('creator/update', payload)
+    setDesk({ state: data.state, canUndo: true })
+    toast(t('博主资料已更新'))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function deleteCreator(id) {
+  try {
+    const data = await request('creator/delete', { id })
+    setDesk({ state: data.state, canUndo: true })
+    toast(t('已删除博主'), { undo: true })
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function addCreatorVideo(payload) {
+  try {
+    const data = await request('creator-video/add', payload)
+    setDesk({ state: data.state, canUndo: true })
+    toast(t('已挂到「{name}」下，正在抓取原视频', { name: data.creatorName }), { undo: true })
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function deleteCreatorVideo(id) {
+  try {
+    const data = await request('creator-video/delete', { id })
+    setDesk({ state: data.state, canUndo: true })
+    toast(t('已删除这条视频'), { undo: true })
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export function fetchCreatorVideo(id) {
+  return request(`creator-video?id=${encodeURIComponent(id)}`)
+}
+
+export async function analyzeCreatorVideo(id, { force = false } = {}) {
+  try {
+    const data = await request('creator-video/analyze', { id, force })
+    setDesk({ state: data.state })
+    if (data.started) toast(t('已开始用 REA Video 拆解'))
+    else if (data.done) toast(t('这条视频已经拆解过了'))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function retryCreatorVideoClip(id) {
+  try {
+    const data = await request('creator-video/clip', { id })
+    setDesk({ state: data.state })
+    if (data.started) toast(t('已重新抓取原视频'))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function openCreatorVideoReport(id) {
+  try {
+    const data = await request('creator-video/open-report', { id })
+    toast(t('已打开完整报告'))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
 }

@@ -8,6 +8,7 @@ import { plural, t } from './i18n.js'
 import { LAYOUT_LIMITS } from '../src/layout.js'
 import { ReferencePanel } from './reference.jsx'
 import { Icon, IconButton } from './ui.jsx'
+import { WritingStylesDialog } from './writing.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
@@ -456,9 +457,11 @@ function SheetBar({ item, running, chatOpen }) {
   const format = useDesk(s => s.state.draftFormat) === 'article' ? 'article' : 'script'
   const settings = useDesk(s => s.settings)
   const [draw, setDraw] = React.useState(null)
+  const [writingOpen, setWritingOpen] = React.useState(false)
   React.useEffect(() => setDraw(null), [item.id])
   const withImages = draw ?? (production?.withImages !== undefined ? production.withImages : settings?.generateImages !== false)
   return (
+    <>
     <div className="md-sheet-bar">
       <IconButton icon="chevL" label={t('返回灵感')} onClick={closeItem} />
       <span className="md-sheet-bar-title" title={item.title}>{item.title || t('未命名素材')}</span>
@@ -484,6 +487,7 @@ function SheetBar({ item, running, chatOpen }) {
               {STYLE_CATEGORIES.map(name => <optgroup key={name} label={t(name)}>{styles.filter(style => style.preset && style.category === name).map(style => <option key={style.id} value={style.id}>{styleIcon(style)} {style.name}</option>)}</optgroup>)}
             </select>
           </label>
+          <IconButton icon="pen" label={t('写作风格与规则')} onClick={() => setWritingOpen(true)} />
           <label className="md-go-option">
             <input type="checkbox" checked={withImages} onChange={e => setDraw(e.target.checked)} />
             {t('生成图片')}
@@ -497,6 +501,8 @@ function SheetBar({ item, running, chatOpen }) {
       )}
       <IconButton icon="chat" label={t('助手')} active={chatOpen} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))} />
     </div>
+    {writingOpen ? <WritingStylesDialog onClose={() => setWritingOpen(false)} /> : null}
+    </>
   )
 }
 

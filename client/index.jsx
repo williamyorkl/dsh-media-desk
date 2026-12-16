@@ -27,7 +27,7 @@ const NAV = [
   { id: 'content', label: '内容' },
   { id: 'schedule', label: '排期' },
   { id: 'insights', label: '复盘' },
-  { id: 'style', label: '风格', navKey: '风格（导航）' },
+  { id: 'style', label: '风格库', navKey: '风格库（导航）' },
 ]
 
 const VIEWS = { home: HomeView, footage: FootageView, project: ProjectView, post: PostView, content: ContentView, schedule: ScheduleView, insights: InsightsView, style: StyleView }
@@ -426,7 +426,7 @@ function mountBetterSidebar(ctx) {
     inner.effect(() => sidebar.registerTab({
       id: `${PANEL_ID}:workbench`,
       title: () => t('自媒体工作台'),
-      description: () => t('灵感、内容、排期、复盘、风格'),
+      description: () => t('灵感、内容、排期、复盘、风格库'),
       icon: size => <PanelIcon size={size} />,
       order: 60,
       single: true,
