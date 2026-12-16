@@ -771,9 +771,10 @@ export async function addCreator(payload) {
   try {
     const data = await request('creator/add', payload)
     setDesk({ state: data.state, canUndo: true })
-    if (data.existing) toast(data.profileFetched ? t('已更新博主「{name}」的主页资料', { name: data.name }) : t('这个博主已经收藏过了'), { undo: !data.existing })
-    else if (data.profileError) toast(t('已收藏博主「{name}」，但主页资料没抓到：{error}', { name: data.name, error: data.profileError }), { error: true, undo: true })
-    else toast(data.profileFetched ? t('已收藏博主「{name}」，主页资料也抓好了', { name: data.name }) : t('已收藏博主「{name}」', { name: data.name }), { undo: true })
+    const extra = data.linkedCount ? t('，关联了 {n} 条已有灵感', { n: data.linkedCount }) : ''
+    if (data.existing) toast((data.profileFetched ? t('已更新博主「{name}」的主页资料', { name: data.name }) : t('这个博主已经收藏过了')) + extra, { undo: !data.existing })
+    else if (data.profileError) toast(t('已收藏博主「{name}」，但主页资料没抓到：{error}', { name: data.name, error: data.profileError }) + extra, { error: true, undo: true })
+    else toast((data.profileFetched ? t('已收藏博主「{name}」，主页资料也抓好了', { name: data.name }) : t('已收藏博主「{name}」', { name: data.name })) + extra, { undo: true })
     return data
   } catch (err) {
     report(err)
@@ -787,6 +788,30 @@ export async function updateCreator(payload) {
     setDesk({ state: data.state, canUndo: true })
     if (data.profileError) toast(t('博主资料已更新，但主页资料没抓到：{error}', { error: data.profileError }), { error: true })
     else toast(data.profileFetched ? t('博主资料和主页资料都已更新') : t('博主资料已更新'))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function matchCreatorInspirations(id) {
+  try {
+    const data = await request('creator/match', { id })
+    setDesk({ state: data.state })
+    toast(data.linked ? t('已关联 {n} 条已有灵感', { n: data.linked }) : t('没有找到新的可关联灵感'))
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
+export async function unlinkCreatorInspiration(creatorId, itemId) {
+  try {
+    const data = await request('creator/unlink-item', { creatorId, itemId })
+    setDesk({ state: data.state })
+    toast(t('已解除关联'))
     return data
   } catch (err) {
     report(err)

@@ -106,6 +106,68 @@ export function profileFromHarvest(info, parsed) {
   }
 }
 
+/** 从一条小红书笔记页里找作者；页面 JSON 里的第一个 user 对象就是作者。 */
+export function xhsAuthorFromHtml(html) {
+  const blocks = [...String(html).matchAll(/"user"\s*:\s*\{([^{}]+)\}/g)].map(match => match[1])
+  for (const block of blocks) {
+    const id = /"userId"\s*:\s*"([0-9a-f]{24})"/i.exec(block)?.[1]
+    const rawName = /"nickName"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(block)?.[1] ?? /"nickname"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(block)?.[1]
+    const name = rawName ? decodeJsonString(rawName) : ''
+    if (id && name) {
+      return { platform: 'xiaohongshu', id, handle: id, name, url: `https://www.xiaohongshu.com/user/profile/${id}` }
+    }
+  }
+  return null
+}
+
+/**
+ * 给已有灵感补作者：小红书笔记用移动端 UA 打开；失败返回 null，不打断收藏流程。
+ */
+export async function fetchXhsPostAuthor(rawUrl, { fetchImpl = fetch, checkUrl = assertPublicUrl } = {}) {
+  let parsed
+  try {
+    parsed = await resolveSharedLink(rawUrl, { fetchImpl, checkUrl })
+  } catch {
+    return null
+  }
+  if (!parsed || parsed.kind !== 'post') return null
+  const page = await fetchHtmlPage(parsed.url, { fetchImpl, checkUrl })
+  return xhsAuthorFromHtml(page.html)
+}
+
+/** YouTube 的公开 oEmbed 接口会返回频道名和频道链接，不需要 yt-dlp 或登录。 */
+export async function fetchYouTubeAuthor(rawUrl, { fetchImpl = fetch } = {}) {
+  const parsed = parseLink(rawUrl)
+  if (!parsed || parsed.platform !== 'youtube' || parsed.kind !== 'post') return null
+  let videoId = ''
+  try {
+    videoId = new URL(parsed.url).searchParams.get('v') || ''
+  } catch {}
+  if (!videoId) return null
+  const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`
+  const res = await fetchImpl(endpoint, {
+    headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(8000),
+  })
+  if (!res.ok) return null
+  let data
+  try {
+    data = await res.json()
+  } catch {
+    return null
+  }
+  const url = String(data?.author_url ?? '')
+  const channelId = /\/channel\/([\w-]+)/.exec(url)?.[1] || ''
+  const at = /\/@([^/?]+)/.exec(url)?.[1] || ''
+  return {
+    platform: 'youtube',
+    id: channelId,
+    handle: at ? `@${at}` : '',
+    name: decodeEntities(data?.author_name ?? ''),
+    url,
+  }
+}
+
 async function readBody(res, maxBytes) {
   if (!res.body?.getReader) {
     const buffer = Buffer.from(await res.arrayBuffer())

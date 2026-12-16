@@ -3,7 +3,8 @@
 import React from 'react'
 import {
   addCreator, addCreatorVideo, analyzeCreatorVideo, deleteCreator, deleteCreatorVideo,
-  fetchCreatorVideo, mediaSrc, openCreatorVideoReport, retryCreatorVideoClip, setDesk, toast, updateCreator, useDesk,
+  fetchCreatorVideo, matchCreatorInspirations, mediaSrc, openCreatorVideoReport, openItem, retryCreatorVideoClip,
+  setDesk, toast, unlinkCreatorInspiration, updateCreator, useDesk,
 } from './desk.js'
 import { lang, t, useLang } from './i18n.js'
 import { extractUrl } from '../src/url.js'
@@ -79,6 +80,24 @@ function videoStatus(video) {
   if (video.clip?.video?.src) return { key: 'ready', label: t('待拆解') }
   if (video.clip?.status === 'done') return { key: 'empty', label: t('没有视频') }
   return { key: 'empty', label: t('待抓取') }
+}
+
+function inspirationTitle(item) {
+  return item?.clip?.title || item?.title || t('未命名灵感')
+}
+
+function inspirationPlatform(item) {
+  const known = item?.clip?.platform || item?.platform
+  if (known) return platformLabel(known)
+  const url = item?.url || extractUrl(`${item?.title ?? ''}\n${item?.body ?? ''}`)
+  return platformLabel(url ? platformFromUrl(url) : 'web')
+}
+
+function inspirationPoster(item) {
+  const poster = item?.clip?.video?.poster || item?.clip?.images?.[0]?.src || item?.media?.poster || ''
+  if (poster) return poster
+  const src = item?.media?.src || ''
+  return src && !/\.(?:mp4|mov|webm|m4v)(?:\?|$)/i.test(src) ? src : ''
 }
 
 function isBusyVideo(video) {
@@ -299,7 +318,7 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
   )
 }
 
-function CreatorCard({ creator, videos, onOpen }) {
+function CreatorCard({ creator, videos, linkedCount = 0, onOpen }) {
   const cover = videos.map(video => video.clip?.video?.poster).find(Boolean) || ''
   const analyzed = videos.filter(video => video.analysis?.status === 'done').length
   const open = (event) => {
@@ -325,6 +344,7 @@ function CreatorCard({ creator, videos, onOpen }) {
         {creator.note || creator.bio ? <p className="md-slib-creator-note">{creator.note || creator.bio}</p> : null}
         <div className="md-slib-creator-foot">
           <span>{analyzed ? t('已拆解 {n} 条', { n: analyzed }) : t('还没有拆解')}</span>
+          {linkedCount ? <span>{t('关联 {n} 条灵感', { n: linkedCount })}</span> : null}
           {videos.some(isBusyVideo) ? <span className="md-slib-live-dot">{t('后台处理中')}</span> : null}
         </div>
       </div>
@@ -617,7 +637,26 @@ function VideoDialog({ video, creator, onClose }) {
   )
 }
 
-function CreatorDetail({ creator, videos, onBack, onAddVideo, onOpenVideo }) {
+function InspirationLink({ item, onUnlink }) {
+  const poster = inspirationPoster(item)
+  return (
+    <article className="md-slib-insp">
+      <button type="button" className="md-slib-insp-main" onClick={() => openItem(item.id)} title={t('打开这条灵感')}>
+        <span className="md-slib-insp-thumb" aria-hidden="true">
+          {poster ? <img src={mediaSrc(poster)} alt="" loading="lazy" /> : <Icon name={item.kind === 'video' ? 'film' : 'spark'} size={19} />}
+        </span>
+        <span className="md-slib-insp-copy">
+          <strong>{inspirationTitle(item)}</strong>
+          <small>{inspirationPlatform(item)}</small>
+        </span>
+        <Icon name="chevR" size={13} />
+      </button>
+      <IconButton icon="close" label={t('解除关联')} onClick={() => onUnlink?.(item.id)} />
+    </article>
+  )
+}
+
+function CreatorDetail({ creator, videos, inspirations = [], matching = false, onMatch, onBack, onAddVideo, onOpenVideo, onUnlink }) {
   useLang()
   const analyzed = videos.filter(video => video.analysis?.status === 'done').length
   return (
@@ -633,6 +672,7 @@ function CreatorDetail({ creator, videos, onBack, onAddVideo, onOpenVideo }) {
           <div className="md-slib-profile-stats">
             <span><b>{videos.length}</b> {t('条视频')}</span>
             <span><b>{analyzed}</b> {t('条已拆解')}</span>
+            <span><b>{inspirations.length}</b> {t('条关联灵感')}</span>
             {creator.followers ? <span><b>{compactNumber(creator.followers)}</b> {t('粉丝')}</span> : null}
           </div>
         </div>
@@ -661,6 +701,23 @@ function CreatorDetail({ creator, videos, onBack, onAddVideo, onOpenVideo }) {
           </div>
         )}
       </section>
+      <section className="md-slib-videos md-slib-inspirations" aria-label={t('关联的灵感')}>
+        <header className="md-slib-videos-head">
+          <h2>{t('关联的灵感')}</h2>
+          <span>{t('来自你已经收藏的帖子、视频和文章')}</span>
+          <span className="md-grow" />
+          <button type="button" className="md-pill is-small" disabled={matching} onClick={onMatch}>
+            <Icon name="refresh" size={12} />{matching ? t('正在匹配…') : t('重新匹配')}
+          </button>
+        </header>
+        {inspirations.length ? (
+          <div className="md-slib-insp-grid">
+            {inspirations.map(item => <InspirationLink key={item.id} item={item} onUnlink={onUnlink} />)}
+          </div>
+        ) : (
+          <div className="md-slib-insp-empty">{t('还没有匹配到已导入的灵感；可以点「重新匹配」再试一次。')}</div>
+        )}
+      </section>
     </>
   )
 }
@@ -669,17 +726,44 @@ export function StyleView() {
   useLang()
   const creators = useDesk(s => s.state.creators ?? [])
   const videos = useDesk(s => s.state.creatorVideos ?? [])
+  const items = useDesk(s => s.state.items ?? [])
   const reaAvailable = useDesk(s => s.reaAvailable)
   const [creatorId, setCreatorId] = React.useState(null)
   const [videoId, setVideoId] = React.useState(null)
   const [collect, setCollect] = React.useState(null)
   const [query, setQuery] = React.useState('')
+  const [matchingId, setMatchingId] = React.useState(null)
+  const attemptedMatch = React.useRef(new Set())
   useLiveVideos(videos)
   const activeCreator = creators.find(row => row.id === creatorId) ?? null
   const activeVideo = videos.find(row => row.id === videoId) ?? null
   const activeCreatorVideos = activeCreator
     ? videos.filter(video => video.creatorId === activeCreator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     : []
+  const activeCreatorInspirations = activeCreator
+    ? items.filter(item => (item.creatorIds ?? []).includes(activeCreator.id)).sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
+    : []
+  const matchCreator = async (id) => {
+    if (!id) return
+    setMatchingId(id)
+    await matchCreatorInspirations(id)
+    setMatchingId(null)
+  }
+  const unmatchedCreators = creators.filter(creator => !creator.lastMatchedAt).map(creator => creator.id).join(',')
+  React.useEffect(() => {
+    const need = creators.filter(creator => !creator.lastMatchedAt && !attemptedMatch.current.has(creator.id))
+    if (!need.length) return undefined
+    for (const creator of need) attemptedMatch.current.add(creator.id)
+    ;(async () => {
+      for (const creator of need) {
+        setMatchingId(creator.id)
+        await matchCreatorInspirations(creator.id)
+      }
+      setMatchingId(null)
+    })()
+    return undefined
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unmatchedCreators])
   const analyzedCount = videos.filter(video => video.analysis?.status === 'done').length
   const q = query.trim().toLowerCase()
   const shownCreators = q
@@ -723,7 +807,7 @@ export function StyleView() {
             shownCreators.length ? (
               <div className="md-slib-creator-grid">
                 {shownCreators.map(creator => (
-                  <CreatorCard key={creator.id} creator={creator} videos={videos.filter(video => video.creatorId === creator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))} onOpen={() => setCreatorId(creator.id)} />
+                  <CreatorCard key={creator.id} creator={creator} videos={videos.filter(video => video.creatorId === creator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))} linkedCount={items.filter(item => (item.creatorIds ?? []).includes(creator.id)).length} onOpen={() => setCreatorId(creator.id)} />
                 ))}
               </div>
             ) : (
@@ -748,6 +832,10 @@ export function StyleView() {
         <CreatorDetail
           creator={activeCreator}
           videos={activeCreatorVideos}
+          inspirations={activeCreatorInspirations}
+          matching={matchingId === activeCreator.id}
+          onMatch={() => matchCreator(activeCreator.id)}
+          onUnlink={itemId => unlinkCreatorInspiration(activeCreator.id, itemId)}
           onBack={() => { setCreatorId(null); setVideoId(null) }}
           onAddVideo={() => setCollect({ tab: 'post', creatorId: activeCreator.id })}
           onOpenVideo={setVideoId}

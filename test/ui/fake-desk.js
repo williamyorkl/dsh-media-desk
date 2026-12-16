@@ -358,6 +358,8 @@ export const deleteCreatorVideo = stub
 export const analyzeCreatorVideo = stub
 export const retryCreatorVideoClip = stub
 export const openCreatorVideoReport = stub
+export const matchCreatorInspirations = stub
+export const unlinkCreatorInspiration = stub
 export async function fetchCreatorVideo(id) {
   return { video: snapshot.state.creatorVideos.find(video => video.id === id) ?? null, live: { clip: false, analysis: false } }
 }

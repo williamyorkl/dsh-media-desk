@@ -76,6 +76,18 @@ check('博主详情：两条视频，状态各一，主页与添加按钮都在'
   actions: ['打开主页', '添加视频'],
 })
 
+check('博主详情：导入时匹配到的已有灵感会列在博主名下', await js(`JSON.stringify({
+  count: document.querySelectorAll('.md-slib-insp').length,
+  title: document.querySelector('.md-slib-insp-copy strong')?.innerText,
+  stats: [...document.querySelectorAll('.md-slib-profile-stats span')].map(e => e.innerText),
+  button: [...document.querySelectorAll('.md-slib-inspirations .md-pill')].map(e => e.innerText.trim()),
+})`), {
+  count: 1,
+  title: '马年快过去了，放自己一马',
+  stats: ['2 条视频', '1 条已拆解', '1 条关联灵感', '834.1万 粉丝'],
+  button: ['重新匹配'],
+})
+
 await js(`document.querySelectorAll('.md-slib-video-card')[0].click(); 'ok'`)
 await sleep(300)
 check('视频拆解：四块内容、爆点/共鸣/结构/表达都有数据', await js(`JSON.stringify({
