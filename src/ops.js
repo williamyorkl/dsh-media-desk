@@ -299,6 +299,8 @@ const handlers = {
     state.accounts = state.accounts.filter(row => !row.sample)
     state.skills = state.skills.filter(row => !row.sample)
     state.styles = (state.styles ?? []).filter(row => !row.sample)
+    state.creators = (state.creators ?? []).filter(row => !row.sample)
+    state.creatorVideos = (state.creatorVideos ?? []).filter(row => !row.sample)
     if (!state.styles.some(row => row.id === state.activeStyleId)) state.activeStyleId = null
     // 自己的数据可能挂在示例内容下面：父条目没了就断开，指标没了对应内容就删掉
     const ids = new Set(state.items.map(row => row.id))

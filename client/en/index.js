@@ -3,5 +3,6 @@ import { CORE } from './core.js'
 import { PAGES } from './pages.js'
 import { STUDIO } from './studio.js'
 import { VOICE } from './voice.js'
+import { STYLE_LIBRARY } from './style-library.js'
 
-export const EN = { ...CORE, ...PAGES, ...STUDIO, ...VOICE }
+export const EN = { ...CORE, ...PAGES, ...STUDIO, ...VOICE, ...STYLE_LIBRARY }

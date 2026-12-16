@@ -113,6 +113,9 @@ const SKILLS_EN = [
 
 export function migrateState(state) {
   if (state.activeStyleId === undefined) state.activeStyleId = null
+  // 风格库：博主 → 视频 → REA 拆解。旧的风格预设/写作规则留在 styles / skills 里，继续供写稿使用。
+  if (!Array.isArray(state.creators)) state.creators = []
+  if (!Array.isArray(state.creatorVideos)) state.creatorVideos = []
   // 素材详情的排版：按媒体分档，跟着内容存在同一个库里
   state.layouts = normalizeLayouts(state.layouts)
   // 老剪藏补上排版档案：小红书视频/图文、公众号这三类能确定，其余留给前端按画幅判断
@@ -218,6 +221,8 @@ export function buildSeed(now, lang = currentLang()) {
     accounts: ACCOUNTS.map(([platform, handle, followers], index) => ({ id: `seed_ac_${index + 1}`, platform, handle, followers, url: null, sample: true })),
     metrics,
     styles: seedPresets(),
+    creators: [],
+    creatorVideos: [],
     presetVersion: PRESET_VERSION,
     activeStyleId: null,
     chat: [],
