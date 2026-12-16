@@ -44,8 +44,10 @@ import { extractReviewFrames } from './review-frames.js'
 import { captionSpecPending } from './caption-spec.js'
 import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
-import { creatorInsightPrompts, extractReaBreakdown, normalizeCreatorInsights, parseLink, platformLabel as creatorPlatformLabel, sameCreator } from './creator.js'
+import { creatorInsightPrompts, extractReaBreakdown, linkKey, normalizeCreatorInsights, parseLink, platformLabel as creatorPlatformLabel, sameCreator } from './creator.js'
 import { reaBinary, runReaDecompose } from './rea.js'
+import { extractUrl } from './url.js'
+import { fetchCreatorProfile, resolveSharedLink } from './creator-profile.js'
 import { dshHome, Store } from './store.js'
 import {
   findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
@@ -321,7 +323,9 @@ async function importAccountRoute(ctx, store, desk, body) {
 }
 
 async function addFromUrl(ctx, store, desk, body) {
-  const url = String(body.url || '').trim()
+  const input = String(body.url || '').trim()
+  const url = extractUrl(input) || input
+  if (!/^https?:\/\//i.test(url)) throw Object.assign(new Error(tr('没找到链接，请贴一条链接或包含链接的分享文案')), { status: 400 })
   const info = await harvest(url)
   const op = {
     op: 'add_item', kind: 'web', title: body.title || info.title || url, body: body.note || info.description || '', url: info.url, source: info.siteName, tags: Array.isArray(body.tags) ? body.tags : [],
@@ -2323,15 +2327,26 @@ function creatorNameOf(parsed, typed = '') {
 async function addCreatorRoute(store, body) {
   const raw = typeof body.url === 'string' ? body.url.trim() : ''
   const typedName = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : ''
+  const shouldFetchProfile = body.fetchProfile !== false
   let parsed = null
+  let profile = null
+  let profileError = null
   let name = typedName
   if (raw) {
-    parsed = parseLink(raw)
+    // 允许整段分享文案；短链会先跟到最终页面，再判断是主页还是单条内容。
+    parsed = await resolveSharedLink(raw)
     if (!parsed) throw Object.assign(new Error(tr('这个链接打不开，请检查一下')), { status: 400 })
-    if (parsed.kind === 'post' || parsed.kind === 'short') {
+    if (parsed.kind === 'post') {
       throw Object.assign(new Error(tr('这是单条 Post 链接，请到「单条 Post」里收藏，并选择博主')), { status: 400 })
     }
-    name = creatorNameOf(parsed, typedName)
+    if (shouldFetchProfile) {
+      try {
+        profile = await fetchCreatorProfile(parsed)
+      } catch (err) {
+        profileError = String(err?.message ?? err).slice(0, 300)
+      }
+    }
+    name = typedName || profile?.name || creatorNameOf(parsed)
   } else {
     if (!typedName) throw Object.assign(new Error(tr('请贴一个博主主页链接，或者填博主名字')), { status: 400 })
     const known = ['xiaohongshu', 'douyin', 'bilibili', 'youtube', 'tiktok', 'instagram', 'x', 'wechat', 'channels', 'web']
@@ -2347,23 +2362,29 @@ async function addCreatorRoute(store, body) {
       || (!parsed.url && !row.url && row.platform === parsed.platform && String(row.name).toLowerCase() === name.toLowerCase()))
     if (existing) {
       if (typedName) existing.name = typedName
+      else if (profile?.name && (!existing.name || existing.name === existing.handle)) existing.name = profile.name
       if (note !== undefined) existing.note = note
-      if (!existing.url && parsed.url) existing.url = parsed.url
-      if (parsed.handle && !existing.handle) existing.handle = parsed.handle
-      if (parsed.url && existing.platform === 'web') existing.platform = parsed.platform
+      if (parsed.url) existing.url = parsed.url
+      if (parsed.handle) existing.handle = parsed.handle
+      if (parsed.url) existing.platform = parsed.platform
+      if (profile?.avatar) existing.avatar = profile.avatar
+      if (profile?.bio) existing.bio = profile.bio
+      if (profile?.followers !== null && profile?.followers !== undefined) existing.followers = profile.followers
+      if (profile) existing.profileFetchedAt = now
       existing.updatedAt = now
-      result = { creatorId: existing.id, name: existing.name, existing: true }
+      result = { creatorId: existing.id, name: existing.name, existing: true, profileFetched: Boolean(profile) }
       return draft
     }
     const creator = {
       id: newId('cr'), name, platform: parsed.platform, handle: parsed.handle || '',
-      url: parsed.url, avatar: '', note: note ?? '', createdAt: now, updatedAt: now,
+      url: parsed.url, avatar: profile?.avatar || '', bio: profile?.bio || '', followers: profile?.followers ?? null,
+      note: note ?? '', profileFetchedAt: profile ? now : null, createdAt: now, updatedAt: now,
     }
     draft.creators.unshift(creator)
-    result = { creatorId: creator.id, name: creator.name, existing: false }
+    result = { creatorId: creator.id, name: creator.name, existing: false, profileFetched: Boolean(profile) }
     return draft
   })
-  return { ...result, state }
+  return { ...result, profileError, state }
 }
 
 async function updateCreatorRoute(store, body) {
@@ -2371,36 +2392,58 @@ async function updateCreatorRoute(store, body) {
   const state = await store.read()
   const current = (state.creators ?? []).find(row => row.id === id)
   if (!current) throw Object.assign(new Error(tr('找不到这个博主')), { status: 404 })
+  const shouldFetchProfile = body.fetchProfile !== false
   let nextUrl = current.url
   let nextPlatform = current.platform
   let nextHandle = current.handle
+  let nextAvatar = current.avatar
+  let nextBio = current.bio
+  let nextFollowers = current.followers
+  let nextFetchedAt = current.profileFetchedAt
+  let profile = null
+  let profileError = null
   if (typeof body.url === 'string' && body.url.trim() && body.url.trim() !== current.url) {
-    const parsed = parseLink(body.url)
+    const parsed = await resolveSharedLink(body.url)
     if (!parsed) throw Object.assign(new Error(tr('这个链接打不开，请检查一下')), { status: 400 })
-    if (parsed.kind === 'post' || parsed.kind === 'short') {
+    if (parsed.kind === 'post') {
       throw Object.assign(new Error(tr('博主主页只能填主页链接；单条 Post 请挂在视频下')), { status: 400 })
     }
     nextUrl = parsed.url
     nextPlatform = parsed.platform
     nextHandle = parsed.handle || ''
+    if (shouldFetchProfile) {
+      try {
+        profile = await fetchCreatorProfile(parsed)
+        if (profile) {
+          nextAvatar = profile.avatar || nextAvatar
+          nextBio = profile.bio || nextBio
+          if (profile.followers !== null && profile.followers !== undefined) nextFollowers = profile.followers
+          nextFetchedAt = new Date().toISOString()
+        }
+      } catch (err) {
+        profileError = String(err?.message ?? err).slice(0, 300)
+      }
+    }
   }
   let nextName
   if (typeof body.name === 'string') {
     nextName = body.name.trim().slice(0, 80)
     if (!nextName) throw Object.assign(new Error(tr('博主需要一个名字')), { status: 400 })
+  } else if (profile?.name && (!current.name || current.name === current.handle)) {
+    nextName = profile.name
   }
   const nextNote = typeof body.note === 'string' ? body.note.trim().slice(0, 600) : current.note
-  const nextAvatar = typeof body.avatar === 'string' ? body.avatar.trim().slice(0, 2000) : current.avatar
   const now = new Date().toISOString()
   const updated = await store.mutate(tr('更新博主「{name}」', { name: current.name }), (draft) => {
     const creator = (draft.creators ?? []).find(row => row.id === id)
     if (creator) Object.assign(creator, {
       ...(nextName !== undefined ? { name: nextName } : {}),
-      url: nextUrl, platform: nextPlatform, handle: nextHandle, note: nextNote, avatar: nextAvatar, updatedAt: now,
+      url: nextUrl, platform: nextPlatform, handle: nextHandle, note: nextNote,
+      avatar: nextAvatar, bio: nextBio || '', followers: nextFollowers ?? null, profileFetchedAt: nextFetchedAt ?? null, updatedAt: now,
     })
     return draft
   })
-  return { creatorId: id, state: updated }
+  return { creatorId: id, profileFetched: Boolean(profile), profileError, state: updated }
 }
 
 async function deleteCreatorRoute(store, body) {
@@ -2419,16 +2462,17 @@ async function deleteCreatorRoute(store, body) {
 async function addCreatorVideoRoute(store, desk, body) {
   const creatorId = String(body.creatorId || '')
   const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
-  if (!rawUrl) throw Object.assign(new Error(tr('请贴一条视频或 Post 链接')), { status: 400 })
+  if (!rawUrl) throw Object.assign(new Error(tr('请贴一条视频链接，或包含链接的分享文案')), { status: 400 })
+  if (!extractUrl(rawUrl)) throw Object.assign(new Error(tr('没找到链接，请贴一条视频链接或包含链接的分享文案')), { status: 400 })
   const state = await store.read()
   const creator = (state.creators ?? []).find(row => row.id === creatorId)
   if (!creator) throw Object.assign(new Error(tr('先选一个博主')), { status: 400 })
-  const parsed = parseLink(rawUrl)
+  const parsed = await resolveSharedLink(rawUrl)
   if (!parsed) throw Object.assign(new Error(tr('这个链接打不开，请检查一下')), { status: 400 })
   if (parsed.kind === 'profile') {
     throw Object.assign(new Error(tr('这是博主主页链接，请贴单条视频或 Post 的链接')), { status: 400 })
   }
-  const duplicate = (state.creatorVideos ?? []).find(row => row.url === parsed.url)
+  const duplicate = (state.creatorVideos ?? []).find(row => linkKey(row.url) === linkKey(parsed.url))
   if (duplicate) {
     const other = (state.creators ?? []).find(row => row.id === duplicate.creatorId)
     throw Object.assign(new Error(tr('这条视频已经挂在「{name}」下了', { name: other?.name ?? tr('另一位博主') })), { status: 409 })

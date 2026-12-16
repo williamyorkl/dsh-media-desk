@@ -53,6 +53,7 @@ git push origin main
 - `creators`：`{id,name,platform,handle,url,note,avatar}`；`creatorVideos`：`{id,creatorId,title,url,platform,clip,analysis}`
 - `POST creator/add|update|delete`；`POST creator-video/add|delete|analyze|clip|open-report`；`GET creator-video?id=`
 - 添加视频后后台调用 `buildClip({purpose:'footage'})` 只抓原视频（不做 ASR/OCR）；逐字稿交给 REA Video 自己产出
+- 输入框支持整段分享文案：`src/url.js` 抽出第一条 http(s) 链接；`src/creator-profile.js` 跟小红书/抖音/B 站/TikTok 短链到最终页，再判断是主页还是单条内容。收藏博主时会用公开主页抓名称、简介、头像、粉丝数（小红书走移动端 UA 并保留 `xsec_token`），抓不到也照常保存链接；加视频时自动抓原视频
 - 纯逻辑在 `src/creator.js`：链接识别（主页 / 单条 Post / short link）、REA breakdown 裁剪、第二轮归纳的提示词、结果规范化、无模型时的保底
 - `src/rea.js` 找本机 `rea-video`，跑 `decompose --lang zh|en --no-moments`；没装时接口返回人话，风格库仍可收藏
 - 拆解是后台任务（`desk.creatorJobs` / `desk.creatorClips`），页面按视频轮询；进程重启后 GET state 会把孤儿 `running` 标成中断，避免一直转圈

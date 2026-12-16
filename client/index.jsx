@@ -6,7 +6,7 @@ import { ChatDock } from './chat.jsx'
 import { ContentView } from './content.jsx'
 import { PostView } from './post.jsx'
 import { ProjectView } from './project.jsx'
-import { captureFiles, captureUrl, dispatchOps, loadDesk, setDesk, undo, useDesk } from './desk.js'
+import { captureFiles, captureUrl, dispatchOps, loadDesk, setDesk, toast, undo, useDesk } from './desk.js'
 import { InsightsView } from './insights.jsx'
 import { StyleView } from './style.jsx'
 import { ScheduleView } from './schedule.jsx'
@@ -17,6 +17,7 @@ import css from './styles.css'
 import { lang, subscribeLang, t, useLang } from './i18n.js'
 import { updateUrl, useVersionInfo } from './version.js'
 import { Dialog, FormDialog, Icon, IconButton, Toast } from './ui.jsx'
+import { extractUrl } from '../src/url.js'
 
 const PANEL_ID = 'media-desk'
 
@@ -52,8 +53,14 @@ function CaptureDialog() {
   const save = async (event) => {
     event.preventDefault()
     setBusy(true)
-    if (tab === 'link' && url.trim()) {
-      const id = await captureUrl(url.trim(), {
+    if (tab === 'link') {
+      const link = extractUrl(url)
+      if (!link) {
+        toast(t('没找到链接，请贴一条链接或包含链接的分享文案'), { error: true })
+        setBusy(false)
+        return
+      }
+      const id = await captureUrl(link, {
         pools: purpose === 'both' ? ['idea', 'footage'] : [purpose],
       })
       if (id) close()
@@ -77,8 +84,8 @@ function CaptureDialog() {
           <>
             <label className="md-field">
               <span>{t('链接')}</span>
-              <input type="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder="https://" />
-              <small>{t('会自动读取页面的标题、简介和封面。')}</small>
+              <input type="text" inputMode="url" required value={url} onChange={e => setUrl(e.target.value)} placeholder={t('粘贴链接或整段分享文案')} />
+              <small>{t('可以直接粘贴整段分享文案，系统会自动提取链接并读取标题、简介和封面。')}</small>
             </label>
             <div className="md-field">
               <span>{t('放进哪里')}</span>

@@ -23,7 +23,7 @@ seed({
   state: {
     posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {},
     creators: [
-      { id: 'cr_1', name: '阿哲不加班', platform: 'douyin', handle: 'azhe', url: 'https://www.douyin.com/user/demo', note: '学他开头 3 秒的钩子和松弛的口播', createdAt: '2026-12-15T10:00:00.000Z', updatedAt: '2026-12-15T10:00:00.000Z' },
+      { id: 'cr_1', name: '阿哲不加班', platform: 'douyin', handle: 'azhe', url: 'https://www.douyin.com/user/demo', note: '学他开头 3 秒的钩子和松弛的口播', bio: '有时候我想一点东西', followers: 8341000, createdAt: '2026-12-15T10:00:00.000Z', updatedAt: '2026-12-15T10:00:00.000Z' },
       { id: 'cr_2', name: 'Lin Makes', platform: 'youtube', handle: '@linmakes', url: 'https://www.youtube.com/@linmakes', note: '', createdAt: '2026-12-14T10:00:00.000Z', updatedAt: '2026-12-14T10:00:00.000Z' },
     ],
     creatorVideos: [

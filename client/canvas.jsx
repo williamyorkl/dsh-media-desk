@@ -10,6 +10,7 @@ import { cardSize, scatterLayout } from './layout.js'
 import { relatedIdeas, relatedLayout } from './related.js'
 import { SPRING_SOFT, computeStreak, displayItem, hash, posterOf, reducedMotion, isIdea } from './util.js'
 import { inPool } from '../src/pools.js'
+import { extractUrl } from '../src/url.js'
 
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
@@ -90,7 +91,8 @@ function Hero() {
     const value = text.trim()
     if (!value) return
     setText('')
-    if (/^https?:\/\//i.test(value)) return captureUrl(value)
+    const link = extractUrl(value)
+    if (link) return captureUrl(link)
     // 记下的同时，把提到同一件事的旧灵感拉到眼前
     const ids = relatedIdeas(roots, value)
     setDesk({ related: ids.length ? { query: value, ids, newId: null } : null })
