@@ -416,6 +416,34 @@ test('host 路由：收藏博主、去重改名、编辑、删除，以及 Post 
     assert.equal(relinked.body.linkedCount, 1)
     assert.deepEqual(relinked.body.state.items.find(row => row.id === itemId).creatorIds, [creatorId])
 
+    // 已关联的灵感里已经有视频时，可以直接提升为一条拆解素材，同时保留来源灵感。
+    const sourceUrl = 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf'
+    const direct = new Store(join(dir, 'media-desk'))
+    await direct.read()
+    await direct.mutate('seed source clip', (draft) => {
+      const row = draft.items.find(item => item.id === itemId)
+      row.url = sourceUrl
+      row.kind = 'web'
+      delete row.sourceKey
+      row.clip = {
+        status: 'done', platform: 'xiaohongshu', sourceUrl,
+        video: { src: 'media-desk/files/test.mp4', poster: 'media-desk/files/test.jpg', dur: 10_000 },
+      }
+      return draft
+    })
+    const made = await call('POST', 'creator-video/from-source', { creatorId, itemId })
+    assert.equal(made.status, 200)
+    assert.ok(made.body.videoId)
+    const sm = made.body.state.creatorVideos.find(video => video.id === made.body.videoId)
+    assert.equal(sm.sourceItemId, itemId)
+    assert.equal(sm.sourceKey, sourceUrl)
+    assert.equal(made.body.state.items.find(item => item.id === itemId).sourceKey, sourceUrl)
+    const madeAgain = await call('POST', 'creator-video/from-source', { creatorId, itemId })
+    assert.equal(madeAgain.status, 200)
+    assert.equal(madeAgain.body.videoId, made.body.videoId)
+    assert.equal(madeAgain.body.reused, true)
+    assert.equal(madeAgain.body.state.creatorVideos.length, 1)
+
     const wrongProfile = await call('POST', 'creator/add', { url: 'https://www.youtube.com/watch?v=abcdefghijk' })
     assert.equal(wrongProfile.status, 400)
     assert.match(wrongProfile.body.error, /单条 Post/)

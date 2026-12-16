@@ -843,6 +843,17 @@ export async function addCreatorVideo(payload) {
   }
 }
 
+export async function creatorVideoFromSource({ creatorId, itemId }) {
+  try {
+    const data = await request('creator-video/from-source', { creatorId, itemId })
+    setDesk({ state: data.state })
+    return data
+  } catch (err) {
+    report(err)
+    return null
+  }
+}
+
 export async function deleteCreatorVideo(id) {
   try {
     const data = await request('creator-video/delete', { id })

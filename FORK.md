@@ -61,6 +61,8 @@ git push origin main
 - REA 报告的 VLM 状态从 `analysis.vlm.status` 取短值（旧版 `summary.vlm` 是一长段提示），界面显示「画面识别未开启/已开启/部分开启」
 - 导入博主后自动关联已有灵感：`src/creator-match.js` 先按正文/字幕/OCR/公众号文章片段里出现的博主名或账号匹配，再给小红书补笔记作者、给 YouTube 用公开 oEmbed 补频道；作者对上（小红书 userId = 博主 handle，或频道 handle / 名称）也关联。结果写到 `item.creatorIds`，博主详情底部有「关联的灵感」，可「重新匹配」和「解除关联」
 - 旧版首页把整段小红书分享文案存成了笔记。`migrateState` 会把这类含社交平台 Post/短链、但没有 `clip` 的笔记修成链接条目（标题去掉 URL，保留在 `item.url`）；GET state 看到 `autoClip` 会主动开始补剪藏，不用用户重新粘贴
+- 风格库按「一源一卡」展示：素材本体是源，拆解是素材上的状态。`sourceKey` 是规范化后的来源地址（短链先解析，去掉 xsec/utm 等临时参数），`items` 和 `creatorVideos` 用同一个 key 合并；同一来源的灵感不再和视频拆解并排出现，只在素材卡上显示「关联灵感」，没有视频的灵感降到「其他相关灵感」。旧数据读取时补直接地址的 key，短链由剪藏/匹配补；`npm run build` 前可用 `src/source.js` 一次性回填
+- 素材卡左上角的圆形手柄可拖到「REA 拆解区」：未拆解的视频自动开始拆解；已有拆解则直接打开结果，不静默重跑。没有 `creatorVideos` 记录的视频型灵感通过 `creator-video/from-source` 提升为拆解素材，同时保留灵感本身
 
 ### 验证
 

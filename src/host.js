@@ -48,7 +48,8 @@ import { creatorInsightPrompts, extractReaBreakdown, linkKey, normalizeCreatorIn
 import { reaBinary, runReaDecompose } from './rea.js'
 import { extractUrl } from './url.js'
 import { fetchCreatorProfile, resolveSharedLink } from './creator-profile.js'
-import { reconcileCreatorMatches, unlinkCreatorInspiration } from './creator-match.js'
+import { itemSourceUrl, reconcileCreatorMatches, unlinkCreatorInspiration } from './creator-match.js'
+import { resolveSourceKey } from './source.js'
 import { dshHome, Store } from './store.js'
 import {
   findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
@@ -1902,10 +1903,11 @@ async function startClip(ctx, store, desk, id) {
     return draft
   }, { undoable: false })
   ;(async () => {
-    const finish = (patch, label) => store.mutate(label, (draft) => {
+    const finish = (patch, label, sourceKey = '') => store.mutate(label, (draft) => {
       const target = draft.items.find(row => row.id === id)
       if (target) {
         target.clip = patch
+        if (sourceKey) target.sourceKey = sourceKey
         // 收藏时抓到的是「- YouTube」这种空壳标题时，用剪藏拿到的真标题补上
         if (patch.title && weakTitle(target.title, link)) target.title = String(patch.title).slice(0, 160)
         // 封面：有视频用首帧，没有视频用第一张图；视频条目的 media.src 保持视频本身
@@ -1921,13 +1923,14 @@ async function startClip(ctx, store, desk, id) {
       return draft
     }, { undoable: false })
     try {
+      const sourceKeyPromise = resolveSourceKey(link).catch(() => '')
       const settings = await desk.settings.read()
       const clip = await buildClip({
         url: link, itemId: id, filesDir: store.filesDir, settings, fallbackTitle: item.title, purpose,
         // 原视频先落库，用户能立刻看；转写在后面继续
         onStage: partial => finish(partial, tr('剪藏：原视频就绪')),
       })
-      await finish(clip, tr('剪藏完成'))
+      await finish(clip, tr('剪藏完成'), await sourceKeyPromise)
       // 逐字稿就绪后自动拆解（打开时不用再等）；片源没有逐字稿，也没什么可拆的
       if (purpose !== 'footage') await analyzeItem(ctx, store, desk, id, 5).catch(() => {})
     } catch (err) {
@@ -2524,7 +2527,9 @@ async function addCreatorVideoRoute(store, desk, body) {
   if (parsed.kind === 'profile') {
     throw Object.assign(new Error(tr('这是博主主页链接，请贴单条视频或 Post 的链接')), { status: 400 })
   }
-  const duplicate = (state.creatorVideos ?? []).find(row => linkKey(row.url) === linkKey(parsed.url))
+  const sourceKey = linkKey(parsed.url)
+  const duplicate = (state.creatorVideos ?? []).find(row =>
+    row.sourceKey ? row.sourceKey === sourceKey : linkKey(row.url) === linkKey(parsed.url))
   if (duplicate) {
     const other = (state.creators ?? []).find(row => row.id === duplicate.creatorId)
     throw Object.assign(new Error(tr('这条视频已经挂在「{name}」下了', { name: other?.name ?? tr('另一位博主') })), { status: 409 })
@@ -2533,6 +2538,7 @@ async function addCreatorVideoRoute(store, desk, body) {
   const title = typeof body.title === 'string' ? body.title.trim().slice(0, 200) : ''
   const video = {
     id: newId('cv'), creatorId, title, url: parsed.url, platform: parsed.platform,
+    sourceKey,
     clip: { status: 'queued', platform: parsed.platform, sourceUrl: parsed.url },
     analysis: null, createdAt: now, updatedAt: now,
   }
@@ -2558,6 +2564,64 @@ async function deleteCreatorVideoRoute(store, body) {
     return draft
   })
   return { videoId: id, state: next }
+}
+
+/**
+ * 把一条已关联的灵感提升为可拆解的素材：素材本体仍是那条灵感，
+ * creatorVideos 只补一条派生任务记录；界面按 sourceKey 合并成一张卡。
+ */
+async function creatorVideoFromSourceRoute(store, body) {
+  const creatorId = String(body.creatorId || '')
+  const itemId = String(body.itemId || '')
+  const state = await store.read()
+  const creator = (state.creators ?? []).find(row => row.id === creatorId)
+  if (!creator) throw Object.assign(new Error(tr('找不到这个博主')), { status: 404 })
+  const item = (state.items ?? []).find(row => row.id === itemId)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  if (!(item.creatorIds ?? []).includes(creatorId)) {
+    throw Object.assign(new Error(tr('先把这条灵感关联到博主')), { status: 400 })
+  }
+  if (!item.clip?.video?.src) {
+    throw Object.assign(new Error(tr('这条灵感里没有可拆解的视频')), { status: 400 })
+  }
+  const sourceUrl = itemSourceUrl(item)
+  if (!sourceUrl) throw Object.assign(new Error(tr('这条灵感没有可用的链接')), { status: 400 })
+  let sourceKey = String(item.sourceKey || '')
+  if (!sourceKey) sourceKey = await resolveSourceKey(sourceUrl).catch(() => '')
+  if (!sourceKey) throw Object.assign(new Error(tr('没能识别这条素材的来源')), { status: 400 })
+  const existing = (state.creatorVideos ?? []).find(video =>
+    video.creatorId === creatorId && (video.sourceKey === sourceKey || linkKey(video.url) === sourceKey))
+  if (existing) {
+    if (item.sourceKey === sourceKey && existing.sourceKey === sourceKey) {
+      return { videoId: existing.id, creatorId, reused: true, sourceKey, state }
+    }
+    const next = await store.mutate(tr('补上素材来源标识'), (draft) => {
+      const source = (draft.items ?? []).find(row => row.id === itemId)
+      if (source) source.sourceKey = sourceKey
+      const video = (draft.creatorVideos ?? []).find(row => row.id === existing.id)
+      if (video) video.sourceKey = sourceKey
+      return draft
+    }, { undoable: false })
+    return { videoId: existing.id, creatorId, reused: true, sourceKey, state: next }
+  }
+  const platform = item.clip.platform || parseLink(sourceUrl)?.platform || 'web'
+  const now = new Date().toISOString()
+  const video = {
+    id: newId('cv'), creatorId,
+    title: item.clip.title || item.title || '',
+    url: sourceUrl, platform,
+    clip: { ...structuredClone(item.clip), status: 'done' },
+    analysis: null, sourceKey, sourceItemId: item.id,
+    createdAt: now, updatedAt: now,
+  }
+  const next = await store.mutate(tr('从灵感生成拆解《{title}》', { title: video.title || creator.name }), (draft) => {
+    draft.creatorVideos ??= []
+    draft.creatorVideos.unshift(video)
+    const source = (draft.items ?? []).find(row => row.id === itemId)
+    if (source) source.sourceKey = sourceKey
+    return draft
+  })
+  return { videoId: video.id, creatorId, reused: false, sourceKey, state: next }
 }
 
 /** 后台抓原视频。和灵感剪藏的区别：只要视频本体，不做 ASR/OCR；逐字稿由 REA Video 自己产出。 */
@@ -2967,6 +3031,7 @@ async function route(ctx, store, desk, req, res) {
     case 'creator/match': return json(res, 200, await matchCreatorInspirationsRoute(store, body))
     case 'creator/unlink-item': return json(res, 200, await unlinkCreatorItemRoute(store, body))
     case 'creator-video/add': return json(res, 200, await addCreatorVideoRoute(store, desk, body))
+    case 'creator-video/from-source': return json(res, 200, await creatorVideoFromSourceRoute(store, body))
     case 'creator-video/delete': return json(res, 200, await deleteCreatorVideoRoute(store, body))
     case 'creator-video/analyze': return json(res, 200, await startCreatorAnalysisRoute(ctx, store, desk, body))
     case 'creator-video/clip': return json(res, 200, await retryCreatorClipRoute(store, desk, body))
