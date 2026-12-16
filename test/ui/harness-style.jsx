@@ -21,9 +21,16 @@ seed({
   view: 'style',
   reaAvailable: true,
   state: {
-    posts: [], items: [], projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {},
+    posts: [],
+    items: [{
+      id: 'it_link_1', kind: 'web', title: '马年快过去了，放自己一马', body: '', source: '小红书', tags: [],
+      url: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', status: 'idea',
+      creatorIds: ['cr_1'], createdAt: '2026-12-16T09:02:00.000Z',
+      clip: { status: 'done', platform: 'xiaohongshu', title: '马年快过去了，放自己一马', sourceUrl: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', video: { src: 'out/sample.webm', poster: 'out/preview-image.png' } },
+    }],
+    projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {},
     creators: [
-      { id: 'cr_1', name: '阿哲不加班', platform: 'douyin', handle: 'azhe', url: 'https://www.douyin.com/user/demo', note: '学他开头 3 秒的钩子和松弛的口播', bio: '有时候我想一点东西', followers: 8341000, createdAt: '2026-12-15T10:00:00.000Z', updatedAt: '2026-12-15T10:00:00.000Z' },
+      { id: 'cr_1', name: '阿哲不加班', platform: 'douyin', handle: 'azhe', url: 'https://www.douyin.com/user/demo', note: '学他开头 3 秒的钩子和松弛的口播', bio: '有时候我想一点东西', followers: 8341000, lastMatchedAt: '2026-12-16T09:05:00.000Z', createdAt: '2026-12-15T10:00:00.000Z', updatedAt: '2026-12-15T10:00:00.000Z' },
       { id: 'cr_2', name: 'Lin Makes', platform: 'youtube', handle: '@linmakes', url: 'https://www.youtube.com/@linmakes', note: '', createdAt: '2026-12-14T10:00:00.000Z', updatedAt: '2026-12-14T10:00:00.000Z' },
     ],
     creatorVideos: [

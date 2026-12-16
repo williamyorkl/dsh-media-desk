@@ -48,6 +48,7 @@ import { creatorInsightPrompts, extractReaBreakdown, linkKey, normalizeCreatorIn
 import { reaBinary, runReaDecompose } from './rea.js'
 import { extractUrl } from './url.js'
 import { fetchCreatorProfile, resolveSharedLink } from './creator-profile.js'
+import { reconcileCreatorMatches, unlinkCreatorInspiration } from './creator-match.js'
 import { dshHome, Store } from './store.js'
 import {
   findVoiceParagraph, joinWholeText, mergeVoice, normalizeVoiceScript, probeAudioDuration, qwenSynthesize, splitVoiceScript,
@@ -2369,6 +2370,7 @@ async function addCreatorRoute(store, body) {
       if (parsed.url) existing.platform = parsed.platform
       if (profile?.avatar) existing.avatar = profile.avatar
       if (profile?.bio) existing.bio = profile.bio
+      if (profile?.name) existing.profileName = profile.name
       if (profile?.followers !== null && profile?.followers !== undefined) existing.followers = profile.followers
       if (profile) existing.profileFetchedAt = now
       existing.updatedAt = now
@@ -2378,13 +2380,26 @@ async function addCreatorRoute(store, body) {
     const creator = {
       id: newId('cr'), name, platform: parsed.platform, handle: parsed.handle || '',
       url: parsed.url, avatar: profile?.avatar || '', bio: profile?.bio || '', followers: profile?.followers ?? null,
+      profileName: profile?.name || '',
       note: note ?? '', profileFetchedAt: profile ? now : null, createdAt: now, updatedAt: now,
     }
     draft.creators.unshift(creator)
     result = { creatorId: creator.id, name: creator.name, existing: false, profileFetched: Boolean(profile) }
     return draft
   })
-  return { ...result, profileError, state }
+  let finalState = state
+  let linkedCount = 0
+  let matchError = null
+  if (body.matchInspirations !== false && result?.creatorId) {
+    try {
+      const matched = await reconcileCreatorMatches(store, result.creatorId)
+      finalState = matched.state
+      linkedCount = matched.linked
+    } catch (err) {
+      matchError = String(err?.message ?? err).slice(0, 300)
+    }
+  }
+  return { ...result, profileError, matchError, linkedCount, state: finalState }
 }
 
 async function updateCreatorRoute(store, body) {
@@ -2400,6 +2415,7 @@ async function updateCreatorRoute(store, body) {
   let nextBio = current.bio
   let nextFollowers = current.followers
   let nextFetchedAt = current.profileFetchedAt
+  let nextProfileName = current.profileName || ''
   let profile = null
   let profileError = null
   if (typeof body.url === 'string' && body.url.trim() && body.url.trim() !== current.url) {
@@ -2417,6 +2433,7 @@ async function updateCreatorRoute(store, body) {
         if (profile) {
           nextAvatar = profile.avatar || nextAvatar
           nextBio = profile.bio || nextBio
+          if (profile.name) nextProfileName = profile.name
           if (profile.followers !== null && profile.followers !== undefined) nextFollowers = profile.followers
           nextFetchedAt = new Date().toISOString()
         }
@@ -2439,11 +2456,24 @@ async function updateCreatorRoute(store, body) {
     if (creator) Object.assign(creator, {
       ...(nextName !== undefined ? { name: nextName } : {}),
       url: nextUrl, platform: nextPlatform, handle: nextHandle, note: nextNote,
-      avatar: nextAvatar, bio: nextBio || '', followers: nextFollowers ?? null, profileFetchedAt: nextFetchedAt ?? null, updatedAt: now,
+      avatar: nextAvatar, bio: nextBio || '', followers: nextFollowers ?? null,
+      profileName: nextProfileName, profileFetchedAt: nextFetchedAt ?? null, updatedAt: now,
     })
     return draft
   })
-  return { creatorId: id, profileFetched: Boolean(profile), profileError, state: updated }
+  let finalState = updated
+  let linkedCount = 0
+  let matchError = null
+  if (body.matchInspirations === true) {
+    try {
+      const matched = await reconcileCreatorMatches(store, id)
+      finalState = matched.state
+      linkedCount = matched.linked
+    } catch (err) {
+      matchError = String(err?.message ?? err).slice(0, 300)
+    }
+  }
+  return { creatorId: id, profileFetched: Boolean(profile), profileError, matchError, linkedCount, state: finalState }
 }
 
 async function deleteCreatorRoute(store, body) {
@@ -2454,9 +2484,31 @@ async function deleteCreatorRoute(store, body) {
   const next = await store.mutate(tr('删除博主「{name}」', { name: creator.name }), (draft) => {
     draft.creators = (draft.creators ?? []).filter(row => row.id !== id)
     draft.creatorVideos = (draft.creatorVideos ?? []).filter(row => row.creatorId !== id)
+    for (const item of draft.items ?? []) {
+      if (Array.isArray(item.creatorIds) && item.creatorIds.includes(id)) {
+        item.creatorIds = item.creatorIds.filter(creatorId => creatorId !== id)
+      }
+    }
     return draft
   })
   return { creatorId: id, state: next }
+}
+
+async function matchCreatorInspirationsRoute(store, body) {
+  const id = String(body.id || body.creatorId || '')
+  const state = await store.read()
+  if (!(state.creators ?? []).some(row => row.id === id)) {
+    throw Object.assign(new Error(tr('找不到这个博主')), { status: 404 })
+  }
+  const matched = await reconcileCreatorMatches(store, id, { hydrate: body.hydrate !== false })
+  return { creatorId: id, linked: matched.linked, hydrated: matched.hydrated, state: matched.state }
+}
+
+async function unlinkCreatorItemRoute(store, body) {
+  const creatorId = String(body.creatorId || '')
+  const itemId = String(body.itemId || '')
+  const result = await unlinkCreatorInspiration(store, creatorId, itemId)
+  return { creatorId, itemId, state: result.state }
 }
 
 async function addCreatorVideoRoute(store, desk, body) {
@@ -2726,6 +2778,20 @@ async function healCreatorJobs(store, desk, current) {
   }, { undoable: false })
 }
 
+/** 旧版整段分享文案被记成笔记、现已补成链接的条目：状态读到时顺手开始补抓。 */
+async function resumeRepairedItems(ctx, store, desk, current) {
+  const pending = (current?.items ?? []).filter(item => item.autoClip && !item.clip && item.url)
+  if (!pending.length) return current
+  const state = await store.mutate(tr('恢复旧分享链接的剪藏'), (draft) => {
+    for (const item of draft.items ?? []) {
+      if (item.autoClip) delete item.autoClip
+    }
+    return draft
+  }, { undoable: false })
+  for (const item of pending) startClip(ctx, store, desk, item.id).catch(() => {})
+  return state
+}
+
 async function route(ctx, store, desk, req, res) {
   const url = new URL(req.url || '/', 'http://local')
   const path = url.pathname.replace(/^\/media-desk\/?/, '')
@@ -2747,6 +2813,7 @@ async function route(ctx, store, desk, req, res) {
       if (!desk.settled) { desk.settled = true; await desk.producer.settleAll().catch(() => {}) }
       let state = await syncAgIfNeeded(store)
       state = await healCreatorJobs(store, desk, state)
+      state = await resumeRepairedItems(ctx, store, desk, state)
       // 自定义标签没初始化过就补上默认几类
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })
       // 示例数据跟着界面语言走；用户自己的内容不动
@@ -2897,6 +2964,8 @@ async function route(ctx, store, desk, req, res) {
     case 'creator/add': return json(res, 200, await addCreatorRoute(store, body))
     case 'creator/update': return json(res, 200, await updateCreatorRoute(store, body))
     case 'creator/delete': return json(res, 200, await deleteCreatorRoute(store, body))
+    case 'creator/match': return json(res, 200, await matchCreatorInspirationsRoute(store, body))
+    case 'creator/unlink-item': return json(res, 200, await unlinkCreatorItemRoute(store, body))
     case 'creator-video/add': return json(res, 200, await addCreatorVideoRoute(store, desk, body))
     case 'creator-video/delete': return json(res, 200, await deleteCreatorVideoRoute(store, body))
     case 'creator-video/analyze': return json(res, 200, await startCreatorAnalysisRoute(ctx, store, desk, body))

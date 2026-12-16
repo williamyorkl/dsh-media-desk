@@ -3,6 +3,8 @@ import { currentLang, normalizeLang } from './i18n.js'
 import { PRESET_VERSION, migratePresets, presetText, seedPresets } from './style-presets.js'
 import { ensureThreads } from './threads.js'
 import { layoutProfileOf, normalizeLayouts } from './layout.js'
+import { extractUrl } from './url.js'
+import { parseLink } from './creator.js'
 
 const A = name => `media-desk/assets/${name}`
 
@@ -116,6 +118,24 @@ export function migrateState(state) {
   // 风格库：博主 → 视频 → REA 拆解。旧的风格预设/写作规则留在 styles / skills 里，继续供写稿使用。
   if (!Array.isArray(state.creators)) state.creators = []
   if (!Array.isArray(state.creatorVideos)) state.creatorVideos = []
+  // 旧版首页只认「整段输入以 http 开头」，所以整段小红书分享文案会被记成笔记。
+  // 已经带着社交平台链接的笔记补成链接条目，打开后就会走正常的剪藏流程。
+  for (const item of state.items ?? []) {
+    if (item.kind !== 'note' || item.clip) continue
+    const found = extractUrl(`${item.title ?? ''}\n${item.body ?? ''}`)
+    if (!found) continue
+    const parsed = parseLink(found)
+    if (!parsed || (parsed.kind !== 'post' && parsed.kind !== 'short')) continue
+    item.url = parsed.url
+    item.kind = 'web'
+    item.autoClip = true
+    const title = String(item.title ?? '')
+    const at = title.indexOf(found)
+    if (at >= 0) {
+      const prefix = title.slice(0, at).replace(/[\s，。！？、；：]+$/u, '').trim()
+      if (prefix.length >= 2) item.title = prefix.slice(0, 200)
+    }
+  }
   // 素材详情的排版：按媒体分档，跟着内容存在同一个库里
   state.layouts = normalizeLayouts(state.layouts)
   // 老剪藏补上排版档案：小红书视频/图文、公众号这三类能确定，其余留给前端按画幅判断

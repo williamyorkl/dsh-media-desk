@@ -59,6 +59,8 @@ git push origin main
 - 拆解是后台任务（`desk.creatorJobs` / `desk.creatorClips`），页面按视频轮询；进程重启后 GET state 会把孤儿 `running` 标成中断，避免一直转圈
 - 第二轮用助手模型只做用户要的「哪一段爆 / 为什么爆 / 哪段共鸣 / 视频结构 / 表达方式」；模型不可用时用 REA 的叙事线、字幕、包装自动提取，界面标明 `AI 归纳未完成`
 - REA 报告的 VLM 状态从 `analysis.vlm.status` 取短值（旧版 `summary.vlm` 是一长段提示），界面显示「画面识别未开启/已开启/部分开启」
+- 导入博主后自动关联已有灵感：`src/creator-match.js` 先按正文/字幕/OCR/公众号文章片段里出现的博主名或账号匹配，再给小红书补笔记作者、给 YouTube 用公开 oEmbed 补频道；作者对上（小红书 userId = 博主 handle，或频道 handle / 名称）也关联。结果写到 `item.creatorIds`，博主详情底部有「关联的灵感」，可「重新匹配」和「解除关联」
+- 旧版首页把整段小红书分享文案存成了笔记。`migrateState` 会把这类含社交平台 Post/短链、但没有 `clip` 的笔记修成链接条目（标题去掉 URL，保留在 `item.url`）；GET state 看到 `autoClip` 会主动开始补剪藏，不用用户重新粘贴
 
 ### 验证
 

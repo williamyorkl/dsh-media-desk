@@ -6,8 +6,10 @@ import {
 } from '../src/creator.js'
 import { reaArgs } from '../src/rea.js'
 import { extractUrl } from '../src/url.js'
-import { cleanProfileName, fetchCreatorProfile, profileFromXhsHtml, resolveSharedLink } from '../src/creator-profile.js'
+import { cleanProfileName, fetchCreatorProfile, fetchYouTubeAuthor, profileFromXhsHtml, resolveSharedLink, xhsAuthorFromHtml } from '../src/creator-profile.js'
+import { matchItemCreator, reconcileCreatorMatches, unlinkCreatorInspiration } from '../src/creator-match.js'
 import { buildSeed, migrateState } from '../src/seed.js'
+import { Store } from '../src/store.js'
 import plugin from '../src/host.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -108,6 +110,105 @@ test('resolveSharedLink：小红书笔记短链跟到单条内容，保留 xsec_
   assert.equal(parsed.kind, 'post')
   assert.equal(parsed.platform, 'xiaohongshu')
   assert.equal(parsed.url, noteUrl)
+})
+
+test('xhsAuthorFromHtml / fetchYouTubeAuthor：从笔记和 oEmbed 补作者信息', async () => {
+  const note = '<script>{"user":{"userId":"5cf3ab44000000001202b66c","nickName":"张骏"},"comments":[{"user":{"userId":"5f94e687000000000101f8b4","nickname":"Kanyikan"}}]}</script>'
+  assert.deepEqual(xhsAuthorFromHtml(note), {
+    platform: 'xiaohongshu', id: '5cf3ab44000000001202b66c', handle: '5cf3ab44000000001202b66c',
+    name: '张骏', url: 'https://www.xiaohongshu.com/user/profile/5cf3ab44000000001202b66c',
+  })
+  assert.equal(xhsAuthorFromHtml('<html>没有作者</html>'), null)
+  let called = ''
+  const fetchImpl = async (url) => {
+    called = String(url)
+    return new Response(JSON.stringify({ author_name: 'Lin Makes', author_url: 'https://www.youtube.com/@linmakes' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+  }
+  const author = await fetchYouTubeAuthor('https://youtu.be/abcdefghijk', { fetchImpl })
+  assert.match(called, /youtube\.com\/oembed/)
+  assert.deepEqual(author, {
+    platform: 'youtube', id: '', handle: '@linmakes', name: 'Lin Makes', url: 'https://www.youtube.com/@linmakes',
+  })
+})
+
+test('matchItemCreator：内容里出现博主名或作者信息对上就关联；不相关的不关', () => {
+  const creator = {
+    id: 'cr_match', name: '张骏', profileName: '张骏', platform: 'xiaohongshu',
+    handle: '5cf3ab44000000001202b66c', url: 'https://www.xiaohongshu.com/user/profile/5cf3ab44000000001202b66c',
+  }
+  assert.equal(matchItemCreator({ title: '聊聊张骏的 vlog 节奏' }, creator), 'text')
+  assert.equal(matchItemCreator({ title: '没有名字', author: { platform: 'xiaohongshu', id: '5cf3ab44000000001202b66c', name: '别的名字' } }, creator), 'author')
+  assert.equal(matchItemCreator({ title: '没有名字', author: { platform: 'xiaohongshu', id: 'other', name: '张骏' } }, creator), 'author')
+  assert.equal(matchItemCreator({ title: '完全无关的一条' }, creator), null)
+  const yt = { id: 'cr_yt', name: '林同学', profileName: '林同学', platform: 'youtube', handle: '@linmakes' }
+  assert.equal(matchItemCreator({ title: '听 @linmakes 讲创作' }, yt), 'handle')
+  assert.equal(matchItemCreator({ title: 'x', author: { platform: 'youtube', handle: '@linmakes', name: 'L' } }, yt), 'author')
+})
+
+test('reconcileCreatorMatches：自动关联文本、公众号作者和补抓的作者，可重复执行，可解除', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'media-desk-match-'))
+  try {
+    const store = new Store(dir)
+    await store.read()
+    const creator = {
+      id: 'cr_match', name: '张骏', profileName: '张骏', platform: 'xiaohongshu', handle: '5cf3ab44000000001202b66c',
+      url: 'https://www.xiaohongshu.com/user/profile/5cf3ab44000000001202b66c', createdAt: '2026-12-16T00:00:00.000Z',
+    }
+    await store.mutate('test seed', (draft) => {
+      draft.creators = [creator]
+      draft.items = [
+        { id: 'i_text', kind: 'note', title: '张骏这条片子的节奏', body: '', createdAt: '2026-12-16T01:00:00.000Z' },
+        { id: 'i_author', kind: 'web', title: '小红书笔记', url: 'https://xhslink.com/o/author', clip: { status: 'done', platform: 'xiaohongshu' }, createdAt: '2026-12-16T02:00:00.000Z' },
+        { id: 'i_wechat', kind: 'web', title: '一篇公众号文章', clip: { status: 'done', platform: 'wechat', article: { author: '张骏', title: '一篇公众号文章' } }, createdAt: '2026-12-16T03:00:00.000Z' },
+        { id: 'i_none', kind: 'note', title: '完全不相关', createdAt: '2026-12-16T04:00:00.000Z' },
+      ]
+      return draft
+    })
+    const fetched = []
+    const hydrateImpl = async (item) => {
+      fetched.push(item.id)
+      return { platform: 'xiaohongshu', id: '5cf3ab44000000001202b66c', name: '别名', handle: '5cf3ab44000000001202b66c', url: '' }
+    }
+    const first = await reconcileCreatorMatches(store, 'cr_match', { hydrateImpl })
+    assert.equal(first.linked, 3)
+    assert.equal(first.hydrated, 1)
+    assert.deepEqual(fetched, ['i_author'])
+    let state = await store.read()
+    assert.deepEqual(state.items.find(it => it.id === 'i_text').creatorIds, ['cr_match'])
+    assert.deepEqual(state.items.find(it => it.id === 'i_author').creatorIds, ['cr_match'])
+    assert.equal(state.items.find(it => it.id === 'i_author').author.id, '5cf3ab44000000001202b66c')
+    assert.equal(state.items.find(it => it.id === 'i_wechat').author.name, '张骏')
+    assert.deepEqual(state.items.find(it => it.id === 'i_none').creatorIds ?? [], [])
+    assert.ok(state.creators[0].lastMatchedAt)
+
+    const second = await reconcileCreatorMatches(store, 'cr_match', { hydrateImpl: async () => { throw new Error('should not fetch') } })
+    assert.equal(second.linked, 0)
+    assert.equal(second.hydrated, 0)
+
+    await unlinkCreatorInspiration(store, 'cr_match', 'i_text')
+    state = await store.read()
+    assert.deepEqual(state.items.find(it => it.id === 'i_text').creatorIds, [])
+    assert.deepEqual(state.items.find(it => it.id === 'i_author').creatorIds, ['cr_match'])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('migrateState：旧版记成笔记的小红书分享文案，自动修成链接条目并清掉标题里的链接', () => {
+  const state = migrateState({
+    items: [
+      { id: 'n1', kind: 'note', title: '马年快过去了 放自己一马 https://xhslink.com/o/Nn6ZHAWmNL 来【小红书】逛逛这篇笔记吧~', body: '' },
+      { id: 'n2', kind: 'note', title: '只是一个普通链接 https://example.com/a', body: '' },
+    ],
+  })
+  const fixed = state.items.find(it => it.id === 'n1')
+  assert.equal(fixed.kind, 'web')
+  assert.equal(fixed.url, 'https://xhslink.com/o/Nn6ZHAWmNL')
+  assert.equal(fixed.title, '马年快过去了 放自己一马')
+  assert.equal(fixed.autoClip, true)
+  assert.equal(state.items.find(it => it.id === 'n2').kind, 'note')
 })
 
 test('creatorFromLink：名字优先用用户输入，其次用主页 handle', () => {
@@ -272,7 +373,7 @@ test('host 路由：收藏博主、去重改名、编辑、删除，以及 Post 
     assert.deepEqual(initial.body.state.creatorVideos, [])
     assert.equal(typeof initial.body.reaAvailable, 'boolean')
 
-    const added = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone/videos', note: '学钩子', fetchProfile: false })
+    const added = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone/videos', note: '学钩子', fetchProfile: false, matchInspirations: false })
     assert.equal(added.status, 200)
     assert.equal(added.body.name, '@someone')
     assert.equal(added.body.existing, false)
@@ -280,14 +381,14 @@ test('host 路由：收藏博主、去重改名、编辑、删除，以及 Post 
     assert.equal(added.body.state.creators[0].platform, 'youtube')
     assert.equal(added.body.state.creators[0].url, 'https://www.youtube.com/@someone')
 
-    const again = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone', name: '阿哲', fetchProfile: false })
+    const again = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone', name: '阿哲', fetchProfile: false, matchInspirations: false })
     assert.equal(again.status, 200)
     assert.equal(again.body.existing, true)
     assert.equal(again.body.creatorId, creatorId)
     assert.equal(again.body.state.creators.length, 1)
     assert.equal(again.body.state.creators[0].name, '阿哲')
 
-    const named = await call('POST', 'creator/add', { name: '没有主页的博主', platform: 'douyin' })
+    const named = await call('POST', 'creator/add', { name: '没有主页的博主', platform: 'douyin', matchInspirations: false })
     assert.equal(named.status, 200)
     assert.equal(named.body.state.creators.length, 2)
     assert.equal(named.body.state.creators[0].platform, 'douyin')
@@ -296,6 +397,24 @@ test('host 路由：收藏博主、去重改名、编辑、删除，以及 Post 
     assert.equal(updated.status, 200)
     assert.equal(updated.body.state.creators.find(row => row.id === creatorId).name, '阿哲不加班')
     assert.equal(updated.body.state.creators.find(row => row.id === creatorId).note, '先学口播结构')
+
+    const addedItem = await call('POST', 'ops', { ops: [{ op: 'add_item', kind: 'note', title: '阿哲不加班的三秒钩子', body: '拆一下这条的思路' }], label: '记下灵感' })
+    const itemId = addedItem.body.receipts?.[0]?.target
+    assert.ok(itemId)
+    const matched = await call('POST', 'creator/match', { id: creatorId })
+    assert.equal(matched.status, 200)
+    assert.equal(matched.body.linked, 1)
+    let matchedItem = matched.body.state.items.find(row => row.id === itemId)
+    assert.deepEqual(matchedItem.creatorIds, [creatorId])
+    const unlinked = await call('POST', 'creator/unlink-item', { creatorId, itemId })
+    assert.equal(unlinked.status, 200)
+    matchedItem = unlinked.body.state.items.find(row => row.id === itemId)
+    assert.deepEqual(matchedItem.creatorIds, [])
+    // 再次收藏同一个博主时会自动扫一次已有灵感，这次不用手动点「重新匹配」
+    const relinked = await call('POST', 'creator/add', { url: 'https://www.youtube.com/@someone', name: '阿哲不加班', fetchProfile: false })
+    assert.equal(relinked.status, 200)
+    assert.equal(relinked.body.linkedCount, 1)
+    assert.deepEqual(relinked.body.state.items.find(row => row.id === itemId).creatorIds, [creatorId])
 
     const wrongProfile = await call('POST', 'creator/add', { url: 'https://www.youtube.com/watch?v=abcdefghijk' })
     assert.equal(wrongProfile.status, 400)
