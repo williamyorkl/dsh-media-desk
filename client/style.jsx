@@ -1,15 +1,16 @@
-// 风格库：收藏博主 → 把 Post 挂到博主下 → 用 REA Video 拆单条视频。
+// 风格库：收藏博主 → 一源一卡的素材（灵感只做来源信息）→ 用 REA Video 拆单条视频。
 // 旧的写作风格预设和写作规则搬到写稿顶栏的「写作风格与规则」里，不在这一页。
 import React from 'react'
 import {
   addCreator, addCreatorVideo, analyzeCreatorVideo, deleteCreator, deleteCreatorVideo,
-  fetchCreatorVideo, matchCreatorInspirations, mediaSrc, openCreatorVideoReport, openItem, retryCreatorVideoClip,
+  creatorVideoFromSource, fetchCreatorVideo, matchCreatorInspirations, mediaSrc, openCreatorVideoReport, openItem, retryCreatorVideoClip,
   setDesk, toast, unlinkCreatorInspiration, updateCreator, useDesk,
 } from './desk.js'
 import { lang, t, useLang } from './i18n.js'
 import { extractUrl } from '../src/url.js'
 import { Dialog, Icon, IconButton } from './ui.jsx'
 import { hash } from './util.js'
+import { buildCreatorSources } from './sourced.js'
 
 const PLATFORM_LABELS = {
   xiaohongshu: '小红书',
@@ -318,19 +319,19 @@ function CollectDialog({ initialTab = 'creator', initialCreatorId = null, onClos
   )
 }
 
-function CreatorCard({ creator, videos, linkedCount = 0, onOpen }) {
-  const cover = videos.map(video => video.clip?.video?.poster).find(Boolean) || ''
-  const analyzed = videos.filter(video => video.analysis?.status === 'done').length
+function CreatorCard({ creator, sources = [], linkedCount = 0, onOpen }) {
+  const cover = sources.map(source => source.cover).find(Boolean) || ''
+  const analyzed = sources.filter(source => source.video?.analysis?.status === 'done').length
   const open = (event) => {
     if (event?.key && event.key !== 'Enter' && event.key !== ' ') return
     event?.preventDefault?.()
     onOpen()
   }
   return (
-    <article className="md-slib-creator" role="button" tabIndex={0} onClick={open} onKeyDown={open} aria-label={t('查看 {name} 的视频', { name: creator.name })}>
+    <article className="md-slib-creator" role="button" tabIndex={0} onClick={open} onKeyDown={open} aria-label={t('查看 {name} 的素材', { name: creator.name })}>
       <div className="md-slib-creator-cover">
         {cover ? <img src={mediaSrc(cover)} alt="" loading="lazy" /> : <span className={`md-slib-cover-initial tone-${hash(creator.id) % 6}`} aria-hidden="true">{(creator.name || '?').slice(0, 1)}</span>}
-        <span className="md-slib-cover-badge">{t('{n} 条视频', { n: videos.length })}</span>
+        <span className="md-slib-cover-badge">{t('{n} 条素材', { n: sources.length })}</span>
       </div>
       <div className="md-slib-creator-body">
         <div className="md-slib-creator-row">
@@ -344,36 +345,72 @@ function CreatorCard({ creator, videos, linkedCount = 0, onOpen }) {
         {creator.note || creator.bio ? <p className="md-slib-creator-note">{creator.note || creator.bio}</p> : null}
         <div className="md-slib-creator-foot">
           <span>{analyzed ? t('已拆解 {n} 条', { n: analyzed }) : t('还没有拆解')}</span>
-          {linkedCount ? <span>{t('关联 {n} 条灵感', { n: linkedCount })}</span> : null}
-          {videos.some(isBusyVideo) ? <span className="md-slib-live-dot">{t('后台处理中')}</span> : null}
+          {linkedCount ? <span>{t('来源灵感 {n} 条', { n: linkedCount })}</span> : null}
+          {sources.some(source => source.video && isBusyVideo(source.video)) ? <span className="md-slib-live-dot">{t('后台处理中')}</span> : null}
         </div>
       </div>
     </article>
   )
 }
 
-function VideoCard({ video, onOpen }) {
-  const status = videoStatus(video)
-  const hit = firstViral(video)
-  const duration = videoDuration(video)
-  const cover = video.clip?.video?.poster || ''
+function SourceCard({ source, onOpen, onAnalyze, onDragStart, onDragEnd, dragging }) {
+  const video = source.video
+  const item = source.item
+  const status = video
+    ? videoStatus(video)
+    : { key: source.hasVideo ? 'ready' : 'empty', label: source.hasVideo ? t('待拆解') : t('没有视频') }
+  const hit = video ? firstViral(video) : null
+  const duration = video ? videoDuration(video) : Number(source.clip?.video?.dur) > 0 ? Number(source.clip.video.dur) / 1000 : 0
+  const raw = video?.clip?.video?.poster || item?.clip?.video?.poster || ''
+  const itemCount = source.items.length
   const open = (event) => {
     if (event?.key && event.key !== 'Enter' && event.key !== ' ') return
+    if (event && event.target !== event.currentTarget) return
     event?.preventDefault?.()
-    onOpen()
+    if (video) onOpen(video.id)
+    else if (source.hasVideo) onAnalyze(source)
   }
   return (
-    <article className={`md-slib-video-card ${status.key === 'done' ? 'is-done' : ''}`} role="button" tabIndex={0} onClick={open} onKeyDown={open} aria-label={t('查看视频拆解：{title}', { title: video.title || t('未命名视频') })}>
+    <article
+      className={`md-slib-video-card md-slib-source-card ${status.key === 'done' ? 'is-done' : ''} ${dragging ? 'is-dragging' : ''}`}
+      role="button" tabIndex={0} onClick={open} onKeyDown={open}
+      aria-label={video
+        ? t('查看视频拆解：{title}', { title: source.title || t('未命名视频') })
+        : t('拆解这条素材：{title}', { title: source.title || t('未命名素材') })}
+    >
       <div className="md-slib-video-cover">
-        {cover ? <img src={mediaSrc(cover)} alt="" loading="lazy" /> : <span className={`md-slib-cover-initial tone-${hash(video.id) % 6}`} aria-hidden="true"><Icon name="film" size={30} /></span>}
-        <span className="md-slib-video-play" aria-hidden="true"><Icon name="play" size={12} fill /></span>
+        {raw ? <img src={mediaSrc(raw)} alt="" loading="lazy" /> : <span className={`md-slib-cover-initial tone-${hash(source.key) % 6}`} aria-hidden="true"><Icon name="film" size={30} /></span>}
+        <span
+          className="md-slib-source-drag" draggable title={t('拖到拆解区')} aria-label={t('拖动这条素材')}
+          onClick={event => event.stopPropagation()}
+          onDragStart={event => { event.stopPropagation(); onDragStart?.(event, source) }}
+          onDragEnd={event => { event.stopPropagation(); onDragEnd?.() }}
+        ><Icon name="grip" size={14} /></span>
+        {source.hasVideo ? <span className="md-slib-video-play" aria-hidden="true"><Icon name="play" size={12} fill /></span> : null}
         {duration ? <span className="md-slib-video-duration">{mmss(duration)}</span> : null}
       </div>
       <div className="md-slib-video-body">
         <span className={`md-slib-status is-${status.key}`}>{status.label}</span>
-        <strong>{video.title || t('未命名视频')}</strong>
-        <small>{platformLabel(video.platform)}</small>
+        <strong>{source.title || t('未命名素材')}</strong>
+        <small>{platformLabel(source.platform)}</small>
         {hit ? <p className="md-slib-video-hit"><b>{t('爆点')}</b> {mmss(hit.start)} · {hit.label}</p> : null}
+        {itemCount ? (
+          <button
+            type="button" className="md-slib-source-origin"
+            onClick={event => { event.stopPropagation(); openItem(item.id) }}
+            title={t('打开来源灵感')}
+          >
+            <Icon name="link" size={11} />{itemCount > 1 ? t('关联 {n} 条灵感', { n: itemCount }) : t('关联灵感')}
+          </button>
+        ) : null}
+        {!video && source.hasVideo ? (
+          <button
+            type="button" className="md-slib-source-analyze"
+            onClick={event => { event.stopPropagation(); onAnalyze(source) }}
+          >
+            <Icon name="bolt" size={12} />{t('拆解这条素材')}
+          </button>
+        ) : null}
       </div>
     </article>
   )
@@ -656,9 +693,35 @@ function InspirationLink({ item, onUnlink }) {
   )
 }
 
-function CreatorDetail({ creator, videos, inspirations = [], matching = false, onMatch, onBack, onAddVideo, onOpenVideo, onUnlink }) {
+function CreatorDetail({
+  creator, sources = [], related = [], matching = false,
+  onMatch, onBack, onAddVideo, onOpenVideo, onAnalyzeSource, onUnlink,
+}) {
   useLang()
-  const analyzed = videos.filter(video => video.analysis?.status === 'done').length
+  const [draggingKey, setDraggingKey] = React.useState(null)
+  const [dropHover, setDropHover] = React.useState(false)
+  const analyzed = sources.filter(source => source.video?.analysis?.status === 'done').length
+  const beginDrag = (event, source) => {
+    if (!event?.dataTransfer) return
+    event.dataTransfer.effectAllowed = 'copy'
+    event.dataTransfer.setData('application/x-media-desk-source', source.key)
+    event.dataTransfer.setData('text/plain', source.key)
+    setDraggingKey(source.key)
+  }
+  const endDrag = () => setDraggingKey(null)
+  const dragOver = (event) => {
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+    setDropHover(true)
+  }
+  const drop = (event) => {
+    event.preventDefault()
+    setDropHover(false)
+    setDraggingKey(null)
+    const key = event.dataTransfer?.getData('application/x-media-desk-source') || event.dataTransfer?.getData('text/plain') || ''
+    const source = sources.find(row => row.key === key)
+    if (source) onAnalyzeSource?.(source)
+  }
   return (
     <>
       <button type="button" className="md-back md-slib-back" onClick={onBack}><Icon name="chevL" size={13} />{t('返回风格库')}</button>
@@ -670,54 +733,73 @@ function CreatorDetail({ creator, videos, inspirations = [], matching = false, o
           {creator.note ? <p>{creator.note}</p> : null}
           {creator.bio ? <p className="md-slib-profile-bio">{creator.bio}</p> : null}
           <div className="md-slib-profile-stats">
-            <span><b>{videos.length}</b> {t('条视频')}</span>
+            <span><b>{sources.length}</b> {t('条素材')}</span>
             <span><b>{analyzed}</b> {t('条已拆解')}</span>
-            <span><b>{inspirations.length}</b> {t('条关联灵感')}</span>
             {creator.followers ? <span><b>{compactNumber(creator.followers)}</b> {t('粉丝')}</span> : null}
           </div>
         </div>
         <div className="md-slib-profile-actions">
           {creator.url ? <a className="md-btn is-small md-slib-link-btn" href={creator.url} target="_blank" rel="noreferrer"><Icon name="upRight" size={13} />{t('打开主页')}</a> : null}
+          <button type="button" className="md-btn is-small md-slib-link-btn" onClick={onMatch} disabled={matching}>
+            <Icon name="refresh" size={13} />{matching ? t('正在匹配…') : t('重新匹配灵感')}
+          </button>
           <button type="button" className="md-btn is-primary is-small" onClick={onAddVideo}><Icon name="plus" size={13} />{t('添加视频')}</button>
           <IconButton icon="edit" label={t('编辑博主')} onClick={() => editCreator(creator)} />
-          <IconButton icon="trash" label={t('删除博主')} onClick={() => confirmDeleteCreator(creator, videos.length)} />
+          <IconButton icon="trash" label={t('删除博主')} onClick={() => confirmDeleteCreator(creator, sources.length)} />
         </div>
       </section>
-      <section className="md-slib-videos" aria-label={t('博主的视频')}>
+      <section className="md-slib-videos" aria-label={t('素材')}>
         <header className="md-slib-videos-head">
-          <h2>{t('视频')}</h2>
-          <span>{t('点开看 REA Video 拆解')}</span>
+          <h2>{t('素材')}</h2>
+          <span>{t('拖素材到拆解区，或用卡片开始 REA 拆解')}</span>
           <span className="md-grow" />
+          <div
+            className={`md-slib-dropzone ${dropHover ? 'is-over' : ''}`}
+            aria-label={t('REA 拆解区')}
+            onDragEnter={event => { event.preventDefault(); setDropHover(true) }}
+            onDragOver={dragOver}
+            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDropHover(false) }}
+            onDrop={drop}
+          >
+            <Icon name="grip" size={13} />
+            <span>{dropHover ? t('松手开始拆解') : t('拖素材到这里拆解')}</span>
+          </div>
           <button type="button" className="md-pill is-small" onClick={onAddVideo}><Icon name="plus" size={12} />{t('挂一条视频')}</button>
         </header>
-        {videos.length ? (
-          <div className="md-slib-video-grid">{videos.map(video => <VideoCard key={video.id} video={video} onOpen={() => onOpenVideo(video.id)} />)}</div>
+        {sources.length ? (
+          <div className="md-slib-video-grid">
+            {sources.map(source => (
+              <SourceCard
+                key={source.key}
+                source={source}
+                onOpen={onOpenVideo}
+                onAnalyze={onAnalyzeSource}
+                onDragStart={beginDrag}
+                onDragEnd={endDrag}
+                dragging={draggingKey === source.key}
+              />
+            ))}
+          </div>
         ) : (
           <div className="md-slib-empty">
             <span className="md-slib-empty-icon" aria-hidden="true"><Icon name="film" size={24} /></span>
-            <b>{t('这个博主还没有视频')}</b>
-            <p>{t('把想学的 Post 或视频链接挂进来，再一条一条拆开看。')}</p>
+            <b>{t('这个博主还没有可拆解的素材')}</b>
+            <p>{t('把想学的 Post 或视频链接挂进来；关联的灵感里有视频时，也会出现在这里。')}</p>
             <button type="button" className="md-btn is-primary is-small" onClick={onAddVideo}><Icon name="plus" size={13} />{t('添加第一条视频')}</button>
           </div>
         )}
       </section>
-      <section className="md-slib-videos md-slib-inspirations" aria-label={t('关联的灵感')}>
-        <header className="md-slib-videos-head">
-          <h2>{t('关联的灵感')}</h2>
-          <span>{t('来自你已经收藏的帖子、视频和文章')}</span>
-          <span className="md-grow" />
-          <button type="button" className="md-pill is-small" disabled={matching} onClick={onMatch}>
-            <Icon name="refresh" size={12} />{matching ? t('正在匹配…') : t('重新匹配')}
-          </button>
-        </header>
-        {inspirations.length ? (
+      {related.length ? (
+        <section className="md-slib-videos md-slib-related" aria-label={t('其他相关灵感')}>
+          <header className="md-slib-videos-head">
+            <h2>{t('其他相关灵感')}</h2>
+            <span>{t('关联到这位博主，但没有可拆解的视频，仅作参考')}</span>
+          </header>
           <div className="md-slib-insp-grid">
-            {inspirations.map(item => <InspirationLink key={item.id} item={item} onUnlink={onUnlink} />)}
+            {related.map(item => <InspirationLink key={item.id} item={item} onUnlink={onUnlink} />)}
           </div>
-        ) : (
-          <div className="md-slib-insp-empty">{t('还没有匹配到已导入的灵感；可以点「重新匹配」再试一次。')}</div>
-        )}
-      </section>
+        </section>
+      ) : null}
     </>
   )
 }
@@ -737,17 +819,42 @@ export function StyleView() {
   useLiveVideos(videos)
   const activeCreator = creators.find(row => row.id === creatorId) ?? null
   const activeVideo = videos.find(row => row.id === videoId) ?? null
-  const activeCreatorVideos = activeCreator
-    ? videos.filter(video => video.creatorId === activeCreator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    : []
-  const activeCreatorInspirations = activeCreator
-    ? items.filter(item => (item.creatorIds ?? []).includes(activeCreator.id)).sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))
-    : []
+  const library = new Map(creators.map(creator => [creator.id, buildCreatorSources(
+    videos.filter(video => video.creatorId === creator.id),
+    items.filter(item => (item.creatorIds ?? []).includes(creator.id)),
+  )]))
+  const activeEntry = activeCreator ? library.get(activeCreator.id) : null
+  const sourcesTotal = [...library.values()].reduce((sum, entry) => sum + entry.sources.length, 0)
+  const analyzedTotal = [...library.values()].reduce((sum, entry) => sum + entry.sources.filter(source => source.video?.analysis?.status === 'done').length, 0)
   const matchCreator = async (id) => {
     if (!id) return
     setMatchingId(id)
     await matchCreatorInspirations(id)
     setMatchingId(null)
+  }
+  const analyzeSource = async (source) => {
+    if (!activeCreator || !source) return
+    if (source.video) {
+      const video = source.video
+      const skipAnalyze = video.analysis?.status === 'done'
+        || video.analysis?.status === 'running'
+        || video.clip?.status === 'running'
+        || video.clip?.status === 'queued'
+        || video.clip?.status === 'error'
+        || !video.clip?.video?.src
+      setVideoId(video.id)
+      if (!skipAnalyze) await analyzeCreatorVideo(video.id)
+      return
+    }
+    if (!source.item) return
+    if (!source.hasVideo) {
+      toast(t('这条素材里没有可拆解的视频'), { error: true })
+      return
+    }
+    const made = await creatorVideoFromSource({ creatorId: activeCreator.id, itemId: source.item.id })
+    if (!made?.videoId) return
+    setVideoId(made.videoId)
+    await analyzeCreatorVideo(made.videoId)
   }
   const unmatchedCreators = creators.filter(creator => !creator.lastMatchedAt).map(creator => creator.id).join(',')
   React.useEffect(() => {
@@ -764,7 +871,6 @@ export function StyleView() {
     return undefined
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unmatchedCreators])
-  const analyzedCount = videos.filter(video => video.analysis?.status === 'done').length
   const q = query.trim().toLowerCase()
   const shownCreators = q
     ? creators.filter(creator => [creator.name, creator.handle, platformLabel(creator.platform), creator.note, creator.bio].some(value => String(value ?? '').toLowerCase().includes(q)))
@@ -776,15 +882,15 @@ export function StyleView() {
           <section className="md-tile md-i-hero md-style-hero md-slib-hero">
             <div className="md-hero-copy">
               <h1 className="md-i-line">{t('收藏博主，')}<br />{t('拆解他们怎么拍出爆款。')}</h1>
-              <p className="md-slib-lead">{t('喜欢一个博主，把他的主页存下来；想看哪条，就把视频挂到他下面，再用 REA Video 拆开。')}</p>
+              <p className="md-slib-lead">{t('喜欢一个博主，把他的主页存下来；想拆哪条素材，就把它挂到他下面，或从已关联的灵感开始，再用 REA Video 拆开。')}</p>
               <div className="md-hero-actions">
                 <button type="button" className="md-pill is-primary" onClick={() => setCollect({ tab: 'creator' })}><Icon name="plus" size={14} />{t('收藏博主')}</button>
                 <button type="button" className="md-pill" onClick={() => setCollect({ tab: 'post' })}><Icon name="film" size={14} />{t('添加视频')}</button>
               </div>
               <div className="md-slib-hero-stats">
                 <span><b>{creators.length}</b> {t('位博主')}</span>
-                <span><b>{videos.length}</b> {t('条视频')}</span>
-                <span><b>{analyzedCount}</b> {t('条已拆解')}</span>
+                <span><b>{sourcesTotal}</b> {t('条素材')}</span>
+                <span><b>{analyzedTotal}</b> {t('条已拆解')}</span>
               </div>
             </div>
           </section>
@@ -807,7 +913,13 @@ export function StyleView() {
             shownCreators.length ? (
               <div className="md-slib-creator-grid">
                 {shownCreators.map(creator => (
-                  <CreatorCard key={creator.id} creator={creator} videos={videos.filter(video => video.creatorId === creator.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))} linkedCount={items.filter(item => (item.creatorIds ?? []).includes(creator.id)).length} onOpen={() => setCreatorId(creator.id)} />
+                  <CreatorCard
+                    key={creator.id}
+                    creator={creator}
+                    sources={library.get(creator.id)?.sources ?? []}
+                    linkedCount={items.filter(item => (item.creatorIds ?? []).includes(creator.id)).length}
+                    onOpen={() => setCreatorId(creator.id)}
+                  />
                 ))}
               </div>
             ) : (
@@ -831,10 +943,11 @@ export function StyleView() {
       ) : (
         <CreatorDetail
           creator={activeCreator}
-          videos={activeCreatorVideos}
-          inspirations={activeCreatorInspirations}
+          sources={activeEntry?.sources ?? []}
+          related={activeEntry?.related ?? []}
           matching={matchingId === activeCreator.id}
           onMatch={() => matchCreator(activeCreator.id)}
+          onAnalyzeSource={analyzeSource}
           onUnlink={itemId => unlinkCreatorInspiration(activeCreator.id, itemId)}
           onBack={() => { setCreatorId(null); setVideoId(null) }}
           onAddVideo={() => setCollect({ tab: 'post', creatorId: activeCreator.id })}

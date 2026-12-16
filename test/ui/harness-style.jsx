@@ -22,12 +22,26 @@ seed({
   reaAvailable: true,
   state: {
     posts: [],
-    items: [{
-      id: 'it_link_1', kind: 'web', title: '马年快过去了，放自己一马', body: '', source: '小红书', tags: [],
-      url: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', status: 'idea',
-      creatorIds: ['cr_1'], createdAt: '2026-12-16T09:02:00.000Z',
-      clip: { status: 'done', platform: 'xiaohongshu', title: '马年快过去了，放自己一马', sourceUrl: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', video: { src: 'out/sample.webm', poster: 'out/preview-image.png' } },
-    }],
+    items: [
+      {
+        id: 'it_link_1', kind: 'web', title: '马年快过去了，放自己一马', body: '', source: '小红书', tags: [],
+        url: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', status: 'idea',
+        sourceKey: 'xiaohongshu:mahorse', creatorIds: ['cr_1'], createdAt: '2026-12-16T09:02:00.000Z',
+        clip: { status: 'done', platform: 'xiaohongshu', title: '马年快过去了，放自己一马', sourceUrl: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', video: { src: 'out/sample.webm', poster: 'out/preview-image.png' } },
+      },
+      {
+        id: 'it_link_2', kind: 'web', title: '为什么你越努力越焦虑', body: '', source: 'YouTube', tags: [],
+        url: 'https://www.youtube.com/watch?v=abcdefghijk', status: 'idea',
+        sourceKey: 'youtube:why', creatorIds: ['cr_1'], createdAt: '2026-12-15T10:01:00.000Z',
+        clip: { status: 'done', platform: 'youtube', title: '为什么你越努力越焦虑', sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk', video: { src: 'out/sample.webm', poster: 'out/preview-image.png' } },
+      },
+      {
+        id: 'it_link_3', kind: 'web', title: '只可参考、不能做视频拆解的文字帖', body: '', source: '小红书', tags: [],
+        url: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', status: 'idea',
+        sourceKey: 'xiaohongshu:text-only', creatorIds: ['cr_1'], createdAt: '2026-12-15T21:00:00.000Z',
+        clip: { status: 'done', platform: 'xiaohongshu', title: '只可参考、不能做视频拆解的文字帖', sourceUrl: 'https://www.xiaohongshu.com/explore/6b20c82d000000000401babf', images: [{ src: 'out/preview-image.png' }] },
+      },
+    ],
     projects: [], customTags: [], styles: [], angles: [], people: [], skills: [], accounts: [], metrics: [], layouts: {},
     creators: [
       { id: 'cr_1', name: '阿哲不加班', platform: 'douyin', handle: 'azhe', url: 'https://www.douyin.com/user/demo', note: '学他开头 3 秒的钩子和松弛的口播', bio: '有时候我想一点东西', followers: 8341000, lastMatchedAt: '2026-12-16T09:05:00.000Z', createdAt: '2026-12-15T10:00:00.000Z', updatedAt: '2026-12-15T10:00:00.000Z' },
@@ -37,6 +51,7 @@ seed({
       {
         ...videoBase,
         id: 'cv_1',
+        sourceKey: 'youtube:why',
         creatorId: 'cr_1',
         title: '为什么你越努力越焦虑',
         analysis: {
@@ -70,8 +85,8 @@ seed({
           },
         },
       },
-      { ...videoBase, id: 'cv_2', creatorId: 'cr_1', title: '今天只做三件事', clip: { ...videoBase.clip, title: '今天只做三件事' }, createdAt: '2026-12-14T10:00:00.000Z' },
-      { ...videoBase, id: 'cv_3', creatorId: 'cr_2', title: 'One habit that stuck', platform: 'youtube', clip: { ...videoBase.clip, title: 'One habit that stuck' }, analysis: null, createdAt: '2026-12-13T10:00:00.000Z' },
+      { ...videoBase, id: 'cv_2', sourceKey: 'douyin:three', creatorId: 'cr_1', title: '今天只做三件事', clip: { ...videoBase.clip, title: '今天只做三件事' }, createdAt: '2026-12-14T10:00:00.000Z' },
+      { ...videoBase, id: 'cv_3', sourceKey: 'youtube:habit', creatorId: 'cr_2', title: 'One habit that stuck', platform: 'youtube', clip: { ...videoBase.clip, title: 'One habit that stuck' }, analysis: null, createdAt: '2026-12-13T10:00:00.000Z' },
     ],
   },
   settings: { layout: {}, language: 'zh' },

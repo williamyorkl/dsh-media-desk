@@ -50,45 +50,96 @@ await run(process.execPath, [BUILD], { timeout: 120_000 })
 await open()
 await run('agent-browser', ['--cdp', PORT, 'set', 'viewport', '1512', '1100'], { timeout: 30_000 }).catch(() => {})
 
-check('首页：两位博主、三条视频、无横向溢出', await js(`JSON.stringify({
+check('首页：两位博主、四条素材、无横向溢出', await js(`JSON.stringify({
   h1: document.querySelector('.md-slib-hero h1')?.innerText.replace(/\\n/g, ''),
   creators: document.querySelectorAll('.md-slib-creator').length,
   heroStats: [...document.querySelectorAll('.md-slib-hero-stats span')].map(e => e.innerText),
+  badges: [...document.querySelectorAll('.md-slib-cover-badge')].map(e => e.innerText),
   overflow: document.documentElement.scrollWidth > window.innerWidth
 })`), {
   h1: '收藏博主，拆解他们怎么拍出爆款。',
   creators: 2,
-  heroStats: ['2 位博主', '3 条视频', '1 条已拆解'],
+  heroStats: ['2 位博主', '4 条素材', '1 条已拆解'],
+  badges: ['3 条素材', '1 条素材'],
   overflow: false,
 })
 
 await js(`document.querySelectorAll('.md-slib-creator')[0].click(); 'ok'`)
 await sleep(250)
-check('博主详情：两条视频，状态各一，主页与添加按钮都在', await js(`JSON.stringify({
+check('博主详情：一张素材卡对应一个来源，状态、来源和操作都在', await js(`JSON.stringify({
   name: document.querySelector('.md-slib-profile h1')?.innerText,
   videos: [...document.querySelectorAll('.md-slib-video-card')].map(e => e.querySelector('strong')?.innerText),
   statuses: [...document.querySelectorAll('.md-slib-status')].map(e => e.innerText),
   actions: [...document.querySelectorAll('.md-slib-profile-actions .md-btn')].map(e => e.innerText.trim()),
 })`), {
   name: '阿哲不加班',
-  videos: ['为什么你越努力越焦虑', '今天只做三件事'],
-  statuses: ['已拆解', '待拆解'],
-  actions: ['打开主页', '添加视频'],
+  videos: ['马年快过去了，放自己一马', '为什么你越努力越焦虑', '今天只做三件事'],
+  statuses: ['待拆解', '已拆解', '待拆解'],
+  actions: ['打开主页', '重新匹配灵感', '添加视频'],
 })
 
-check('博主详情：导入时匹配到的已有灵感会列在博主名下', await js(`JSON.stringify({
-  count: document.querySelectorAll('.md-slib-insp').length,
-  title: document.querySelector('.md-slib-insp-copy strong')?.innerText,
+check('一源一卡：灵感并进素材来源，不重复计数，非视频灵感降级到参考区', await js(`JSON.stringify({
   stats: [...document.querySelectorAll('.md-slib-profile-stats span')].map(e => e.innerText),
-  button: [...document.querySelectorAll('.md-slib-inspirations .md-pill')].map(e => e.innerText.trim()),
+  origins: [...document.querySelectorAll('.md-slib-source-origin')].map(e => e.innerText.trim()),
+  analyzeButtons: [...document.querySelectorAll('.md-slib-source-analyze')].map(e => e.innerText.trim()),
+  relatedHeading: document.querySelector('.md-slib-related h2')?.innerText,
+  relatedTitle: document.querySelector('.md-slib-related .md-slib-insp-copy strong')?.innerText,
+  relatedCount: document.querySelectorAll('.md-slib-related .md-slib-insp').length,
+  separateInspirationSection: Boolean(document.querySelector('.md-slib-inspirations')),
+  handles: document.querySelectorAll('.md-slib-source-drag').length,
+  dropzone: document.querySelector('.md-slib-dropzone')?.innerText.trim(),
 })`), {
-  count: 1,
-  title: '马年快过去了，放自己一马',
-  stats: ['2 条视频', '1 条已拆解', '1 条关联灵感', '834.1万 粉丝'],
-  button: ['重新匹配'],
+  stats: ['3 条素材', '1 条已拆解', '834.1万 粉丝'],
+  origins: ['关联灵感', '关联灵感'],
+  analyzeButtons: ['拆解这条素材'],
+  relatedHeading: '其他相关灵感',
+  relatedTitle: '只可参考、不能做视频拆解的文字帖',
+  relatedCount: 1,
+  separateInspirationSection: false,
+  handles: 3,
+  dropzone: '拖素材到这里拆解',
 })
 
-await js(`document.querySelectorAll('.md-slib-video-card')[0].click(); 'ok'`)
+// 拖拽素材经过拆解区会高亮；松手后先把它提升成素材，再开始 REA 拆解。
+await js(`(() => {
+  globalThis.__creatorCalls = []
+  const card = [...document.querySelectorAll('.md-slib-video-card')].find(e => e.querySelector('strong')?.innerText === '马年快过去了，放自己一马')
+  const handle = card?.querySelector('.md-slib-source-drag')
+  const zone = document.querySelector('.md-slib-dropzone')
+  const dt = new DataTransfer()
+  handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }))
+  zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, dataTransfer: dt }))
+  zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, dataTransfer: dt }))
+  window.__dragTest = { dt, key: dt.getData('application/x-media-desk-source') }
+  return 'ok'
+})()`)
+await sleep(120)
+check('拖素材经过拆解区会高亮', await js(`JSON.stringify({
+  key: window.__dragTest?.key,
+  over: document.querySelector('.md-slib-dropzone')?.classList.contains('is-over'),
+})`), { key: 'xiaohongshu:mahorse', over: true })
+await js(`(() => {
+  const zone = document.querySelector('.md-slib-dropzone')
+  zone.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: window.__dragTest.dt }))
+  return 'ok'
+})()`)
+await sleep(300)
+check('放到拆解区后自动开始拆解', await js(`JSON.stringify({
+  calls: globalThis.__creatorCalls,
+  over: document.querySelector('.md-slib-dropzone')?.classList.contains('is-over'),
+})`), {
+  calls: [
+    { fn: 'creatorVideoFromSource', creatorId: 'cr_1', itemId: 'it_link_1' },
+    { fn: 'analyzeCreatorVideo', id: 'cv_from_source' },
+  ],
+  over: false,
+})
+
+await js(`(() => {
+  const card = [...document.querySelectorAll('.md-slib-video-card')].find(e => e.querySelector('strong')?.innerText === '为什么你越努力越焦虑')
+  card?.click()
+  return 'ok'
+})()`)
 await sleep(300)
 check('视频拆解：四块内容、爆点/共鸣/结构/表达都有数据', await js(`JSON.stringify({
   title: document.querySelector('.md-slib-dialog-title')?.innerText,
@@ -156,7 +207,11 @@ await sleep(250)
 check('窄屏首页不横向溢出', await js(`document.documentElement.scrollWidth > window.innerWidth`), false)
 await js(`document.querySelectorAll('.md-slib-creator')[0].click(); 'ok'`)
 await sleep(200)
-await js(`document.querySelectorAll('.md-slib-video-card')[0].click(); 'ok'`)
+await js(`(() => {
+  const card = [...document.querySelectorAll('.md-slib-video-card')].find(e => e.querySelector('strong')?.innerText === '为什么你越努力越焦虑')
+  card?.click()
+  return 'ok'
+})()`)
 await sleep(250)
 check('窄屏视频拆解弹窗不横向溢出，弹窗在视口内', await js(`JSON.stringify({
   overflow: document.documentElement.scrollWidth > window.innerWidth,

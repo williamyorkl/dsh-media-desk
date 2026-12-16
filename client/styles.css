@@ -1983,3 +1983,19 @@ button.md-receipt:hover { transform: translateX(2px); }
   .md-slib-insp-grid { grid-template-columns: minmax(0, 1fr); }
   .md-slib-videos-head { flex-wrap: wrap; }
 }
+
+/* 一源一卡：素材是源，拆解是状态；拖拽触发拆解 */
+.md-slib-source-drag { position: absolute; top: 8px; left: 8px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; corner-shape: round; color: #fff; background: rgb(0 0 0 / .48); backdrop-filter: blur(8px); cursor: grab; user-select: none; opacity: .86; transition: opacity .15s, transform .15s; }
+.md-slib-source-drag:hover { opacity: 1; transform: scale(1.06); }
+.md-slib-source-drag:active { cursor: grabbing; }
+.md-slib-source-card.is-dragging { opacity: .5; }
+.md-slib-source-origin { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; padding: 2px 6px; border-radius: 999px; background: var(--hover); color: var(--ink3); font-size: 10.5px; line-height: 16px; transition: color .15s, background .15s; }
+.md-slib-source-origin:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.md-slib-source-analyze { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; height: 24px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); font-size: 11px; line-height: 24px; transition: background .15s; }
+.md-slib-source-analyze:hover { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.md-slib-dropzone { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 999px; border: 1px dashed color-mix(in srgb, var(--primary) 38%, transparent); background: color-mix(in srgb, var(--primary) 4%, transparent); color: var(--ink3); font-size: 11px; line-height: 30px; white-space: nowrap; transition: background .15s, color .15s, border-color .15s, transform .15s; }
+.md-slib-dropzone svg { color: var(--primary); opacity: .7; }
+.md-slib-dropzone.is-over { border-style: solid; border-color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); color: var(--primary); transform: scale(1.02); }
+.md-slib-related { padding-bottom: 20px; }
+.md-slib-related .md-slib-videos-head > span:not(.md-grow) { color: var(--ink3); }
+.md-slib-related .md-slib-insp { background: color-mix(in srgb, var(--card) 78%, transparent); box-shadow: none; border: .5px solid var(--line); }

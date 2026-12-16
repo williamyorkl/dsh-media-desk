@@ -5,6 +5,7 @@ import { ensureThreads } from './threads.js'
 import { layoutProfileOf, normalizeLayouts } from './layout.js'
 import { extractUrl } from './url.js'
 import { parseLink } from './creator.js'
+import { directSourceKey } from './source.js'
 
 const A = name => `media-desk/assets/${name}`
 
@@ -135,6 +136,17 @@ export function migrateState(state) {
       const prefix = title.slice(0, at).replace(/[\s，。！？、；：]+$/u, '').trim()
       if (prefix.length >= 2) item.title = prefix.slice(0, 200)
     }
+  }
+  // 旧数据的来源身份：最终地址可以直接认出；短链由剪藏/匹配时再补。
+  for (const item of state.items ?? []) {
+    if (item.sourceKey) continue
+    const key = directSourceKey(item.url || item.clip?.sourceUrl || '')
+    if (key) item.sourceKey = key
+  }
+  for (const video of state.creatorVideos ?? []) {
+    if (video.sourceKey) continue
+    const key = directSourceKey(video.url || video.clip?.sourceUrl || '')
+    if (key) video.sourceKey = key
   }
   // 素材详情的排版：按媒体分档，跟着内容存在同一个库里
   state.layouts = normalizeLayouts(state.layouts)

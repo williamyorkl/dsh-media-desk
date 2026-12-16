@@ -355,7 +355,14 @@ export const updateCreator = stub
 export const deleteCreator = stub
 export const addCreatorVideo = stub
 export const deleteCreatorVideo = stub
-export const analyzeCreatorVideo = stub
+export async function creatorVideoFromSource(payload) {
+  ;(globalThis.__creatorCalls ??= []).push({ fn: 'creatorVideoFromSource', ...payload })
+  return { videoId: 'cv_from_source', state: snapshot.state }
+}
+export async function analyzeCreatorVideo(id, options = {}) {
+  ;(globalThis.__creatorCalls ??= []).push({ fn: 'analyzeCreatorVideo', id, ...options })
+  return { started: true, state: snapshot.state }
+}
 export const retryCreatorVideoClip = stub
 export const openCreatorVideoReport = stub
 export const matchCreatorInspirations = stub
