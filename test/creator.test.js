@@ -5,7 +5,7 @@ import {
   normalizeCreatorInsights, parseLink, platformLabel,
 } from '../src/creator.js'
 import { reaArgs } from '../src/rea.js'
-import { extractUrl } from '../src/url.js'
+import { extractUrl, unwrapXhsLoginUrl } from '../src/url.js'
 import { cleanProfileName, fetchCreatorProfile, fetchYouTubeAuthor, profileFromXhsHtml, resolveSharedLink, xhsAuthorFromHtml } from '../src/creator-profile.js'
 import { matchItemCreator, reconcileCreatorMatches, unlinkCreatorInspiration } from '../src/creator-match.js'
 import { buildSeed, migrateState } from '../src/seed.js'
@@ -47,6 +47,20 @@ test('extractUrl：从整段分享文案里抽出第一条链接，并去掉句�
   assert.equal(extractUrl('见 https://example.com/a?x=1&y=2。'), 'https://example.com/a?x=1&y=2')
   assert.equal(extractUrl('（https://example.com/a).'), 'https://example.com/a')
   assert.equal(extractUrl('这里没有链接'), '')
+})
+
+const XHS_NOTE_URL = 'https://www.xiaohongshu.com/discovery/item/6766eb3f000000000b0207fe?app_platform=android&xsec_source=app_share&type=video&xsec_token=CBiXM13Sh5W8kJcThI2HVPLqK2hlw4W747s6dxERA9YwY%3D&apptime=1797954747'
+const XHS_LOGIN_URL = `https://www.xiaohongshu.com/login?redirectPath=${encodeURIComponent(XHS_NOTE_URL.replace(/^https:/, 'http:'))}`
+
+test('unwrapXhsLoginUrl：从小红书 302 登录页的 redirectPath 还原原帖链接', () => {
+  const recovered = unwrapXhsLoginUrl(XHS_LOGIN_URL)
+  assert.equal(recovered, XHS_NOTE_URL)
+  assert.equal(new URL(recovered).searchParams.get('xsec_token'), 'CBiXM13Sh5W8kJcThI2HVPLqK2hlw4W747s6dxERA9YwY=')
+  assert.equal(unwrapXhsLoginUrl(XHS_NOTE_URL), '')
+  assert.equal(unwrapXhsLoginUrl('https://www.xiaohongshu.com/login?redirectPath=https%3A%2F%2Fevil.example%2Fx'), '')
+  assert.equal(unwrapXhsLoginUrl('https://www.xiaohongshu.com/login?redirectPath=%2Fexplore%2Fabc'), 'https://www.xiaohongshu.com/explore/abc')
+  assert.equal(unwrapXhsLoginUrl('https://www.xiaohongshu.com/login'), '')
+  assert.equal(unwrapXhsLoginUrl('https://example.com/login?redirectPath=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2Fabc'), '')
 })
 
 test('parseLink：小红书链接保留 xsec_token，打开时不容易被送回登录页', () => {
@@ -209,6 +223,20 @@ test('migrateState：旧版记成笔记的小红书分享文案，自动修成�
   assert.equal(fixed.title, '马年快过去了 放自己一马')
   assert.equal(fixed.autoClip, true)
   assert.equal(state.items.find(it => it.id === 'n2').kind, 'note')
+})
+
+test('migrateState：旧剪藏里的小红书登录页链接还原成原帖并重算 sourceKey', () => {
+  const state = migrateState({
+    items: [{
+      id: 'xhs_login', kind: 'web', title: '小红书 - 你的生活兴趣社区',
+      url: XHS_LOGIN_URL, sourceKey: XHS_LOGIN_URL,
+      clip: { status: 'error', platform: 'xiaohongshu', sourceUrl: XHS_LOGIN_URL },
+    }],
+  })
+  const fixed = state.items.find(it => it.id === 'xhs_login')
+  assert.equal(fixed.url, XHS_NOTE_URL)
+  assert.equal(fixed.clip.sourceUrl, XHS_NOTE_URL)
+  assert.equal(fixed.sourceKey, 'https://www.xiaohongshu.com/explore/6766eb3f000000000b0207fe')
 })
 
 test('creatorFromLink：名字优先用用户输入，其次用主页 handle', () => {

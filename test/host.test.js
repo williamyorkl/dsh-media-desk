@@ -8,7 +8,7 @@ import { assertPublicUrl, harvest, harvestText } from '../src/harvest.js'
 import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/style.js'
 import { articlePrompts, planPrompts } from '../src/ai.js'
 import { migrateState } from '../src/seed.js'
-import { mediaRouteAuth, mediaToken, requestRejection } from '../src/host.js'
+import { mediaRouteAuth, mediaToken, previewAfterHarvest, requestRejection, weakTitle } from '../src/host.js'
 import { localIntent, parseWhen } from '../src/intents.js'
 import { computeInsights, exportSkill, proposeRules } from '../src/learn.js'
 import { applyOps } from '../src/ops.js'
@@ -221,6 +221,20 @@ test('harvest 解析元信息，并拦截跳转到内网', async () => {
 
   const redirect = async () => new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/admin' } })
   await assert.rejects(harvest('https://93.184.216.34/u', redirect), /本机|内网/)
+})
+
+test('previewAfterHarvest：小红书登录页的标题、图标和 URL 不写进原帖', () => {
+  const note = 'https://www.xiaohongshu.com/discovery/item/6766eb3f000000000b0207fe?xsec_source=app_share&xsec_token=abc%3D'
+  const login = `https://www.xiaohongshu.com/login?redirectPath=${encodeURIComponent(note.replace(/^https:/, 'http:'))}`
+  const preview = previewAfterHarvest(note, {
+    url: login, title: '小红书 - 你的生活兴趣社区', description: '', image: 'https://picasso-static.xiaohongshu.com/favicon.png', siteName: 'xiaohongshu.com',
+  })
+  assert.deepEqual(preview, { url: note, title: '', description: '', image: null, siteName: 'xiaohongshu.com' })
+  assert.equal(weakTitle('小红书 - 你的生活兴趣社区', note), true)
+  assert.equal(weakTitle('真实的笔记标题', note), false)
+
+  const normal = { url: 'https://example.com/final', title: '标题', description: '简介', image: 'https://example.com/a.jpg', siteName: 'example.com' }
+  assert.deepEqual(previewAfterHarvest('https://example.com/start', normal), normal)
 })
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
