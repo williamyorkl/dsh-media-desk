@@ -71,6 +71,12 @@ git push origin main
 - UI 回归 `test/ui/style-test.mjs` + `test/ui/harness-style.html`：博主卡→详情→拆解弹窗、时间跳转、添加视频弹窗、窄屏不溢出；`test/ui/harness-writing.html` 检查写作风格与规则弹窗
 - 改了这里：`npm test`、`npm run build`、`node test/ui/build.mjs`，有 CDP 再跑 `CDP_PORT=<port> node test/ui/style-test.mjs`
 
+## 小红书 App 分享直链：登录 302 不能当成原帖（2026-12-23）
+
+- `www.xiaohongshu.com/discovery/item/...?...xsec_source=app_share` 用桌面 UA 抓预览会 302 到 `/login?redirectPath=<原帖>`。此前 `addFromUrl` 把 `harvest().url` 存进 `item.url`，随后 `xhs_download.py` 只拿到登录页，剪藏报 `Command failed`（脚本真实错误在 stdout，`err.message` 看不到）。
+- 修复：`src/url.js` 的 `unwrapXhsLoginUrl()` 从 `redirectPath` 还原原帖；`previewAfterHarvest()` 丢弃登录页标题/图标；`addFromUrl` 与 `startClip` 都会解包；`migrateState` 修旧数据并重算 `sourceKey`。
+- 回归：`test/creator.test.js`（解包、迁移）、`test/host.test.js`（预览不被登录页污染、weakTitle）。
+
 ## 和上游同步
 
 上游发新版时不要直接 `git pull` 了事，先看清它改了什么。

@@ -3,7 +3,7 @@ import { currentLang, normalizeLang } from './i18n.js'
 import { PRESET_VERSION, migratePresets, presetText, seedPresets } from './style-presets.js'
 import { ensureThreads } from './threads.js'
 import { layoutProfileOf, normalizeLayouts } from './layout.js'
-import { extractUrl } from './url.js'
+import { extractUrl, unwrapXhsLoginUrl } from './url.js'
 import { parseLink } from './creator.js'
 import { directSourceKey } from './source.js'
 
@@ -119,6 +119,16 @@ export function migrateState(state) {
   // 风格库：博主 → 视频 → REA 拆解。旧的风格预设/写作规则留在 styles / skills 里，继续供写稿使用。
   if (!Array.isArray(state.creators)) state.creators = []
   if (!Array.isArray(state.creatorVideos)) state.creatorVideos = []
+  // 旧剪藏把小红书 App 分享直链的 302 登录页当成了原帖地址；
+  // 从 redirectPath 还原原帖，并重算 sourceKey，重试时才能拿到真正的链接。
+  for (const item of state.items ?? []) {
+    const original = unwrapXhsLoginUrl(item.url || item.clip?.sourceUrl || '')
+    if (!original) continue
+    if (item.url) item.url = original
+    if (item.clip?.sourceUrl) item.clip.sourceUrl = original
+    const key = directSourceKey(original)
+    if (key) item.sourceKey = key
+  }
   // 旧版首页只认「整段输入以 http 开头」，所以整段小红书分享文案会被记成笔记。
   // 已经带着社交平台链接的笔记补成链接条目，打开后就会走正常的剪藏流程。
   for (const item of state.items ?? []) {

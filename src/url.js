@@ -24,3 +24,35 @@ export function extractUrl(text) {
   }
   return url
 }
+
+function isXhsHost(hostname) {
+  const host = String(hostname ?? '').toLowerCase()
+  return host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')
+}
+
+/**
+ * 小红书 App 分享直链对桌面 UA 会 302 到 /login?redirectPath=...
+ * 登录页把原帖地址包在 redirectPath 里；把它解出来，别把登录页当成原帖。
+ * @param {string} raw - 可能被登录页包裹的链接。
+ * @returns {string} 原帖地址；不是小红书登录跳转时返回空字符串。
+ */
+export function unwrapXhsLoginUrl(raw) {
+  let url
+  try {
+    url = new URL(String(raw ?? '').trim())
+  } catch {
+    return ''
+  }
+  if (!isXhsHost(url.hostname) || !/^\/login(?:\/|$)/i.test(url.pathname)) return ''
+  const redirect = url.searchParams.get('redirectPath')
+  if (!redirect) return ''
+  let target
+  try {
+    target = new URL(redirect, url.origin)
+  } catch {
+    return ''
+  }
+  if (!isXhsHost(target.hostname) || /^\/login(?:\/|$)/i.test(target.pathname)) return ''
+  target.protocol = 'https:'
+  return target.toString()
+}

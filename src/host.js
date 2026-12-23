@@ -46,7 +46,7 @@ import { publicSettings, Settings, imageReady } from './settings.js'
 import { normalizeStyle, referenceExcerpt, stylePrompts } from './style.js'
 import { creatorInsightPrompts, extractReaBreakdown, linkKey, normalizeCreatorInsights, parseLink, platformLabel as creatorPlatformLabel, sameCreator } from './creator.js'
 import { reaBinary, runReaDecompose } from './rea.js'
-import { extractUrl } from './url.js'
+import { extractUrl, unwrapXhsLoginUrl } from './url.js'
 import { fetchCreatorProfile, resolveSharedLink } from './creator-profile.js'
 import { itemSourceUrl, reconcileCreatorMatches, unlinkCreatorInspiration } from './creator-match.js'
 import { resolveSourceKey } from './source.js'
@@ -324,14 +324,37 @@ async function importAccountRoute(ctx, store, desk, body) {
   }
 }
 
+/**
+ * 链接预览要保存的字段。
+ * 小红书 App 分享直链的桌面预览请求会被 302 到登录页：登录页的标题和图标不能当成原帖数据，
+ * 原链接也必须保住（登录页的 redirectPath 里才有原帖地址）。
+ * @param {string} url - 交给 harvest 的链接。
+ * @param {object} info - harvest 返回的预览。
+ * @returns {{url: string, title: string, description: string, image: string|null, siteName: string}}
+ */
+export function previewAfterHarvest(url, info) {
+  if (unwrapXhsLoginUrl(info?.url)) {
+    return { url, title: '', description: '', image: null, siteName: info?.siteName || '' }
+  }
+  return {
+    url: info?.url || url,
+    title: info?.title || '',
+    description: info?.description || '',
+    image: info?.image || null,
+    siteName: info?.siteName || '',
+  }
+}
+
 async function addFromUrl(ctx, store, desk, body) {
   const input = String(body.url || '').trim()
-  const url = extractUrl(input) || input
+  const found = extractUrl(input) || input
+  const url = unwrapXhsLoginUrl(found) || found
   if (!/^https?:\/\//i.test(url)) throw Object.assign(new Error(tr('没找到链接，请贴一条链接或包含链接的分享文案')), { status: 400 })
   const info = await harvest(url)
+  const preview = previewAfterHarvest(url, info)
   const op = {
-    op: 'add_item', kind: 'web', title: body.title || info.title || url, body: body.note || info.description || '', url: info.url, source: info.siteName, tags: Array.isArray(body.tags) ? body.tags : [],
-    media: info.image ? { src: info.image } : null,
+    op: 'add_item', kind: 'web', title: body.title || preview.title || preview.url, body: body.note || preview.description || '', url: preview.url, source: preview.siteName, tags: Array.isArray(body.tags) ? body.tags : [],
+    media: preview.image ? { src: preview.image } : null,
     // 收藏时就说清楚放哪个池：片源不跑转录和拆解
     ...(Array.isArray(body.pools) ? { pools: body.pools } : {}),
   }
@@ -1880,6 +1903,7 @@ export function weakTitle(title, url = '') {
   if (/^https?:\/\//i.test(text)) return true
   if (/^[-–—\s]*YouTube\s*$/i.test(text)) return true
   if (/^-?\s*微博$/.test(text)) return true
+  if (/^小红书(?:\s*[-–—|·]\s*你的生活兴趣社区)?$/.test(text)) return true
   return false
 }
 
@@ -1890,7 +1914,9 @@ async function startClip(ctx, store, desk, id) {
   const state = await store.read()
   const item = state.items.find(row => row.id === id)
   if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
-  const link = String(item.url || '').trim() || (/(https?:\/\/[^\s"'）)]+)/.exec(String(item.body || ''))?.[1] ?? '')
+  const rawLink = String(item.url || '').trim() || (/(https?:\/\/[^\s"'）)]+)/.exec(String(item.body || ''))?.[1] ?? '')
+  // 旧数据可能把小红书的 login?redirectPath=... 当成了链接，重试剪藏时还原原帖地址。
+  const link = unwrapXhsLoginUrl(rawLink) || rawLink
   if (!/^https?:\/\//.test(link)) throw Object.assign(new Error(tr('这条灵感没有可剪藏的链接')), { status: 400 })
   const platform = platformOf(link)
   // 纯片源：不转录、不拆解，存下来就完事
@@ -1899,7 +1925,10 @@ async function startClip(ctx, store, desk, id) {
   desk.clips.set(id, { status: 'running', platform, startedAt })
   await store.mutate(tr('剪藏《{title}》', { title: item.title.slice(0, 12) }), (draft) => {
     const target = draft.items.find(row => row.id === id)
-    if (target) target.clip = { status: 'running', platform, sourceUrl: link, startedAt }
+    if (target) {
+      target.clip = { status: 'running', platform, sourceUrl: link, startedAt }
+      if (link !== rawLink) target.url = link
+    }
     return draft
   }, { undoable: false })
   ;(async () => {
