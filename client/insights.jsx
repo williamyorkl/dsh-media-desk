@@ -7,6 +7,7 @@ import { lang, plural, t, useLang } from './i18n.js'
 import { Icon, Segmented } from './ui.jsx'
 const clip = (text, n) => (text.length > n ? `${text.slice(0, n).trimEnd()}…` : text)
 import { PLATFORMS, compact, platformChoices, displayItem, fmtDate, posterOf, dayKey } from './util.js'
+import { zoomOf } from './zoom.js'
 
 /** 带数量的文字：英文在 1 时用单数那条 key；{s} 给共用词典里写成 piece{s} 的那种。 */
 function count(n, one, other, vars = {}) {
@@ -44,7 +45,8 @@ function TrendChart({ daily: rows, field }) {
   const labelEvery = Math.ceil(daily.length / Math.max(Math.floor(width / 72), 2))
   const onMove = (event) => {
     const rect = event.currentTarget.getBoundingClientRect()
-    const ratio = (event.clientX - rect.left - pad.l) / (width - pad.l - pad.r)
+    const z = zoomOf(event.currentTarget)
+    const ratio = ((event.clientX - rect.left) / z - pad.l) / (width - pad.l - pad.r)
     setHover(Math.max(0, Math.min(daily.length - 1, Math.round(ratio * (daily.length - 1)))))
   }
   const point = hover === null ? null : daily[hover]

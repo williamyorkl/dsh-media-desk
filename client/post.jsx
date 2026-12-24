@@ -15,6 +15,7 @@ import { VideoPanel } from './video.jsx'
 import { VoicePanel } from './voice.jsx'
 import { DecomposePanel, FlowSteps } from './flow.jsx'
 import { sliceDraft } from '../src/flow.js'
+import { zoomOf } from './zoom.js'
 
 const mmss = (seconds) => {
   const total = Math.max(0, Math.round(Number(seconds) || 0))
@@ -97,6 +98,7 @@ export function PostView() {
     const mirror = mirrorRef.current
     const wrap = wrapRef.current
     if (!mirror || !wrap) return
+    const z = zoomOf(wrap)
     const wrapRect = wrap.getBoundingClientRect()
     mirror.style.width = `${area.clientWidth}px`
     mirror.style.height = `${area.clientHeight}px`
@@ -107,7 +109,7 @@ export function PostView() {
       probe.textContent = '\u200b'
       mirror.appendChild(probe)
       const rect = probe.getBoundingClientRect()
-      const top = rect.top - wrapRect.top - area.scrollTop
+      const top = (rect.top - wrapRect.top) / z - area.scrollTop
       if (top < -4 || top > area.clientHeight) continue
       next.push({ mark, left: 2, top: top + Math.max(6, fontSize * 0.55) })
     }
@@ -287,9 +289,10 @@ export function PostView() {
     const rect = marker.getBoundingClientRect()
     const width = 300
     const height = 320
+    const z = zoomOf(area)
     setMenu({
-      left: Math.min(Math.max(8, rect.left), window.innerWidth - width - 8),
-      top: Math.min(Math.max(8, rect.bottom + 6), window.innerHeight - height - 8),
+      left: Math.min(Math.max(8, rect.left / z), window.innerWidth / z - width - 8),
+      top: Math.min(Math.max(8, rect.bottom / z + 6), window.innerHeight / z - height - 8),
     })
   }
 
@@ -569,7 +572,8 @@ export function PostView() {
           className={`md-draft-mark ${range.kind === 'note' ? 'is-note' : ''}`}
           onMouseEnter={(event) => {
             const rect = event.currentTarget.getBoundingClientRect()
-            showTip({ left: Math.min(rect.left, window.innerWidth - TIP_WIDTH - 8), top: rect.bottom + 8, range })
+            const z = zoomOf(event.currentTarget)
+            showTip({ left: Math.min(rect.left / z, window.innerWidth / z - TIP_WIDTH - 8), top: rect.bottom / z + 8, range })
           }}
           onMouseLeave={() => lingerTip(REF_LINGER_MS)}
           onClick={() => {
@@ -767,12 +771,14 @@ export function PostView() {
                     aria-label={t('这段和 AI 讨论过')}
                     onMouseEnter={(event) => {
                       const rect = event.currentTarget.getBoundingClientRect()
-                      showTip({ left: Math.min(rect.right + 8, window.innerWidth - TIP_WIDTH - 8), top: rect.top, aiMark: dot.mark })
+                      const z = zoomOf(event.currentTarget)
+                      showTip({ left: Math.min((rect.right + 8) / z, window.innerWidth / z - TIP_WIDTH - 8), top: rect.top / z, aiMark: dot.mark })
                     }}
                     onMouseLeave={() => lingerTip(TIP_LINGER_MS)}
                     onFocus={(event) => {
                       const rect = event.currentTarget.getBoundingClientRect()
-                      showTip({ left: Math.min(rect.right + 8, window.innerWidth - TIP_WIDTH - 8), top: rect.top, aiMark: dot.mark })
+                      const z = zoomOf(event.currentTarget)
+                      showTip({ left: Math.min((rect.right + 8) / z, window.innerWidth / z - TIP_WIDTH - 8), top: rect.top / z, aiMark: dot.mark })
                     }}
                     onBlur={() => lingerTip(TIP_LINGER_MS)}
                     onClick={() => { hideTip(); openMarkThread(dot.mark) }}

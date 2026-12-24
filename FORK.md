@@ -25,6 +25,29 @@ git push origin main
 分支前缀：`feat/` `fix/` `chore/` `docs/`。提交信息用中文，一句话说清「改了什么、为什么」。
 改了行为就补 `test/` 下对应用例——这是合回 main 的门槛，不是可选步骤。
 
+## 界面字号缩放（⌘+ / ⌘0，2026-12-24）
+
+- 快捷键：⌘+（macOS 实际按的是 ⌘=，Shift 的 + 也认）放大，⌘− 缩小，⌘0 回到 100%；Windows/Linux 用 Ctrl。
+  `.md-root` 可见时由 window capture 监听拦走（preventDefault + stopImmediatePropagation），不会触发浏览器整页缩放；
+  切去别的 DSH 面板后监听随组件卸载，不抢快捷键。
+- 实现：`client/zoom.js` 只管数字（档位 `[1, 1.1, 1.25, 1.5, 1.75, 2]`、快捷键判定、localStorage 键
+  `dsh-media-desk:zoom`）。缩放写在 `.md-root` 的 `--md-zoom` 上，`styles.css` 里 `zoom: var(--md-zoom, 1)`。
+  width/height 仍是 100%：CSS zoom 让 md-root 的容器查询看到缩放后的 CSS 宽度（1512 宽、150% → 1008），
+  原有的 `@container md-root` 断点自己重排——不是 transform 硬拉。
+- 封顶 200%：再往上（250% 时 1512 宽只剩 605 CSS px）330px 的右侧栏会把正文挤到一行一两个字，
+  原布局没有更窄的断点，所以不把那些档位露出来。另补了一段 `@container md-root (max-width: 760px)`：
+  顶栏导航改成可横滑、按钮不再被挤得溢出、收起版本号——真实宿主主区 1230 宽 + 200% 时也不挤叠
+  （`zoom-test` 里专门有这一段）。
+- 缩放后顶栏出现比例徽标（点一下回 100%），toast 报「界面缩放 125%」；刷新/重开保留比例。
+- 坐标换算：CSS zoom 下 `getBoundingClientRect` / `clientX/Y` 仍是屏幕像素，但元素内联的 left/top 是缩放前的 CSS 像素。
+  `zoomOf(el)` 读 `.md-root` 的 `--md-zoom`；换算过的地方：post 的选区菜单 / 悬浮提示 / AI 圆点镜像、canvas 拖动与滚轮、
+  studio 选中气泡与展开动画、insights 图表 pointer、lightbox 手势与滚轮、video 预览的视口尺寸。都除以 z；z=1 时行为不变。
+- 回归：`test/zoom.test.js`（档位 / 快捷键 / localStorage）；`test/ui/harness-zoom.jsx` + `test/ui/zoom-test.mjs`
+  （真 Desk、CDP 逐档核对不横向溢出 / 顶栏不挤出去 / 正文和右侧栏不重叠、⌘0 复位、徽标点击、刷新保留）。
+  `node test/ui/build.mjs` 会多打 `out/harness-zoom.js`。
+- 注意：`npm run ui-test` 里 video-test 的 3 条「跳完接着播 / 点完自动播起来 / 播放器在走」在当前 Chrome 上
+  baseline（main）也失败（自动播放策略），与缩放无关。
+
 ## 六步创作流程（收集 → 拆解 → 视频稿 → 配音 → 修改 → 剪辑）
 
 帖子页不再把「审稿润色 / 口播稿 / 视频稿」和「参考 / 片源 / 标注」两套入口混在页头；

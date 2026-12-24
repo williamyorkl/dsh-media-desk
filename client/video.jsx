@@ -6,6 +6,7 @@ import { previewBox } from './preview-layout.js'
 import { jumpStuck, locate, seekVideo } from './seek.js'
 import { Icon, IconButton } from './ui.jsx'
 import { needsSameOriginMediaFetch } from './media.js'
+import { zoomOf } from './zoom.js'
 
 /** 卡里有几个片段：认「[片段 01｜…]」「## 片段 01｜…」「[画面：…]」这些写法。 */
 export function countSegments(text) {
@@ -31,9 +32,12 @@ function assetPreviewMode(asset) {
 
 /** 预览弹窗可用的窗口尺寸。 */
 function useViewportSize() {
-  const read = () => (typeof window === 'undefined'
-    ? { width: 1280, height: 800 }
-    : { width: window.innerWidth, height: window.innerHeight })
+  const read = () => {
+    if (typeof window === 'undefined') return { width: 1280, height: 800 }
+    // CSS zoom 之后 window.innerWidth 还是屏幕像素，弹窗里的 CSS 像素是它的 1/zoom
+    const z = zoomOf(document.querySelector('.md-root'))
+    return { width: window.innerWidth / z, height: window.innerHeight / z }
+  }
   const [size, setSize] = React.useState(read)
   React.useEffect(() => {
     const onResize = () => setSize(read())

@@ -10,6 +10,7 @@ import { ReferencePanel } from './reference.jsx'
 import { Icon, IconButton } from './ui.jsx'
 import { WritingStylesDialog } from './writing.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
+import { zoomOf } from './zoom.js'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
 
@@ -230,7 +231,8 @@ function ArticleTile({ item, live, open, onToggle, onView, tileRef }) {
     }
     const rect = selection.getRangeAt(0).getBoundingClientRect()
     const box = tileRef.current.getBoundingClientRect()
-    setPicked({ text: value, x: Math.max(70, Math.min(rect.left - box.left + rect.width / 2, box.width - 70)), y: rect.top - box.top })
+    const z = zoomOf(tileRef.current)
+    setPicked({ text: value, x: Math.max(70, Math.min((rect.left - box.left + rect.width / 2) / z, box.width / z - 70)), y: (rect.top - box.top) / z })
   }
   const words = textLength(text)
   // 正在写和写好的稿子看它自己的体裁；还没写的看当前选的
@@ -381,7 +383,8 @@ function Sheet({ item, live }) {
   const expand = (name) => {
     const box = bento.current.getBoundingClientRect()
     const rect = tiles.current[name].getBoundingClientRect()
-    origin.current = { left: `${rect.left - box.left}px`, top: `${rect.top - box.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }
+    const z = zoomOf(bento.current)
+    origin.current = { left: `${(rect.left - box.left) / z}px`, top: `${(rect.top - box.top) / z}px`, width: `${rect.width / z}px`, height: `${rect.height / z}px` }
     setOpen(name)
   }
   const collapse = React.useCallback(() => {
@@ -391,7 +394,8 @@ function Sheet({ item, live }) {
       if (reducedMotion() || !el || !origin.current) return null
       closing.current = true
       const box = bento.current.getBoundingClientRect()
-      const animation = el.animate([{ left: '0px', top: '0px', width: `${box.width}px`, height: `${box.height}px` }, origin.current], { duration: SPRING_SNAP.duration, easing: SPRING_SNAP.easing, fill: 'forwards' })
+      const z = zoomOf(bento.current)
+      const animation = el.animate([{ left: '0px', top: '0px', width: `${box.width / z}px`, height: `${box.height / z}px` }, origin.current], { duration: SPRING_SNAP.duration, easing: SPRING_SNAP.easing, fill: 'forwards' })
       animation.onfinish = () => {
         closing.current = false
         animation.cancel()
@@ -406,7 +410,8 @@ function Sheet({ item, live }) {
   React.useLayoutEffect(() => {
     if (!open || reducedMotion()) return
     const box = bento.current.getBoundingClientRect()
-    tiles.current[open]?.animate([origin.current, { left: '0px', top: '0px', width: `${box.width}px`, height: `${box.height}px` }], { duration: SPRING_SOFT.duration, easing: SPRING_SOFT.easing })
+    const z = zoomOf(bento.current)
+    tiles.current[open]?.animate([origin.current, { left: '0px', top: '0px', width: `${box.width / z}px`, height: `${box.height / z}px` }], { duration: SPRING_SOFT.duration, easing: SPRING_SOFT.easing })
   }, [open])
 
   React.useEffect(() => {
@@ -532,7 +537,8 @@ export function Studio() {
     if (!id || !el || reducedMotion()) return
     if (origin) {
       const box = el.getBoundingClientRect()
-      const inset = `inset(${origin.y - box.top}px ${box.right - origin.x - origin.w}px ${box.bottom - origin.y - origin.h}px ${origin.x - box.left}px round 20px)`
+      const z = zoomOf(el)
+      const inset = `inset(${(origin.y - box.top) / z}px ${(box.right - origin.x - origin.w) / z}px ${(box.bottom - origin.y - origin.h) / z}px ${(origin.x - box.left) / z}px round 20px)`
       el.animate([{ clipPath: inset }, { clipPath: 'inset(0px 0px 0px 0px round 0px)' }], { duration: SPRING_SOFT.duration, easing: SPRING_SOFT.easing })
     } else {
       el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'ease-out' })

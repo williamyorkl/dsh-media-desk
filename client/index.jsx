@@ -18,6 +18,7 @@ import { lang, subscribeLang, t, useLang } from './i18n.js'
 import { updateUrl, useVersionInfo } from './version.js'
 import { Dialog, FormDialog, Icon, IconButton, Toast } from './ui.jsx'
 import { extractUrl } from '../src/url.js'
+import { readZoom, writeZoom, zoomAction, zoomIn, zoomOf, zoomOut, zoomPercent } from './zoom.js'
 
 const PANEL_ID = 'media-desk'
 
@@ -177,7 +178,7 @@ class DeskBoundary extends React.Component {
   }
 }
 
-function Desk() {
+export function Desk() {
   // 切换语言时整棵树重新渲染
   useLang()
   const ready = useDesk(s => Boolean(s.state))
@@ -188,6 +189,15 @@ function Desk() {
   const rootRef = React.useRef(null)
   const [width, setWidth] = React.useState(1600)
   const narrow = width < 1020
+  // 整棵界面的缩放（⌘+ / ⌘0）。存在 localStorage，刷新/重开还在；默认 100%。
+  const [zoom, setZoom] = React.useState(readZoom)
+  const zoomRef = React.useRef(zoom)
+  zoomRef.current = zoom
+  const setZoomLevel = React.useCallback((next) => {
+    zoomRef.current = next
+    setZoom(next)
+    writeZoom(next)
+  }, [])
 
   React.useEffect(() => { loadDesk() }, [])
   // 窗口窄的时候对话栏会盖住内容，默认收起，需要时再打开
@@ -212,6 +222,28 @@ function Desk() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [canUndo])
+  // 字号缩放：和浏览器一样，⌘+ 放大、⌘− 缩小、⌘0 复位。换成自己的 CSS zoom，
+  // 所以要先拦掉页面默认缩放；工作台不在屏幕上时（比如切去别的面板）不抢快捷键。
+  React.useEffect(() => {
+    const onKey = (event) => {
+      const action = zoomAction(event)
+      if (!action) return
+      const el = rootRef.current
+      if (!el || !el.isConnected || el.getClientRects().length === 0) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      const current = zoomRef.current
+      const next = action === 'in' ? zoomIn(current) : action === 'out' ? zoomOut(current) : 1
+      setZoomLevel(next)
+      toast(t('界面缩放 {percent}%', { percent: Math.round(next * 100) }))
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [setZoomLevel])
+  // 缩放换了以后，等尺寸的代码（图表、选区菜单、预览）要按新的窗口尺寸重算一遍
+  React.useEffect(() => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('resize'))
+  }, [zoom])
 
   // 工作区有自己的对话栏
   const focused = useDesk(s => Boolean(s.focusId))
@@ -219,7 +251,7 @@ function Desk() {
   const layoutOpen = useDesk(s => s.layoutOpen)
   const Active = VIEWS[view] ?? HomeView
   return (
-    <div className={`md-root ${narrow ? 'is-narrow' : ''} ${width < 780 ? 'is-compact' : ''} ${showDock ? 'has-dock' : ''}`} ref={rootRef}>
+    <div className={`md-root ${narrow ? 'is-narrow' : ''} ${width < 780 ? 'is-compact' : ''} ${showDock ? 'has-dock' : ''}`} ref={rootRef} data-zoom={zoom} style={{ '--md-zoom': zoom }}>
       <style>{css}</style>
       <div className="md-ambient" aria-hidden="true"><i /><i /><i /></div>
       <div className="md-main">
@@ -235,6 +267,11 @@ function Desk() {
           {ready ? <ModelButton /> : null}
           {ready ? <UpdateBadge /> : null}
           <IconButton icon="gear" label={t('设置')} onClick={() => setDesk({ settingsOpen: true })} />
+          {zoom !== 1 ? (
+            <button type="button" className="md-zoom-chip" aria-label={t('界面缩放 {percent}%（⌘+ 放大，⌘0 恢复 100%）', { percent: Math.round(zoom * 100) })}
+              title={t('界面缩放 {percent}%（⌘+ 放大，⌘0 恢复 100%）', { percent: Math.round(zoom * 100) })}
+              onClick={() => { setZoomLevel(1); toast(t('界面缩放 {percent}%', { percent: 100 })) }}>{zoomPercent(zoom)}</button>
+          ) : null}
           <span className="md-plug-ver" title="插件版本">v2.29.2</span>
           {showDock ? null : <button type="button" className="md-open-dock" onClick={() => setDesk({ dockOpen: true })}><Icon name="chat" size={15} />{t('助手')}</button>}
         </header>
@@ -298,7 +335,8 @@ function Lightbox() {
     const el = stageRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    zoomAt(factor, rect.width / 2, rect.height / 2)
+    const z = zoomOf(el)
+    zoomAt(factor, rect.width / z / 2, rect.height / z / 2)
   }
 
   React.useEffect(() => { reset() }, [index, box])
@@ -312,6 +350,8 @@ function Lightbox() {
         close()
         return
       }
+      // ⌘+ / ⌘− / ⌘0 交给整页的字号缩放（见 Desk），这里不抢
+      if (event.metaKey || event.ctrlKey || event.altKey) return
       if (event.key === 'ArrowRight' && index < images.length - 1) go(index + 1)
       if (event.key === 'ArrowLeft' && index > 0) go(index - 1)
       if (event.key === '+' || event.key === '=') zoomBy(1.25)
@@ -329,11 +369,12 @@ function Lightbox() {
     const onWheel = (event) => {
       event.preventDefault()
       const rect = el.getBoundingClientRect()
+      const z = zoomOf(el)
       if (event.ctrlKey) {
-        zoomAt(Math.exp(-event.deltaY * 0.01), event.clientX - rect.left, event.clientY - rect.top)
+        zoomAt(Math.exp(-event.deltaY * 0.01), (event.clientX - rect.left) / z, (event.clientY - rect.top) / z)
         return
       }
-      setView(v => (v.scale > 1 ? { ...v, x: v.x - event.deltaX, y: v.y - event.deltaY } : v))
+      setView(v => (v.scale > 1 ? { ...v, x: v.x - event.deltaX / z, y: v.y - event.deltaY / z } : v))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
@@ -351,7 +392,8 @@ function Lightbox() {
     const dx = event.clientX - start.x
     const dy = event.clientY - start.y
     dragRef.current = { ...start, x: event.clientX, y: event.clientY }
-    setView(v => ({ ...v, x: v.x + dx, y: v.y + dy }))
+    const z = zoomOf(event.currentTarget)
+    setView(v => ({ ...v, x: v.x + dx / z, y: v.y + dy / z }))
   }
   const onPointerUp = (event) => {
     if (dragRef.current?.id !== event.pointerId) return
@@ -363,7 +405,8 @@ function Lightbox() {
     if (!el) return
     if (view.scale > 1) { reset(); return }
     const rect = el.getBoundingClientRect()
-    zoomTo(2.5, event.clientX - rect.left, event.clientY - rect.top)
+    const z = zoomOf(el)
+    zoomTo(2.5, (event.clientX - rect.left) / z, (event.clientY - rect.top) / z)
   }
 
   if (!box || !src) return null

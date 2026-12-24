@@ -11,6 +11,7 @@ import { relatedIdeas, relatedLayout } from './related.js'
 import { SPRING_SOFT, computeStreak, displayItem, hash, posterOf, reducedMotion, isIdea } from './util.js'
 import { inPool } from '../src/pools.js'
 import { extractUrl } from '../src/url.js'
+import { zoomOf } from './zoom.js'
 
 // useSyncExternalStore 的快照必须稳定：state 还没到时的空数组用同一个引用
 const EMPTY_LIST = []
@@ -300,6 +301,7 @@ function Scatter() {
     const cardEl = event.target.closest('[data-node]')
     const startX = event.clientX
     const startY = event.clientY
+    const z = zoomOf(stageRef.current)
     const c = cam.current
     let moved = false
     suppressClick.current = false
@@ -308,8 +310,8 @@ function Scatter() {
       const id = cardEl.dataset.node
       const origin = posOf(items.find(i => i.id === id))
       const onMove = (e) => {
-        const dx = (e.clientX - startX) / c.s
-        const dy = (e.clientY - startY) / c.s
+        const dx = (e.clientX - startX) / z / c.s
+        const dy = (e.clientY - startY) / z / c.s
         if (!moved && Math.hypot(dx, dy) < 4) return
         if (!moved) {
           moved = true
@@ -349,12 +351,12 @@ function Scatter() {
       if (Math.hypot(e.clientX - startX, e.clientY - startY) > 4) moved = true
       const now = performance.now()
       const dt = Math.max(now - lastT, 1)
-      vx = (e.clientX - lastX) / dt
-      vy = (e.clientY - lastY) / dt
+      vx = (e.clientX - lastX) / z / dt
+      vy = (e.clientY - lastY) / z / dt
       lastX = e.clientX
       lastY = e.clientY
       lastT = now
-      flyTo({ x: baseX + e.clientX - startX, y: baseY + e.clientY - startY, s: c.s }, { instant: true })
+      flyTo({ x: baseX + (e.clientX - startX) / z, y: baseY + (e.clientY - startY) / z, s: c.s }, { instant: true })
     }
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
@@ -379,11 +381,12 @@ function Scatter() {
     const onWheel = (event) => {
       event.preventDefault()
       const rect = el.getBoundingClientRect()
+      const z = zoomOf(el)
       if (event.ctrlKey || event.metaKey) {
-        zoomAt(Math.exp(-event.deltaY * 0.01), event.clientX - rect.left, event.clientY - rect.top)
+        zoomAt(Math.exp(-event.deltaY * 0.01), (event.clientX - rect.left) / z, (event.clientY - rect.top) / z)
       } else {
         const c = cam.current
-        flyTo({ x: c.tx - event.deltaX, y: c.ty - event.deltaY, s: c.ts }, { instant: true })
+        flyTo({ x: c.tx - event.deltaX / z, y: c.ty - event.deltaY / z, s: c.ts }, { instant: true })
       }
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -396,14 +399,15 @@ function Scatter() {
     if (!node || !event.target.matches(':focus-visible')) return
     const stageRect = stageRef.current.getBoundingClientRect()
     const rect = node.getBoundingClientRect()
+    const z = zoomOf(stageRef.current)
     const c = cam.current
     const margin = 72
     let dx = 0
     let dy = 0
-    if (rect.left < stageRect.left + margin) dx = stageRect.left + margin - rect.left
-    else if (rect.right > stageRect.right - margin) dx = stageRect.right - margin - rect.right
-    if (rect.top < stageRect.top + margin) dy = stageRect.top + margin - rect.top
-    else if (rect.bottom > stageRect.bottom - margin) dy = stageRect.bottom - margin - rect.bottom
+    if (rect.left < stageRect.left + margin) dx = (stageRect.left + margin - rect.left) / z
+    else if (rect.right > stageRect.right - margin) dx = (stageRect.right - margin - rect.right) / z
+    if (rect.top < stageRect.top + margin) dy = (stageRect.top + margin - rect.top) / z
+    else if (rect.bottom > stageRect.bottom - margin) dy = (stageRect.bottom - margin - rect.bottom) / z
     if (dx || dy) flyTo({ x: c.tx + dx, y: c.ty + dy, s: c.ts })
   }
 
