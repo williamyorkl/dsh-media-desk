@@ -150,7 +150,7 @@ export function SettingsDialog() {
           <button type="button" className="md-btn" onClick={() => setDesk({ layoutOpen: true })}>
             <Icon name="scatter" size={13} />{t('按媒体调整排版')}
           </button>
-          <small>{t('小红书视频、小红书图文、公众号各有一套网格，和前台拖动共用同一份数据。')}</small>
+          <small>{t('小红书、公众号、横版视频等各类素材各有一套网格，和前台拖动共用同一份数据。')}</small>
         </div>
         <label className="md-field">
           <span>{t('成稿保存到')}</span>

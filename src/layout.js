@@ -19,6 +19,17 @@ export const DEFAULT_CLIP_GRID = [
 ]
 
 /**
+ * 横版视频（16:9、4:3）的默认网格：原素材、逐字稿、标题正文三栏并排，拆解整行在下面。
+ * 不分平台：YouTube、B站、小红书的横视频都用这一套。
+ */
+export const DEFAULT_CLIP_GRID_WIDE_VIDEO = [
+  { i: 'media', x: 0, y: 0, w: 8, h: 12 },
+  { i: 'meta', x: 16, y: 0, w: 8, h: 12 },
+  { i: 'transcript', x: 8, y: 0, w: 8, h: 12 },
+  { i: 'insight', x: 0, y: 12, w: 24, h: 10 },
+]
+
+/**
  * 竖屏素材（9:16 之类）的默认网格：原素材和标题正文在左窄栏，逐字稿、拆解并排铺满右边。
  * 竖屏画面本来就窄，给它一条长条反而浪费；把宽度留给文字。
  */
@@ -53,7 +64,8 @@ export const LAYOUT_META = [
   { id: 'xhsVideo', label: '小红书视频', hint: '竖屏 9:16：素材和标题在左，逐字稿、拆解并排铺右边' },
   { id: 'xhsImage', label: '小红书图文', hint: '多图笔记：素材区铺成图片网格，拆解整行放下面' },
   { id: 'wechat', label: '公众号文章', hint: '正文在素材区铺长，标题正文只放摘要，拆解在右下' },
-  { id: 'landscape', label: '其他 · 横屏', hint: '16:9 视频、网页素材' },
+  { id: 'landscapeVideo', label: '横版视频', hint: '16:9、4:3 等横视频，各平台共用：素材、逐字稿、标题正文三栏并排，拆解整行在下面' },
+  { id: 'landscape', label: '其他 · 横屏', hint: '网页、图片等非视频横屏素材' },
   { id: 'portrait', label: '其他 · 竖屏', hint: '竖屏素材，但不是小红书' },
 ]
 
@@ -64,6 +76,7 @@ export const LAYOUT_DEFAULTS = {
   xhsVideo: DEFAULT_CLIP_GRID_PORTRAIT,
   xhsImage: DEFAULT_GRID_XHS_IMAGE,
   wechat: DEFAULT_GRID_WECHAT,
+  landscapeVideo: DEFAULT_CLIP_GRID_WIDE_VIDEO,
   landscape: DEFAULT_CLIP_GRID,
   portrait: DEFAULT_CLIP_GRID_PORTRAIT,
 }
@@ -76,11 +89,16 @@ export const LAYOUT_DEFAULTS = {
 export function layoutProfileOf(media) {
   const platform = String(media?.platform || '')
   if (media?.article || platform === 'wechat') return 'wechat'
+  const video = media?.video
+  const width = Number(video?.w) || 0
+  const height = Number(video?.h) || 0
+  if (video && width > 0 && height > 0 && width > height) return 'landscapeVideo'
   if (platform === 'xiaohongshu') {
-    if (media?.video) return 'xhsVideo'
+    if (video) return 'xhsVideo'
     if ((media?.images?.length ?? 0) > 0) return 'xhsImage'
   }
-  return media?.portrait ? 'portrait' : 'landscape'
+  const portrait = width > 0 && height > 0 ? width < height : Boolean(media?.portrait)
+  return portrait ? 'portrait' : 'landscape'
 }
 
 /**

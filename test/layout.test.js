@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Settings, publicSettings } from '../src/settings.js'
-import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, LAYOUT_DEFAULTS, LAYOUT_IDS, LAYOUT_LIMITS, clampLayoutValue, layoutProfileOf, normalizeClipGrid, normalizeLayouts } from '../src/layout.js'
+import { DEFAULT_CLIP_GRID, DEFAULT_CLIP_GRID_PORTRAIT, DEFAULT_CLIP_GRID_WIDE_VIDEO, LAYOUT_DEFAULTS, LAYOUT_IDS, LAYOUT_LIMITS, clampLayoutValue, layoutProfileOf, normalizeClipGrid, normalizeLayouts } from '../src/layout.js'
 
 test('normalizeClipGrid：补齐四个模块，坐标夹回范围，未知/重复的丢掉', () => {
   const empty = normalizeClipGrid(null)
@@ -55,7 +55,23 @@ test('排版按媒体分档：小红书视频/图文/公众号各走各的，其
   assert.equal(layoutProfileOf({}), 'landscape')
 })
 
-test('整套排版：五个档案都在，缺的补默认，脏值丢掉', () => {
+test('横版视频：16:9 和 4:3 同档，跨平台；竖视频仍回自己的竖版档案', () => {
+  assert.equal(layoutProfileOf({ platform: 'youtube', video: { w: 1920, h: 1080 } }), 'landscapeVideo')
+  assert.equal(layoutProfileOf({ platform: 'youtube', video: { w: 1440, h: 1080 } }), 'landscapeVideo')
+  assert.equal(layoutProfileOf({ platform: 'xiaohongshu', video: { w: 1920, h: 1080 } }), 'landscapeVideo')
+  assert.equal(layoutProfileOf({ platform: 'bilibili', video: { w: 1440, h: 1080 } }), 'landscapeVideo')
+  assert.equal(layoutProfileOf({ platform: 'xiaohongshu', video: { w: 720, h: 1280 } }), 'xhsVideo')
+  assert.equal(layoutProfileOf({ platform: 'youtube', video: { w: 360, h: 640 } }), 'portrait')
+  assert.equal(layoutProfileOf({ platform: 'bilibili', video: { w: 1080, h: 1920 } }), 'portrait')
+
+  const rows = Object.fromEntries(DEFAULT_CLIP_GRID_WIDE_VIDEO.map(row => [row.i, row]))
+  assert.deepEqual(rows.media, { i: 'media', x: 0, y: 0, w: 8, h: 12 })
+  assert.deepEqual(rows.transcript, { i: 'transcript', x: 8, y: 0, w: 8, h: 12 })
+  assert.deepEqual(rows.meta, { i: 'meta', x: 16, y: 0, w: 8, h: 12 })
+  assert.deepEqual(rows.insight, { i: 'insight', x: 0, y: 12, w: 24, h: 10 })
+})
+
+test('整套排版：六个档案都在，缺的补默认，脏值丢掉', () => {
   const layouts = normalizeLayouts(null)
   assert.deepEqual(Object.keys(layouts).sort(), [...LAYOUT_IDS].sort())
   for (const id of LAYOUT_IDS) {
@@ -88,6 +104,23 @@ test('老剪藏补上排版档案：小红书视频/图文、公众号三类能�
   state.items[0].clip.profile = 'xhsImage'
   migrateState(state)
   assert.equal(state.items[0].clip.profile, 'xhsImage')
+})
+
+test('migrateState：已有宽高的旧视频按画幅重算 profile，横视频跨平台统一', async () => {
+  const { buildSeed, migrateState } = await import('../src/seed.js')
+  const state = buildSeed(new Date('2026-10-31T15:00:00+08:00'))
+  const put = (index, platform, w, h, profile) => {
+    state.items[index].clip = { platform, video: { src: 'v', w, h }, profile }
+  }
+  put(0, 'xiaohongshu', 1920, 1080, 'xhsVideo')
+  put(1, 'youtube', 1280, 720, 'landscape')
+  put(2, 'bilibili', 1440, 1080, 'landscape')
+  put(3, 'youtube', 360, 640, 'landscape')
+  put(4, 'xiaohongshu', 720, 1280, 'xhsVideo')
+  migrateState(state)
+  assert.deepEqual(state.items.slice(0, 5).map(item => item.clip.profile), [
+    'landscapeVideo', 'landscapeVideo', 'landscapeVideo', 'portrait', 'xhsVideo',
+  ])
 })
 
 test('示例数据里带着整套排版（migrateState 补上）', async () => {
