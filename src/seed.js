@@ -160,10 +160,16 @@ export function migrateState(state) {
   }
   // 素材详情的排版：按媒体分档，跟着内容存在同一个库里
   state.layouts = normalizeLayouts(state.layouts)
-  // 老剪藏补上排版档案：小红书视频/图文、公众号这三类能确定，其余留给前端按画幅判断
+  // 老剪藏补上排版档案：小红书视频/图文、公众号这三类能确定，其余留给前端按画幅判断。
+  // 有真实宽高的视频按画幅重算：宽>高的走跨平台「横版视频」，竖视频回到自己的竖版档案。
   for (const item of state.items ?? []) {
     const clip = item.clip
-    if (!clip || clip.profile) continue
+    if (!clip) continue
+    if (Number(clip.video?.w) > 0 && Number(clip.video?.h) > 0) {
+      clip.profile = layoutProfileOf({ platform: clip.platform, video: clip.video, images: clip.images, article: clip.article })
+      continue
+    }
+    if (clip.profile) continue
     const profile = layoutProfileOf({ platform: clip.platform, video: clip.video, images: clip.images, article: clip.article })
     if (profile === 'wechat' || profile === 'xhsVideo' || profile === 'xhsImage') clip.profile = profile
   }

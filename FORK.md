@@ -153,6 +153,10 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
   `layoutProfileOf()` 按剪藏结果挑档案，前台拖动和设置里的「素材排版」写的是同一份；旧的 `settings.layout.clipGrid`（< 1，
   按 `clip.video.w/h` → `item.media.w/h` → 第一张图的自然尺寸 判断画幅），外加 `layout.chatWidth`；
   全局共用；服务端用 `src/layout.js` 的 `normalizeClipGrid` 夹范围、丢未知模块
+- 2026-12-24：新增 `landscapeVideo`「横版视频」档案：视频按真实 `clip.video.w/h` 判，**宽>高**（16:9、4:3）的跨平台共用
+  （YouTube / B站 / 小红书横视频都走它），竖视频保留各自竖版档案（小红书 `xhsVideo`、其他 `portrait`）。
+  默认网格照截图里的 `landscape` 定制：`media | transcript | meta` 三栏并排，`insight` 整行在下；
+  原 `landscape` 留给网页、图片等非视频横屏素材。`migrateState` 会给已有带宽高的视频重算 `clip.profile`。
 - 帖子编辑器有「口播稿」对照：右侧栏切成 ChatTTS 脚本（`post.voiceScript`），字号存 `settings.layout.voiceSize`；
   `POST /media-desk/voice-script` 用当前成稿让模型按 `[pause: 0.7s] / [uv_break] / [lbreak] / [laugh]` 生成
 - 公众号文章（`mp.weixin.qq.com/s/...`）走 `src/wechat.js` 直接解析 `#js_content`：正文按「文字段 + 图片」顺序存进 `clip.article`，配图下载后上传七牛；界面在「原素材」里当文章排

@@ -411,7 +411,7 @@ export async function buildClip({ url, itemId, filesDir, settings, fallbackTitle
       // 排版档案在服务端定一次，前端不再靠猜：素材一落定就写进去
       profile: layoutProfileOf({
         platform: info.platform ?? platform,
-        video: video ? { src: 'x' } : null,
+        video: stored.video ?? null,
         images: stored.images ?? [],
         article: articleBlocks ? { blocks: articleBlocks } : null,
       }),
