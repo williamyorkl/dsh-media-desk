@@ -190,8 +190,10 @@ export function Empty({ title, hint, action }) {
  * @param {{lines?: number, block?: boolean, label?: string}} props - lines 行数；block 用一整块（图片/视频位）。
  */
 export function Skeleton({ lines = 4, block = false, label }) {
+  const text = label ?? t('加载中')
   return (
-    <div className={`md-skel ${block ? 'is-block' : ''}`} role="status" aria-busy="true" aria-label={label ?? t('加载中')}>
+    <div className={`md-skel ${block ? 'is-block' : ''}`} role="status" aria-busy="true" aria-label={text}>
+      <span className="md-skel-label" aria-hidden="true">{text}</span>
       {block ? (
         <span className="md-skel-block" />
       ) : (

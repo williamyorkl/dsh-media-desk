@@ -8,7 +8,7 @@ import { assertPublicUrl, harvest, harvestText } from '../src/harvest.js'
 import { activeStyle, normalizeStyle, stylePrompts, styleToVoice } from '../src/style.js'
 import { articlePrompts, planPrompts } from '../src/ai.js'
 import { migrateState } from '../src/seed.js'
-import { mediaRouteAuth, mediaToken, previewAfterHarvest, requestRejection, weakTitle } from '../src/host.js'
+import { healClipJobs, mediaRouteAuth, mediaToken, previewAfterHarvest, requestRejection, weakTitle } from '../src/host.js'
 import { localIntent, parseWhen } from '../src/intents.js'
 import { computeInsights, exportSkill, proposeRules } from '../src/learn.js'
 import { applyOps } from '../src/ops.js'
@@ -235,6 +235,40 @@ test('previewAfterHarvest：小红书登录页的标题、图标和 URL 不写�
 
   const normal = { url: 'https://example.com/final', title: '标题', description: '简介', image: 'https://example.com/a.jpg', siteName: 'example.com' }
   assert.deepEqual(previewAfterHarvest('https://example.com/start', normal), normal)
+})
+
+test('healClipJobs：重载后没有活任务的 running 剪藏改成可重试的错误', async () => {
+  const state = {
+    items: [
+      { id: 'live', clip: { status: 'running', stage: 'transcribing' } },
+      { id: 'dead', clip: { status: 'running', stage: 'transcribing', video: { src: 'v.mp4' } } },
+      { id: 'done', clip: { status: 'done' } },
+    ],
+  }
+  const edits = []
+  let stored = state
+  const store = {
+    mutate: async (_label, fn) => {
+      const draft = structuredClone(stored)
+      fn(draft)
+      stored = draft
+      edits.push(draft)
+      return draft
+    },
+  }
+  const desk = { clips: new Map([['live', { status: 'running' }]]) }
+  const next = await healClipJobs(store, desk, state)
+  assert.equal(next.items.find(row => row.id === 'live').clip.status, 'running')
+  assert.equal(next.items.find(row => row.id === 'done').clip.status, 'done')
+  const dead = next.items.find(row => row.id === 'dead').clip
+  assert.equal(dead.status, 'error')
+  assert.equal(dead.stage, '')
+  assert.match(dead.error, /上一次剪藏被中断/)
+  assert.match(dead.transcriptError, /上一次剪藏被中断/)
+  assert.equal(edits.length, 1)
+  // 没有残留的 running 时不写库
+  assert.equal(await healClipJobs(store, desk, next), next)
+  assert.equal(edits.length, 1)
 })
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')

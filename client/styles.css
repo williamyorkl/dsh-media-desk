@@ -750,9 +750,11 @@ button.md-stamp:not(:disabled):hover { transform: scale(1.08) rotate(-2deg); }
 .md-voice-progress-bar span { display: block; height: 100%; background: var(--primary); transition: width .25s linear; }
 .md-voice-gen { width: 100%; justify-content: center; }
 
-/* 骨架屏：内容没回来先按原样占位，回来再换成真内容 */
-.md-skel { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 2px 0; }
+/* 骨架屏：内容没回来先按原样占位，回来再换成真内容；等待时间长的剪藏要让人看得见在等什么 */
+.md-skel { position: relative; display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 2px 0; }
 .md-skel.is-block { height: 100%; gap: 0; }
+.md-skel-label { font-size: 11.5px; line-height: 1.5; color: var(--ink3); }
+.md-skel.is-block .md-skel-label { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 32px); padding: 5px 10px; border-radius: 999px; background: color-mix(in srgb, var(--card) 86%, transparent); color: var(--ink2); text-align: center; }
 .md-skel-line, .md-skel-block { display: block; border-radius: 6px; background: linear-gradient(100deg, color-mix(in srgb, var(--ink) 6%, transparent) 30%, color-mix(in srgb, var(--ink) 13%, transparent) 50%, color-mix(in srgb, var(--ink) 6%, transparent) 70%); background-size: 220% 100%; animation: md-skel 1.4s linear infinite; }
 .md-skel-line { height: 12px; }
 .md-skel-block { height: 100%; min-height: 120px; border-radius: 10px; }
