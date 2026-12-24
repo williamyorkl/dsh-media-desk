@@ -21,6 +21,8 @@ export const PAGES = {
   '拖动平移 · 双指捏合继续放大': 'Drag to pan · pinch to zoom further',
   缩小: 'Zoom out',
   放大: 'Zoom in',
+  '界面缩放 {percent}%': 'Interface zoom {percent}%',
+  '界面缩放 {percent}%（⌘+ 放大，⌘0 恢复 100%）': 'Interface zoom {percent}% (⌘+ to zoom in, ⌘0 to reset to 100%)',
   恢复适应窗口: 'Fit to window',
   按原始大小查看: 'View at full size',
   缩回适应窗口: 'Fit to window',

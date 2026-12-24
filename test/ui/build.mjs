@@ -39,6 +39,7 @@ await page('./harness-models.jsx', './out/harness-models.js', 'test/ui/out/harne
 await page('./harness-preview.jsx', './out/harness-preview.js', 'test/ui/out/harness-preview.js')
 await page('./harness-style.jsx', './out/harness-style.js', 'test/ui/out/harness-style.js')
 await page('./harness-writing.jsx', './out/harness-writing.js', 'test/ui/out/harness-writing.js')
+await page('./harness-zoom.jsx', './out/harness-zoom.js', 'test/ui/out/harness-zoom.js')
 
 // 成片：240×426 九比十六，画面里带时间码，跳完截图能直接看出跳到了哪儿。
 // 用 WebM/VP9：headless Chrome 一定解得开（H.264 要看机器装没装解码器）。

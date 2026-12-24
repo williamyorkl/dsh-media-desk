@@ -31,6 +31,9 @@
   height: 100%;
   min-height: 0;
   overflow: clip;
+  /* 字号缩放（⌘+ / ⌘0）：和浏览器一样整棵界面等比放大；width/height 仍是 100%，
+     缩放后 CSS 像素变窄，md-root 的容器查询会自己把布局重排到窄屏样式。 */
+  zoom: var(--md-zoom, 1);
   background: var(--bg);
   color: var(--ink);
   font-family: var(--dsw-font-family);
@@ -77,6 +80,8 @@ body[data-ds-dark-theme] .md-root { color-scheme: dark; }
 .md-nav button.is-on { background: var(--card); color: var(--ink); box-shadow: var(--dsw-elevation-soft); }
 .md-sample { height: 26px; padding: 0 9px; border-radius: var(--r-sm); color: var(--ink3); font-size: 12px; line-height: 26px; background: none; white-space: nowrap; }
 .md-sample:hover { color: var(--ink); }
+.md-zoom-chip { flex: none; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--ink2); font-size: 11px; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-zoom-chip:hover { color: var(--ink); background: var(--active); }
 .md-plug-ver { color: var(--ink3); font-size: 10.5px; font-variant-numeric: tabular-nums; padding: 0 2px; pointer-events: auto; }
 .md-open-dock { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: var(--r-md); border: .5px solid var(--line-strong); background: none; white-space: nowrap; font-size: 12.5px; }
 .md-open-dock:hover { background: var(--card); }
@@ -1372,6 +1377,15 @@ button.md-receipt:hover { transform: translateX(2px); }
 
 /* 手机宽度：DSH 0.2.2 起网页版可以在手机上打开。顶栏导航可横向滑动，次要按钮收起，灵感墙标题缩到屏幕宽度内 */
 .md-root { container: md-root / inline-size; }
+/* 放大到 175%+（或宿主本来就窄）时，顶栏先收起次要文字，导航改成可横滑，别让末项挤出按钮压到模型按钮上 */
+@container md-root (max-width: 760px) {
+  .md-topbar { gap: 4px; padding: 0 10px 0 max(10px, var(--dsh-frame-leading-clearance, 0px)); }
+  .md-nav { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .md-nav::-webkit-scrollbar { display: none; }
+  .md-nav button { flex: none; padding: 0 9px; font-size: 12.5px; }
+  .md-sample { display: none; }
+  .md-plug-ver { display: none; }
+}
 @container md-root (max-width: 560px) {
   .md-topbar { height: 50px; gap: 4px; padding: 0 10px 0 max(10px, var(--dsh-frame-leading-clearance, 0px)); }
   .md-nav { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
