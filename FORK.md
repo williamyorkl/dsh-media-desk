@@ -77,6 +77,12 @@ git push origin main
 - 修复：`src/url.js` 的 `unwrapXhsLoginUrl()` 从 `redirectPath` 还原原帖；`previewAfterHarvest()` 丢弃登录页标题/图标；`addFromUrl` 与 `startClip` 都会解包；`migrateState` 修旧数据并重算 `sourceKey`。
 - 回归：`test/creator.test.js`（解包、迁移）、`test/host.test.js`（预览不被登录页污染、weakTitle）。
 
+## 剪藏等待提示与中断恢复（2026-12-24）
+
+- 长 YouTube 视频的剪藏要下载→压缩→上传→转写，可能等数分钟；`Skeleton` 虽然接了 `label`（「正在下载原视频…」等），但只写进 `aria-label`，用户看到的是空白骨架，误以为提取失败。现在 label 会渲染成可见文字（block 模式居中显示在骨架上）。
+- 插件重载 / 进程重启后，内存里 `desk.clips` 的任务没了，但条目还可能是 `clip.status = 'running'`，前端会永远轮询。GET state 时跑 `healClipJobs()`：没有活任务的 running 记录改成可重试的 error，并把中断提示写进 `transcriptError`（避免逐字稿区域继续转圈）。
+- 回归：`test/skeleton.test.js`（SSR 验证 label 可见）、`test/host.test.js`（heal 只动无活任务的 running）。
+
 ## 和上游同步
 
 上游发新版时不要直接 `git pull` 了事，先看清它改了什么。

@@ -2871,6 +2871,28 @@ async function healCreatorJobs(store, desk, current) {
   }, { undoable: false })
 }
 
+/** 进程重启/插件重载后内存里的剪藏任务没了：把还标着 running 的条目改成可重试的错误，别让前端一直转圈。 */
+export async function healClipJobs(store, desk, current) {
+  const stale = (current?.items ?? []).filter(item => item.clip?.status === 'running' && !desk.clips.has(item.id))
+  if (!stale.length) return current
+  const ids = new Set(stale.map(row => row.id))
+  return store.mutate(tr('恢复中断的剪藏任务'), (draft) => {
+    const now = new Date().toISOString()
+    for (const item of draft.items ?? []) {
+      if (!ids.has(item.id)) continue
+      item.clip = {
+        ...item.clip,
+        status: 'error',
+        stage: '',
+        error: tr('上一次剪藏被中断了，点重试再抓一次'),
+        ...(item.clip?.video && !item.clip?.transcript ? { transcriptError: tr('上一次剪藏被中断了，点重试再抓一次') } : {}),
+        fetchedAt: now,
+      }
+    }
+    return draft
+  }, { undoable: false })
+}
+
 /** 旧版整段分享文案被记成笔记、现已补成链接的条目：状态读到时顺手开始补抓。 */
 async function resumeRepairedItems(ctx, store, desk, current) {
   const pending = (current?.items ?? []).filter(item => item.autoClip && !item.clip && item.url)
@@ -2906,6 +2928,7 @@ async function route(ctx, store, desk, req, res) {
       if (!desk.settled) { desk.settled = true; await desk.producer.settleAll().catch(() => {}) }
       let state = await syncAgIfNeeded(store)
       state = await healCreatorJobs(store, desk, state)
+      state = await healClipJobs(store, desk, state)
       state = await resumeRepairedItems(ctx, store, desk, state)
       // 自定义标签没初始化过就补上默认几类
       if (!(state.customTags ?? []).length) state = await store.mutate('初始化自定义标签', draft => (ensureCustomTags(draft), draft), { undoable: false })

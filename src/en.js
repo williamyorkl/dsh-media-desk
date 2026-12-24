@@ -358,6 +358,8 @@ export const EN = {
   恢复中断的博主视频任务: 'Recover interrupted creator video tasks',
   '上一次抓取被中断了，点重试再抓一次': 'The last fetch was interrupted. Click Retry to fetch it again.',
   '上一次拆解被中断了，点重新拆解再试': 'The last analysis was interrupted. Click Analyze again to retry.',
+  '恢复中断的剪藏任务': 'Recover interrupted clip tasks',
+  '上一次剪藏被中断了，点重试再抓一次': 'The last clip was interrupted. Click Retry to fetch it again.',
   'REA Video 拆解失败：{detail}': 'REA Video breakdown failed: {detail}',
   '匹配博主「{name}」的灵感': 'Match ideas to creator “{name}”',
   '解除灵感与「{name}」的关联': 'Unlink idea from “{name}”',
