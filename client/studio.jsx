@@ -10,6 +10,7 @@ import { ReferencePanel } from './reference.jsx'
 import { Icon, IconButton } from './ui.jsx'
 import { WritingStylesDialog } from './writing.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
+import { TagChips } from './tags.jsx'
 import { zoomOf } from './zoom.js'
 
 const isBusy = asset => ['pending', 'running'].includes(asset?.status)
@@ -91,6 +92,7 @@ function HeroTile({ item, live, onView, onOpenTile, onOpenReference }) {
   const seconds = shots.reduce((sum, shot) => sum + (shot.seconds ?? 0), 0)
   const images = production?.images ?? []
   const done = production?.status === 'done'
+  const compact = !done
   const pictures = [production?.cover, ...images].filter(a => a?.src).length
   const showFigures = (settings?.imageReady && production?.withImages !== false) || images.some(a => a?.src)
   const [saving, setSaving] = React.useState(false)
@@ -118,15 +120,21 @@ function HeroTile({ item, live, onView, onOpenTile, onOpenReference }) {
   })
   const figures = images.length ? images : [null, null].slice(0, settings?.imageCount ?? 2)
   return (
-    <section className={`md-tile md-tile-hero ${running ? 'is-running' : ''}`}>
+    <section className={`md-tile md-tile-hero ${compact ? 'is-compact' : ''} ${running ? 'is-running' : ''}`}>
       <div className="md-hero-copy">
-        <AutoText className={`md-hero-title ${production ? '' : 'is-idle'}`} label={t('标题')} value={title} disabled={!done} onCommit={next => dispatchOps([{ op: 'update_production', id: item.id, title: next }], { label: t('修改标题'), silent: true })} />
-        <div className="md-hero-stats">
-          {words ? <Stat icon="pen" value={words} unit={t('字', { s: plural(words, '', 's') })} /> : null}
-          {shots.length ? <Stat icon="film" value={shots.length} unit={t('镜', { s: plural(shots.length, '', 's') })} /> : null}
-          {seconds ? <Stat icon="clock" value={seconds} unit={t('秒')} /> : null}
-          {pictures ? <Stat icon="image" value={pictures} unit={t('张图', { s: plural(pictures, '', 's') })} /> : null}
-        </div>
+        {compact ? (
+          <h1 className="md-hero-title">{title}</h1>
+        ) : (
+          <AutoText className="md-hero-title" label={t('标题')} value={title} disabled={!done} onCommit={next => dispatchOps([{ op: 'update_production', id: item.id, title: next }], { label: t('修改标题'), silent: true })} />
+        )}
+        {compact ? null : (
+          <div className="md-hero-stats">
+            {words ? <Stat icon="pen" value={words} unit={t('字', { s: plural(words, '', 's') })} /> : null}
+            {shots.length ? <Stat icon="film" value={shots.length} unit={t('镜', { s: plural(shots.length, '', 's') })} /> : null}
+            {seconds ? <Stat icon="clock" value={seconds} unit={t('秒')} /> : null}
+            {pictures ? <Stat icon="image" value={pictures} unit={t('张图', { s: plural(pictures, '', 's') })} /> : null}
+          </div>
+        )}
         {done ? (
           <div className="md-hero-actions">
             <button type="button" className="md-pill is-primary" onClick={copy}><Icon name="copy" size={14} />{production?.format === 'article' ? t('复制文章') : t('复制脚本')}</button>
@@ -145,6 +153,7 @@ function HeroTile({ item, live, onView, onOpenTile, onOpenReference }) {
           </div>
         ) : null}
       </div>
+      {compact ? <div className="md-hero-tags"><TagChips item={item} max={9} more /></div> : null}
       {figuresOpen ? <div className="md-collage">
         <div className="md-collage-main"><Poster production={production} item={item} onOpen={() => onView('cover')} onRetry={settings?.imageReady && production?.status === 'done' && production.cover ? () => regenAsset(item.id, 'cover') : undefined} /></div>
         {showFigures ? figures.map((image, i) => <div key={i} className={`md-collage-side is-${i}`}><Plate asset={image} alt={image?.caption ?? t('配图 {n}', { n: i + 1 })} onOpen={image?.src ? () => onView(`image:${i}`) : undefined} onRetry={image && settings?.imageReady && production?.status === 'done' ? () => regenAsset(item.id, `image:${i}`) : undefined} /></div>) : null}
