@@ -42,6 +42,26 @@ export function inPool(item, pool) {
 }
 
 /**
+ * 看板归属：一条内容只在一个看板里。
+ * 历史数据里同时占着两个池的（旧「两用」），按素材归档——素材不该出现在灵感看板。
+ * @param {object} item - 条目。
+ * @returns {'idea'|'footage'} 所属看板。
+ */
+export function boardOf(item) {
+  return poolsOf(item).includes('footage') ? 'footage' : 'idea'
+}
+
+/**
+ * 这条内容在不在某个看板里。
+ * @param {object} item - 条目。
+ * @param {'idea'|'footage'} board - 看板名。
+ * @returns {boolean} 是否属于该看板。
+ */
+export function inBoard(item, board) {
+  return boardOf(item) === board
+}
+
+/**
  * 只当片源：剪辑要用，写稿不该看到它。
  * @param {object} item - 条目。
  * @returns {boolean} 是否是纯片源。
@@ -82,7 +102,7 @@ export function postRefs(post, items) {
  */
 export function pickableFor(item, role) {
   if (role === 'footage') return Boolean(item?.clip?.video?.src) || item?.kind === 'video' || inPool(item, 'footage')
-  return inPool(item, 'idea')
+  return boardOf(item) === 'idea'
 }
 
 /**

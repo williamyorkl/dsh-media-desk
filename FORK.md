@@ -258,6 +258,11 @@ git diff <上游基准提交> -- src/ai.js src/host.js test/chat-json.test.js > 
 - 初稿、口播、帖子讨论只读 `inspirationIds`；`referenceItem` 的候选也只挑 `idea` 池。
 - 老帖子第一次 GET 时自动把「纯片源」从 `inspirationIds` 挪到 `footageIds`（两用的留在参考）。
 
+> **fork 定制：看板互斥（2026-12-29）**：`boardOf(item)` 给每条内容唯一的看板归属；历史数据里同时在
+> `idea` 和 `footage` 的旧「两用」条目按素材归档，不再显示在灵感墙/邮票/灵感日历/侧栏计数里（`isIdea()`
+> 已包含这个过滤）。收藏弹窗去掉「两用」选项；素材页/详情页的分区 chip 改成单选；素材页「加片源」默认
+> 落到 `footage`；「把已有视频移到素材库」执行移动而不是复制。老帖子里已经引用的两用条目保持原样。
+
 ### 视频稿（剪辑执行卡）
 
 - 帖子页顶栏「视频稿」按钮（口播稿旁边），右侧栏变成一整个 textarea，贴 ChatCut 的剪辑卡。

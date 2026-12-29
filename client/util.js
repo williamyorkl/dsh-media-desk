@@ -1,5 +1,6 @@
 import { EN } from './en/index.js'
 import { lang, t } from './i18n.js'
+import { inBoard } from '../src/pools.js'
 
 // 这些表只放中文原文，显示时再用 t() 翻译
 export const STATUSES = ['idea', 'outline', 'draft', 'ready', 'published']
@@ -123,9 +124,9 @@ export function unit(n, zh) {
 }
 
 /** 连续记录天数：今天还没记时，从昨天往回算，不会让今天一早就断掉。 */
-/** 灵感墙和邮票只放自己记下的灵感，从账号导入的已发内容不算。 */
+/** 灵感墙和邮票只放自己记下的灵感：从账号导入的已发内容、素材看板里的内容都不算。 */
 export function isIdea(item) {
-  return !item.parentId && !item.imported
+  return !item.parentId && !item.imported && inBoard(item, 'idea')
 }
 
 export function computeStreak(items, now = new Date()) {
@@ -221,4 +222,3 @@ export function textLength(text) {
   if (lang() !== 'en') return text.replace(/\s/g, '').length
   return (text.match(/[\u4e00-\u9fff]|[A-Za-z0-9][A-Za-z0-9'’-]*/g) || []).length
 }
-

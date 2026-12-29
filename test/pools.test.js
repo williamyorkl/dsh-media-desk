@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyOps } from '../src/ops.js'
-import { inPool, isFootageOnly, itemsOfPool, legacyPostPatch, normalizePools, pickableFor, poolsOf, postRefs, toggleId, withoutId } from '../src/pools.js'
+import { boardOf, inBoard, inPool, isFootageOnly, itemsOfPool, legacyPostPatch, normalizePools, pickableFor, poolsOf, postRefs, toggleId, withoutId } from '../src/pools.js'
 
 const blank = () => ({ items: [], posts: [], people: [], angles: [], styles: [], customTags: [], accounts: [], metrics: [] })
 
@@ -30,6 +30,15 @@ test('inPool / isFootageOnly：两用的素材两边都在', () => {
   assert.equal(isFootageOnly(both), false)
   assert.equal(isFootageOnly({ pools: ['footage'] }), true)
   assert.equal(isFootageOnly({}), false)
+})
+
+test('boardOf / inBoard：看板互斥，历史两用数据归到素材', () => {
+  assert.equal(boardOf({ pools: ['idea'] }), 'idea')
+  assert.equal(boardOf({}), 'idea')
+  assert.equal(boardOf({ pools: ['footage'] }), 'footage')
+  assert.equal(boardOf({ pools: ['idea', 'footage'] }), 'footage')
+  assert.equal(inBoard({ pools: ['idea', 'footage'] }, 'idea'), false)
+  assert.equal(inBoard({ pools: ['idea', 'footage'] }, 'footage'), true)
 })
 
 test('itemsOfPool：素材库按池筛', () => {
@@ -95,8 +104,10 @@ test('pickableFor：参考只挑灵感池，片源只要能放视频', () => {
   const article = { id: 'a', kind: 'web' }
   const oldVideo = { id: 'v1', kind: 'web', clip: { video: { src: 'x' } } }
   const footageOnly = { id: 'v2', kind: 'video', pools: ['footage'] }
+  const legacyBoth = { id: 'v3', kind: 'video', pools: ['idea', 'footage'] }
   assert.equal(pickableFor(article, 'idea'), true)
   assert.equal(pickableFor(footageOnly, 'idea'), false)
+  assert.equal(pickableFor(legacyBoth, 'idea'), false)
   assert.equal(pickableFor(oldVideo, 'footage'), true)
   assert.equal(pickableFor(footageOnly, 'footage'), true)
   assert.equal(pickableFor(article, 'footage'), false)

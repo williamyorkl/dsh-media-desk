@@ -35,6 +35,7 @@ async function page(entry, outfile, label) {
 await page('./harness.jsx', './out/harness.js', 'test/ui/out/harness.js')
 await page('./harness-video.jsx', './out/harness-video.js', 'test/ui/out/harness-video.js')
 await page('./harness-home.jsx', './out/harness-home.js', 'test/ui/out/harness-home.js')
+await page('./harness-ideas.jsx', './out/harness-ideas.js', 'test/ui/out/harness-ideas.js')
 await page('./harness-models.jsx', './out/harness-models.js', 'test/ui/out/harness-models.js')
 await page('./harness-preview.jsx', './out/harness-preview.js', 'test/ui/out/harness-preview.js')
 await page('./harness-style.jsx', './out/harness-style.js', 'test/ui/out/harness-style.js')

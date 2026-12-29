@@ -23,7 +23,7 @@ import { LAYOUT_DEFAULTS, LAYOUT_META, normalizeClipGrid } from './layout.js'
 import { applyParagraphRewrite, applyRewritePrompt, bestParagraphFor, composeDraft, digestOf, draftPrompt, draftRepairPrompt, draftSourcesOf, normalizeMarks, normalizeParagraph, overwriteDraft, paragraphBounds, sectionOf, tagNamesOf } from './draft.js'
 import { autolinkPrompt, candidateSegments, normalizeMatch } from './autolink.js'
 import { applyOps, newId } from './ops.js'
-import { inPool, isFootageOnly, legacyPostPatch } from './pools.js'
+import { boardOf, legacyPostPatch } from './pools.js'
 import { buildVideoPlan, sameVideoPlan } from './video-card.js'
 import { createMediaToken } from './media-token.js'
 import { ChatCutClient } from './chatcut.js'
@@ -1803,7 +1803,7 @@ async function referenceItem(ctx, store, desk, id, { force = false } = {}) {
   if (!force && item.reference && recent < 180_000) return { reference: item.reference, state }
 
   const materials = state.items
-    .filter(row => row.id !== item.id && inPool(row, 'idea') && (row.projectIds ?? []).some(pid => projectIds.includes(pid)))
+    .filter(row => row.id !== item.id && boardOf(row) === 'idea' && (row.projectIds ?? []).some(pid => projectIds.includes(pid)))
     .slice(0, 10)
   const candidates = pickCandidates(draft, materials)
   if (!candidates.length) {
@@ -1920,7 +1920,7 @@ async function startClip(ctx, store, desk, id) {
   if (!/^https?:\/\//.test(link)) throw Object.assign(new Error(tr('这条灵感没有可剪藏的链接')), { status: 400 })
   const platform = platformOf(link)
   // 纯片源：不转录、不拆解，存下来就完事
-  const purpose = isFootageOnly(item) ? 'footage' : 'idea'
+  const purpose = boardOf(item) === 'footage' ? 'footage' : 'idea'
   const startedAt = new Date().toISOString()
   desk.clips.set(id, { status: 'running', platform, startedAt })
   await store.mutate(tr('剪藏《{title}》', { title: item.title.slice(0, 12) }), (draft) => {
