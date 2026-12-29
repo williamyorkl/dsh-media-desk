@@ -47,7 +47,7 @@ function CaptureDialog() {
     setTab(capture.tab ?? 'text')
     setText('')
     setUrl('')
-    setPurpose('idea')
+    setPurpose(capture.purpose === 'footage' ? 'footage' : 'idea')
   }, [capture])
   if (!capture) return null
   const close = () => setDesk({ capture: null })
@@ -62,7 +62,7 @@ function CaptureDialog() {
         return
       }
       const id = await captureUrl(link, {
-        pools: purpose === 'both' ? ['idea', 'footage'] : [purpose],
+        pools: [purpose],
       })
       if (id) close()
     } else if (tab === 'quote' || tab === 'text') {
@@ -76,7 +76,7 @@ function CaptureDialog() {
   }
   const tabs = [['text', t('笔记')], ['quote', t('金句')], ['link', t('链接')], ['file', t('图片/视频')]]
   return (
-    <Dialog title={t('记下一个灵感')} onClose={close} width={480}>
+    <Dialog title={purpose === 'footage' ? t('加片源') : t('记下一个灵感')} onClose={close} width={480}>
       <div className="md-capture-tabs" role="tablist">
         {tabs.map(([id, label]) => <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? 'is-on' : ''} onClick={() => setTab(id)}>{label}</button>)}
       </div>
@@ -93,9 +93,8 @@ function CaptureDialog() {
               <div className="md-chips">
                 <button type="button" className={purpose === 'idea' ? 'is-on' : ''} onClick={() => setPurpose('idea')}>{t('灵感')}</button>
                 <button type="button" className={purpose === 'footage' ? 'is-on' : ''} onClick={() => setPurpose('footage')}>{t('素材')}</button>
-                <button type="button" className={purpose === 'both' ? 'is-on' : ''} onClick={() => setPurpose('both')}>{t('两用')}</button>
               </div>
-              <small>{purpose === 'footage' ? t('素材只存视频，不转录、不拆解，留给剪辑用。') : purpose === 'both' ? t('既拆解也留着剪辑。') : t('灵感会转录、拆解，用来写稿。')}</small>
+              <small>{purpose === 'footage' ? t('素材只存视频，不转录、不拆解，留给剪辑用。') : t('灵感会转录、拆解，用来写稿。')}</small>
             </div>
           </>
         ) : tab === 'file' ? (
@@ -115,7 +114,7 @@ function CaptureDialog() {
           <div className="md-form-foot">
             <span style={{ flex: 1 }} />
             <button type="button" className="md-btn" onClick={close}>{t('取消')}</button>
-            <button type="submit" className="md-btn is-primary" disabled={busy}>{busy ? t('保存中…') : t('放到灵感墙')}</button>
+            <button type="submit" className="md-btn is-primary" disabled={busy}>{busy ? t('保存中…') : purpose === 'footage' ? t('放进素材库') : t('放到灵感墙')}</button>
           </div>
         )}
       </form>

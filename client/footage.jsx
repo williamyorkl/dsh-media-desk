@@ -5,7 +5,7 @@ import { Media, openCapture } from './card.jsx'
 import { dispatchOps, loadDesk, openItem, toast, useDesk } from './desk.js'
 import { t } from './i18n.js'
 import { Icon } from './ui.jsx'
-import { poolsOf } from '../src/pools.js'
+import { boardOf } from '../src/pools.js'
 
 const EMPTY_LIST = []
 
@@ -83,8 +83,8 @@ function FootageCard({ item, onTogglePool }) {
           </button>
         )}
         <div className="md-footage-pools">
-          <PoolChip on={poolsOf(item).includes('idea')} label={t('灵感')} onClick={() => onTogglePool(item, 'idea')} />
-          <PoolChip on={poolsOf(item).includes('footage')} label={t('素材')} onClick={() => onTogglePool(item, 'footage')} />
+          <PoolChip on={boardOf(item) === 'idea'} label={t('灵感')} onClick={() => onTogglePool(item, 'idea')} />
+          <PoolChip on={boardOf(item) === 'footage'} label={t('素材')} onClick={() => onTogglePool(item, 'footage')} />
         </div>
       </div>
     </article>
@@ -97,7 +97,7 @@ export function FootageView() {
   const [busy, setBusy] = React.useState(false)
 
   const list = React.useMemo(() => items
-    .filter(item => poolsOf(item).includes('footage'))
+    .filter(item => boardOf(item) === 'footage')
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), [items])
   const keyword = query.trim().toLowerCase()
   const shown = keyword
@@ -106,21 +106,15 @@ export function FootageView() {
 
   // 老数据里已经有视频，但还没进过素材库：给一个一键搬过来的入口
   const migratable = React.useMemo(() => items.filter(item => {
-    const pools = poolsOf(item)
-    return pools.includes('idea') && !pools.includes('footage') && Boolean(item.clip?.video || item.kind === 'video')
+    return boardOf(item) === 'idea' && Boolean(item.clip?.video || item.kind === 'video')
   }), [items])
 
   const totalMs = list.reduce((sum, item) => sum + (Number(item.clip?.video?.dur) || 0), 0)
 
   const togglePool = async (item, pool) => {
-    const pools = poolsOf(item)
-    const next = pools.includes(pool) ? pools.filter(row => row !== pool) : [...pools, pool]
-    if (!next.length) {
-      toast(t('至少要留在一个池里'), { error: true })
-      return
-    }
+    if (boardOf(item) === pool) return
     try {
-      await dispatchOps([{ op: 'update_item', id: item.id, pools: next }], { label: t('调整素材分区') })
+      await dispatchOps([{ op: 'update_item', id: item.id, pools: [pool] }], { label: t('调整素材分区') })
       await loadDesk()
     } catch (err) {
       toast(err.message, { error: true })
@@ -131,10 +125,10 @@ export function FootageView() {
     setBusy(true)
     try {
       for (const item of migratable) {
-        await dispatchOps([{ op: 'update_item', id: item.id, pools: ['idea', 'footage'] }], { label: t('把视频加入素材库'), silent: true })
+        await dispatchOps([{ op: 'update_item', id: item.id, pools: ['footage'] }], { label: t('把视频加入素材库'), silent: true })
       }
       await loadDesk()
-      toast(t('已把 {n} 条视频加入素材库', { n: migratable.length }))
+      toast(t('已把 {n} 条视频移到素材库', { n: migratable.length }))
     } catch (err) {
       toast(err.message, { error: true })
     } finally {
@@ -158,7 +152,7 @@ export function FootageView() {
           <span className="md-grow" />
           {migratable.length ? (
             <button type="button" className="md-btn is-small" disabled={busy} onClick={migrate}>
-              <Icon name="save" size={13} />{busy ? t('搬运中…') : t('把已有视频加进来（{n}）', { n: migratable.length })}
+              <Icon name="save" size={13} />{busy ? t('搬运中…') : t('把已有视频移到素材库（{n}）', { n: migratable.length })}
             </button>
           ) : null}
           <input
@@ -167,7 +161,7 @@ export function FootageView() {
             onChange={event => setQuery(event.target.value)}
             placeholder={t('搜索片名、正文…')}
           />
-          <button type="button" className="md-btn is-primary is-small" onClick={() => openCapture('link')}>
+          <button type="button" className="md-btn is-primary is-small" onClick={() => openCapture('link', 'footage')}>
             <Icon name="plus" size={13} />{t('加片源')}
           </button>
         </header>
@@ -182,8 +176,8 @@ export function FootageView() {
           <div className="md-footage-empty">
             <Icon name="film" size={26} />
             <b>{keyword ? t('没有匹配的片源') : t('素材库还是空的')}</b>
-            <p>{keyword ? t('换个词试试。') : t('粘贴一个视频链接，收藏时选「片源」；也可以把已有的视频一键搬进来。')}</p>
-            {keyword ? null : <button type="button" className="md-btn is-primary" onClick={() => openCapture('link')}>{t('加第一条片源')}</button>}
+            <p>{keyword ? t('换个词试试。') : t('粘贴一个视频链接，收藏时选「素材」；也可以把已有的视频一键搬进来。')}</p>
+            {keyword ? null : <button type="button" className="md-btn is-primary" onClick={() => openCapture('link', 'footage')}>{t('加第一条片源')}</button>}
           </div>
         )}
       </div>

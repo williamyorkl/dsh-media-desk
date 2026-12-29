@@ -93,6 +93,6 @@ export function Card({ item: raw, onOpen, selection }) {
   )
 }
 
-export function openCapture(tab = 'text') {
-  setDesk({ capture: { tab } })
+export function openCapture(tab = 'text', purpose = 'idea') {
+  setDesk({ capture: { tab, purpose } })
 }

@@ -5,7 +5,7 @@ import { analyzeItem, assignProjects, dispatchOps, fetchClip, loadDesk, mediaSrc
 import { t } from './i18n.js'
 import { LAYOUT_DEFAULTS, PORTRAIT_RATIO, layoutProfileOf, normalizeClipGrid } from '../src/layout.js'
 import { joinOcrLines } from '../src/ocr-text.js'
-import { isFootageOnly, poolsOf } from '../src/pools.js'
+import { boardOf } from '../src/pools.js'
 import { useElementWidth } from './resize.js'
 import { TagChips } from './tags.jsx'
 import { Icon, IconButton, Skeleton } from './ui.jsx'
@@ -211,7 +211,7 @@ export function ClipTile({ item, open, onToggle }) {
   }, [item.id, limit])
 
   const hasLink = Boolean(item.url || /https?:\/\/\S+/.test(item.body || ''))
-  const footageOnly = isFootageOnly(item)
+  const footageOnly = boardOf(item) === 'footage'
   React.useEffect(() => {
     if (insight || analyzing) return
     // 纯片源没有逐字稿，自动拆解只会拿标题瞎猜，跳过；要拆可以手动点
@@ -381,16 +381,12 @@ export function ClipTile({ item, open, onToggle }) {
     { id: 'insight', label: t('灵感拆解'), body: insightBody, pending: insightPending },
   ]
 
-  // 参考 / 片源：两个都能亮（两用），最后一个不能熄灭
-  const pools = poolsOf(item)
+  // 灵感 / 素材：看板单选，点另一个就归到那个看板
+  const board = boardOf(item)
   const togglePool = async (pool) => {
-    const next = pools.includes(pool) ? pools.filter(row => row !== pool) : [...pools, pool]
-    if (!next.length) {
-      toast(t('至少要留在一个池里'), { error: true })
-      return
-    }
+    if (board === pool) return
     try {
-      await dispatchOps([{ op: 'update_item', id: item.id, pools: next }], { label: t('调整素材分区') })
+      await dispatchOps([{ op: 'update_item', id: item.id, pools: [pool] }], { label: t('调整素材分区') })
       await loadDesk()
     } catch (err) {
       toast(err.message, { error: true })
@@ -414,8 +410,8 @@ export function ClipTile({ item, open, onToggle }) {
         <h2>{t('灵感原内容')}</h2>
         {label ? <span className="md-tile-meta">{label}</span> : null}
         <span className="md-pools" role="group" aria-label={t('素材分区')}>
-          <button type="button" className={`md-pool-chip ${pools.includes('idea') ? 'is-on' : ''}`} onClick={() => togglePool('idea')}>{t('灵感')}</button>
-          <button type="button" className={`md-pool-chip ${pools.includes('footage') ? 'is-on' : ''}`} onClick={() => togglePool('footage')}>{t('素材')}</button>
+          <button type="button" className={`md-pool-chip ${board === 'idea' ? 'is-on' : ''}`} onClick={() => togglePool('idea')}>{t('灵感')}</button>
+          <button type="button" className={`md-pool-chip ${board === 'footage' ? 'is-on' : ''}`} onClick={() => togglePool('footage')}>{t('素材')}</button>
         </span>
         {clip?.stage === 'transcribing' ? <span className="md-tile-meta md-shimmer">{t('转写中…')}</span> : null}
         <button type="button" className={`md-btn is-small ${picked.length ? 'is-on' : ''}`} onClick={() => setPickOpen(open => !open)}>
