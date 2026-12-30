@@ -61,6 +61,26 @@ git push origin main
 - 回归：`test/ui/harness-studio.jsx` + `test/ui/banner-test.mjs`，核对 1512 宽 72px / 21px、
   标签数量与不重叠不溢出、长标题两行、无标签不占位、900 宽换行、已成稿恢复 216px。
 
+## 分享给 Agent：本地短链 + 临时快照（2026-12-30）
+
+- 入口：灵感详情顶栏（`SheetBar`）的「分享」按钮 → `POST /media-desk/share/item {id}`。成功后自动
+  把短链写进剪贴板，并弹出结果框：短链、包含内容（视频/图片/逐字稿段数）、有效期、本地 `content.md` 路径；
+  短链输入框和路径都支持点选/再次复制。
+- 临时快照落在 `~/.dsh/media-desk/shares/<token>/`（`store.root/shares`）：
+  - `content.md`：给 Agent 直接读的 Markdown 全文（标题、来源、分类/平台标签、视频与图片地址、原帖正文/
+    公众号原文逐块渲染、OCR、带时间轴的完整逐字稿、拆解/知识点/选题/参考来源、成稿正文/分镜/草稿）。
+  - `share.json`：完整 item 快照 + 资产映射 + 时间信息，`?format=json` 时也直接返回它（附媒体 URL）。
+  - `media/`：本机视频/图片复制，远程视频/封面/图片下载后落盘（远程地址先经 `assertPublicUrl` 逐跳校验，
+    单视频 400 MB / 单图 60 MB 上限）。下载失败不阻塞文字分享，Markdown 保留原地址和失败原因。
+- 短链：`http://<本次请求的 Host>/media-desk/share/<token>`，默认 `text/markdown`，`?format=json` 返回
+  JSON，`/media/<file>` 提供支持 Range 的视频/图片。token 是 8 字节随机 base64url（11 位），只允许
+  `GET/HEAD` 匿名读这条前缀；创建接口仍需宿主登录。老宿主兼容：`requestRejection` 同样放行分享 GET/HEAD。
+- 有效期 72 小时（`SHARE_TTL_MS`）。启动时、每次创建时清理过期目录；访问过期的分享返回 410 并删除目录。
+  同一台机器的 Agent 也可以不经过 HTTP，直接读弹窗里给出的 `content.md` 或 `share.json` 路径。
+- 回归：`test/share.test.js`（资产收集/去重、Markdown 全文、本地复制、失败降级、过期清理）、
+  `test/share-route.test.js`（真 HTTP 路由：POST→Markdown/JSON/Range/过期 410）、
+  `test/host.test.js`（分享短链的匿名准入）；`test/ui/share-test.mjs`（按钮→弹窗→自动复制/复制路径/关闭）。
+
 ## 六步创作流程（收集 → 拆解 → 视频稿 → 配音 → 修改 → 剪辑）
 
 帖子页不再把「审稿润色 / 口播稿 / 视频稿」和「参考 / 片源 / 标注」两套入口混在页头；
@@ -380,6 +400,7 @@ SameSite=Strict 的 cookie），别的接口照旧。浏览器里仍用相对地
   另外构图 effect 依赖 `relatedSpots`，items 每变一次（剪藏进度、别的卡片改动）就把镜头拽回去。
 - `test/ui/harness-ideas.html`：灵感墙筛选，素材看板条目（含旧「两用」数据）不进灵感墙，侧栏计数同步。
 - `test/ui/harness-studio.html`：灵感详情的紧凑标题条、右侧标签、窄屏换行和已成稿主视觉回归。
+- 分享弹窗另见 `test/ui/share-test.mjs`，同样挂 `harness-studio.html`（`fake-desk.shareItem` 是假数据）。
 
 ## Antigravity 成果自动导入（2026-12-14，2026-12-15 改为自动）
 

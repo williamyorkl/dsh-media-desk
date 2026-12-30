@@ -200,6 +200,11 @@ export function fetchClip(id) {
   return request(`clip?id=${encodeURIComponent(id)}`)
 }
 
+/** 生成给 Agent 的分享短链（本地临时快照）。 */
+export function shareItem(id) {
+  return request('share/item', { id })
+}
+
 export function startClip(id) {
   return request('clip', { id })
 }

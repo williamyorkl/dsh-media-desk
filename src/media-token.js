@@ -6,9 +6,17 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 /** 只放行这一种路径，别的接口一律还得走宿主鉴权。 */
 const FILES = /^\/media-desk\/files\/[\w.-]+$/
 
+/** 页面用的宿主来源：从实际请求的协议与 Host 取，和媒体地址同源。 */
+function originOf(req) {
+  const forwarded = String(req?.headers?.['x-forwarded-proto'] ?? '').split(',')[0].trim()
+  const proto = forwarded || (req?.socket?.encrypted ? 'https' : 'http')
+  const host = String(req?.headers?.host ?? '127.0.0.1')
+  return `${proto}://${host}`
+}
+
 /**
  * 造一把本进程的媒体令牌。
- * @returns {{token: string, allows: (req: object, url: URL) => boolean, base: (req: object) => string}}
+ * @returns {{token: string, allows: (req: object, url: URL) => boolean, origin: (req: object) => string, base: (req: object) => string}}
  */
 export function createMediaToken() {
   const token = randomBytes(24).toString('hex')
@@ -38,10 +46,15 @@ export function createMediaToken() {
      * @returns {string} 以 /media-desk/files/ 结尾的绝对地址。
      */
     base(req) {
-      const forwarded = String(req?.headers?.['x-forwarded-proto'] ?? '').split(',')[0].trim()
-      const proto = forwarded || (req?.socket?.encrypted ? 'https' : 'http')
-      const host = String(req?.headers?.host ?? '127.0.0.1')
-      return `${proto}://${host}/media-desk/files/`
+      return `${originOf(req)}/media-desk/files/`
+    },
+    /**
+     * 当前请求的来源（如 http://127.0.0.1:51283），分享短链也用它。
+     * @param {object} req - node 请求。
+     * @returns {string} 协议 + Host。
+     */
+    origin(req) {
+      return originOf(req)
     },
   }
 }

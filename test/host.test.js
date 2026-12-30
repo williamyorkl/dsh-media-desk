@@ -169,6 +169,14 @@ test('路由准入：带媒体令牌的文件直连匿名，其余交给宿主�
   assert.equal(mediaRouteAuth({ method: 'POST', url: fileUrl }), 'required')
   assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/state`) }), 'required')
   assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/files/a.mp4?t=wrong`) }), 'required')
+  // 分享短链：只有 GET/HEAD 的合法 token 路径匿名，创建接口仍要宿主登录
+  const shareUrl = new URL(`${base}/media-desk/share/AbCdEf12345`)
+  assert.equal(mediaRouteAuth({ method: 'GET', url: shareUrl }), 'anonymous')
+  assert.equal(mediaRouteAuth({ method: 'HEAD', url: shareUrl }), 'anonymous')
+  assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/share/AbCdEf12345/media/video-01.mp4`) }), 'anonymous')
+  assert.equal(mediaRouteAuth({ method: 'POST', url: shareUrl }), 'required')
+  assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/share/item`) }), 'required')
+  assert.equal(mediaRouteAuth({ method: 'GET', url: new URL(`${base}/media-desk/share/AbCdEf12345/other`) }), 'required')
 })
 
 test('requestRejection 兼容两代宿主：老宿主听鉴权服务，新宿主已准入就放行', () => {
@@ -185,6 +193,10 @@ test('requestRejection 兼容两代宿主：老宿主听鉴权服务，新宿主
   // 媒体文件直连不问宿主
   const fileUrl = new URL(`http://127.0.0.1:63087/media-desk/files/a.mp4?t=${mediaToken.token}`)
   assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, req, fileUrl), null)
+  // 分享短链的 GET/HEAD 也不问宿主（没有登录态的其他 Agent 直接读）
+  const shareUrl = new URL('http://127.0.0.1:63087/media-desk/share/AbCdEf12345')
+  assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, req, shareUrl), null)
+  assert.equal(requestRejection({ get: () => ({ requestRejection: () => 401 }) }, { ...req, method: 'POST' }, shareUrl), 401)
 })
 
 test('exportSkill 不导出示例规则和示例人物', async () => {

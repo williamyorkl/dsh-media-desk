@@ -3,11 +3,11 @@ import React from 'react'
 import { ChatPanel } from './chat.jsx'
 import { ClipTile } from './clip.jsx'
 import { downloadCover } from './cover.js'
-import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, toast, useDesk, watchProduction } from './desk.js'
+import { cancelProduce, closeItem, dispatchOps, regenAsset, revealSaved, runProduce, saveProduced, setDesk, shareItem, toast, useDesk, watchProduction } from './desk.js'
 import { plural, t } from './i18n.js'
 import { LAYOUT_LIMITS } from '../src/layout.js'
 import { ReferencePanel } from './reference.jsx'
-import { Icon, IconButton } from './ui.jsx'
+import { Dialog, Icon, IconButton } from './ui.jsx'
 import { WritingStylesDialog } from './writing.jsx'
 import { SPRING_SNAP, SPRING_SOFT, STYLE_CATEGORIES, fmtDate, fmtWhen, reducedMotion, renderMarkdown, styleIcon, textLength, toLocalInput } from './util.js'
 import { TagChips } from './tags.jsx'
@@ -472,8 +472,26 @@ function SheetBar({ item, running, chatOpen }) {
   const settings = useDesk(s => s.settings)
   const [draw, setDraw] = React.useState(null)
   const [writingOpen, setWritingOpen] = React.useState(false)
-  React.useEffect(() => setDraw(null), [item.id])
+  const [share, setShare] = React.useState(null)
+  const [sharing, setSharing] = React.useState(false)
+  React.useEffect(() => { setDraw(null); setShare(null); setSharing(false) }, [item.id])
   const withImages = draw ?? (production?.withImages !== undefined ? production.withImages : settings?.generateImages !== false)
+  const shareNow = async () => {
+    if (sharing) return
+    setSharing(true)
+    try {
+      const data = await shareItem(item.id)
+      setShare(data)
+      try {
+        await navigator.clipboard.writeText(data.url)
+        toast(t('分享链接已复制'))
+      } catch {}
+    } catch (err) {
+      toast(err.message || t('分享失败'), { error: true })
+    } finally {
+      setSharing(false)
+    }
+  }
   return (
     <>
     <div className="md-sheet-bar">
@@ -502,6 +520,9 @@ function SheetBar({ item, running, chatOpen }) {
             </select>
           </label>
           <IconButton icon="pen" label={t('写作风格与规则')} onClick={() => setWritingOpen(true)} />
+          <button type="button" className="md-btn is-small md-share-btn" disabled={sharing} title={t('生成给 Agent 的分享链接')} onClick={shareNow}>
+            <Icon name="link" size={13} />{sharing ? t('生成中…') : t('分享')}
+          </button>
           <label className="md-go-option">
             <input type="checkbox" checked={withImages} onChange={e => setDraw(e.target.checked)} />
             {t('生成图片')}
@@ -516,7 +537,60 @@ function SheetBar({ item, running, chatOpen }) {
       <IconButton icon="chat" label={t('助手')} active={chatOpen} onClick={() => setDesk(s => ({ studioDock: !s.studioDock }))} />
     </div>
     {writingOpen ? <WritingStylesDialog onClose={() => setWritingOpen(false)} /> : null}
+    {share ? <ShareDialog data={share} onClose={() => setShare(null)} /> : null}
     </>
+  )
+}
+
+/** 分享结果：链接、包含的内容、有效期和本地临时文件路径。 */
+function ShareDialog({ data, onClose }) {
+  const copy = async (text, done) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast(done)
+    } catch {
+      toast(t('复制失败，请手动选中复制'), { error: true })
+    }
+  }
+  const counts = data.counts ?? {}
+  const parts = []
+  if (counts.videos) parts.push(t('视频 {n}', { n: counts.videos }))
+  if (counts.images) parts.push(t('图片 {n}', { n: counts.images }))
+  if (counts.transcriptSegments) parts.push(t('逐字稿 {n} 段', { n: counts.transcriptSegments }))
+  if (!parts.length) parts.push(t('全部文本'))
+  const failed = (data.assets ?? []).filter(asset => !asset.available)
+  return (
+    <Dialog title={t('分享给 Agent')} onClose={onClose} width={520}>
+      <div className="md-share">
+        <p className="md-share-lead">{t('其他 Agent 打开链接，就能读到视频、逐字稿和这条灵感的全部文本。')}</p>
+        <label className="md-field">
+          <span>{t('分享链接')}</span>
+          <div className="md-share-row">
+            <input readOnly value={data.url} onFocus={event => event.target.select()} aria-label={t('分享链接')} />
+            <button type="button" className="md-btn is-primary is-small" onClick={() => copy(data.url, t('分享链接已复制'))}><Icon name="copy" size={13} />{t('复制链接')}</button>
+          </div>
+          <small>{t('默认返回 Markdown 全文；结构化 JSON 用链接加 ?format=json。')}</small>
+        </label>
+        <dl className="md-share-facts">
+          <div><dt>{t('包含')}</dt><dd>{parts.join(' · ')}</dd></div>
+          <div><dt>{t('有效期至')}</dt><dd>{fmtWhen(data.expiresAt)}</dd></div>
+          {failed.length ? <div><dt>{t('未保存')}</dt><dd>{failed.map(asset => asset.label).join('、')}</dd></div> : null}
+        </dl>
+        <label className="md-field">
+          <span>{t('本地临时文件')}</span>
+          <div className="md-share-row">
+            <input readOnly className="md-share-path" value={data.file} onFocus={event => event.target.select()} aria-label={t('本地临时文件')} />
+            <button type="button" className="md-btn is-small" onClick={() => copy(data.file, t('临时文件路径已复制'))}>{t('复制路径')}</button>
+          </div>
+          <small>{t('写入本地临时目录，过期后自动清理；有效期内可直接让 Agent 读取。')}</small>
+        </label>
+        {failed.length ? <p className="md-share-note">{t('有媒体没能复制进快照，链接里保留了原地址；文字不受影响。')}</p> : null}
+        <div className="md-share-foot">
+          <span className="md-grow" />
+          <button type="button" className="md-btn is-small" onClick={onClose}>{t('关闭')}</button>
+        </div>
+      </div>
+    </Dialog>
   )
 }
 
