@@ -61,6 +61,7 @@ import { lastQuestion } from './threads.js'
 import { currentLang, platformName, tr, withLang } from './i18n.js'
 import { localizeSamples, samplesNeedLocale } from './seed.js'
 import { createVersionCheck } from './version.js'
+import { buildShareMarkdown, cleanupShares, createShare, readShare, shareClientPayload, shareExpired, sharePathInfo } from './share.js'
 
 const ASSETS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets')
 const MAX_JSON = 4_000_000
@@ -68,7 +69,7 @@ const MAX_UPLOAD = 250_000_000
 // 桌面端页面用 ?t= 令牌直接取媒体文件（相对地址会被 dsh-app:// 转发成不可拖动的流）
 export const mediaToken = createMediaToken()
 
-const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
+const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4' }
 // 上传只收图片和视频：音频（.mp3/.wav）是口播功能自己产生的，不让用户上传，免得 kind 判错
 const UPLOAD_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'])
 const UPLOAD_EXT = Object.fromEntries(Object.entries(MIME).filter(([, type]) => UPLOAD_MIME.has(type)).map(([ext, type]) => [type, ext]))
@@ -2907,6 +2908,69 @@ async function resumeRepairedItems(ctx, store, desk, current) {
   return state
 }
 
+/** 分享接口的纯文本 / JSON 错误响应：Agent 直接读时不至于看到一坨 HTML。 */
+function shareError(res, req, url, status, message) {
+  if (url?.searchParams?.get('format') === 'json') return json(res, status, { error: message })
+  const body = `${message}\n`
+  res.statusCode = status
+  res.setHeader('content-type', 'text/plain; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.setHeader('content-length', Buffer.byteLength(body))
+  if (req?.method === 'HEAD') return res.end()
+  return res.end(body)
+}
+
+/** 把一条内容的视频/图片和全部文本冻结进本地临时快照，返回短链。 */
+async function createShareRoute(store, body, req) {
+  const id = String(body?.id || '').trim()
+  if (!id) throw Object.assign(new Error(tr('缺少条目')), { status: 400 })
+  const state = await store.read()
+  const item = state.items?.find(row => row.id === id)
+  if (!item) throw Object.assign(new Error(tr('找不到这条灵感')), { status: 404 })
+  const origin = mediaToken.origin(req)
+  const created = await createShare({
+    root: join(store.root, 'shares'),
+    item,
+    customTags: state.customTags ?? [],
+    filesDir: store.filesDir,
+    origin,
+    now: new Date(),
+  })
+  return shareClientPayload({ share: created.share, dir: created.dir, origin, includeItem: false })
+}
+
+/** GET /media-desk/share/<token>：默认 Markdown 全文，?format=json 给结构化快照。 */
+async function serveShare(req, res, url, store) {
+  const info = sharePathInfo(url)
+  if (!info) return shareError(res, req, url, 404, tr('分享不存在或已清理'))
+  const root = join(store.root, 'shares')
+  const loaded = await readShare(root, info.token)
+  if (!loaded) return shareError(res, req, url, 404, tr('分享不存在或已清理'))
+  const { share, dir } = loaded
+  if (shareExpired(share)) {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+    return shareError(res, req, url, 410, tr('这个分享已过期'))
+  }
+  const origin = mediaToken.origin(req)
+  if (info.file) {
+    const asset = (share.assets ?? []).find(row => row.available && row.file === info.file)
+    if (!asset || !/^[\w.-]+$/.test(info.file)) return shareError(res, req, url, 404, tr('文件不存在'))
+    return sendFile(req, res, join(dir, 'media', info.file))
+  }
+  if (url.searchParams.get('format') === 'json') {
+    return json(res, 200, shareClientPayload({ share, dir, origin, includeItem: true }))
+  }
+  const body = buildShareMarkdown({ item: share.item, share, origin, dir })
+  res.statusCode = 200
+  res.setHeader('content-type', 'text/markdown; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  res.setHeader('x-content-type-options', 'nosniff')
+  res.setHeader('referrer-policy', 'no-referrer')
+  res.setHeader('content-length', Buffer.byteLength(body))
+  if (req.method === 'HEAD') return res.end()
+  return res.end(body)
+}
+
 async function route(ctx, store, desk, req, res) {
   const url = new URL(req.url || '/', 'http://local')
   const path = url.pathname.replace(/^\/media-desk\/?/, '')
@@ -2922,6 +2986,9 @@ async function route(ctx, store, desk, req, res) {
     if (!/^[\w.-]+$/.test(name)) return json(res, 400, { error: tr('路径无效') })
     await store.read()
     return sendFile(req, res, join(store.filesDir, name))
+  }
+  if ((method === 'GET' || method === 'HEAD') && path.startsWith('share/')) {
+    return serveShare(req, res, url, store)
   }
   if (method === 'GET') {
     if (path === 'state') {
@@ -3076,6 +3143,7 @@ async function route(ctx, store, desk, req, res) {
       execFile(command, [path], () => {})
       return json(res, 200, { path })
     }
+    case 'share/item': return json(res, 200, await createShareRoute(store, body, req))
     case 'style/extract': return json(res, 200, await extractStyle(ctx, store, body))
     case 'creator/add': return json(res, 200, await addCreatorRoute(store, body))
     case 'creator/update': return json(res, 200, await updateCreatorRoute(store, body))
@@ -3518,7 +3586,9 @@ async function route(ctx, store, desk, req, res) {
  * @returns {'anonymous'|'required'}
  */
 export function mediaRouteAuth(request) {
-  return mediaToken.allows(request, request?.url) ? 'anonymous' : 'required'
+  if (mediaToken.allows(request, request?.url)) return 'anonymous'
+  if ((request?.method === 'GET' || request?.method === 'HEAD') && sharePathInfo(request?.url)) return 'anonymous'
+  return 'required'
 }
 
 /**
@@ -3532,7 +3602,7 @@ export function mediaRouteAuth(request) {
  * @returns {number|null} 拒绝时的状态码；null 表示放行。
  */
 export function requestRejection(ctx, req, url = null) {
-  if (url && mediaToken.allows(req, url)) return null
+  if (url && (mediaToken.allows(req, url) || (((req?.method === 'GET' || req?.method === 'HEAD')) && sharePathInfo(url)))) return null
   const connection = ctx.get('connection')
   if (typeof connection?.requestRejection !== 'function') return null
   return connection.requestRejection({ headers: req.headers }) ?? null
@@ -3544,6 +3614,7 @@ export default {
   inject: ['webServer', 'connection'],
   apply(ctx) {
     const store = new Store()
+    cleanupShares(join(store.root, 'shares')).catch(() => {})
     const settings = new Settings(store.root)
     const producer = new Producer({
       store, settings, callText: options => callModel(ctx, options),

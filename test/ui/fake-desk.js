@@ -77,6 +77,27 @@ export async function captureUrl() { return 'it_new' }
 export async function captureFiles() {}
 export async function startClip() { return {} }
 export async function fetchClip() { return {} }
+export async function shareItem(id) {
+  return {
+    token: 'AbCdEf12345',
+    url: 'http://127.0.0.1:63087/media-desk/share/AbCdEf12345',
+    markdownUrl: 'http://127.0.0.1:63087/media-desk/share/AbCdEf12345',
+    jsonUrl: 'http://127.0.0.1:63087/media-desk/share/AbCdEf12345?format=json',
+    itemId: id,
+    title: 'I Finally Left New York City',
+    createdAt: '2026-12-30T10:00:00.000Z',
+    expiresAt: '2027-01-02T10:00:00.000Z',
+    dir: '/tmp/dsh-media-desk-shares/AbCdEf12345',
+    file: '/tmp/dsh-media-desk-shares/AbCdEf12345/content.md',
+    counts: { videos: 1, images: 1, transcriptSegments: 4 },
+    customTags: ['内容方法', '哲学思考'],
+    socialTags: ['New York'],
+    assets: [
+      { key: 'video-01', role: 'video', label: '视频', kind: 'video', file: 'video-01.mp4', bytes: 4096, available: true, src: 'x', url: 'http://127.0.0.1:63087/media-desk/share/AbCdEf12345/media/video-01.mp4' },
+      { key: 'poster-01', role: 'poster', label: '封面图', kind: 'image', file: 'poster-01.jpg', bytes: 1024, available: true, src: 'x', url: 'http://127.0.0.1:63087/media-desk/share/AbCdEf12345/media/poster-01.jpg' },
+    ],
+  }
+}
 export async function assignProjects() {}
 export async function assignBulk() {}
 export function revealSaved() {}

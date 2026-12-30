@@ -230,4 +230,28 @@ export const STUDIO = {
 
   // 视频封面
   '封面图读取失败': 'Couldn’t load the cover image',
+
+  // 分享给 Agent
+  分享: 'Share',
+  '分享给 Agent': 'Share with an Agent',
+  '生成给 Agent 的分享链接': 'Create a share link for an Agent',
+  分享链接: 'Share link',
+  分享链接已复制: 'Share link copied',
+  复制链接: 'Copy link',
+  复制路径: 'Copy path',
+  临时文件路径已复制: 'Temp file path copied',
+  '复制失败，请手动选中复制': 'Couldn’t copy. Select the text and copy it manually.',
+  分享失败: 'Couldn’t create the share',
+  '其他 Agent 打开链接，就能读到视频、逐字稿和这条灵感的全部文本。': 'Another Agent can open the link to read the video, transcript and all the text of this source.',
+  '默认返回 Markdown 全文；结构化 JSON 用链接加 ?format=json。': 'Returns full Markdown by default; append ?format=json for structured JSON.',
+  本地临时文件: 'Local temp file',
+  '写入本地临时目录，过期后自动清理；有效期内可直接让 Agent 读取。': 'Written to a local temp folder and cleaned up after it expires; Agents can read it while the link is valid.',
+  有效期至: 'Expires',
+  包含: 'Includes',
+  未保存: 'Not saved',
+  '视频 {n}': '{n} video{s}',
+  '图片 {n}': '{n} image{s}',
+  '逐字稿 {n} 段': '{n} transcript segment{s}',
+  全部文本: 'all text',
+  '有媒体没能复制进快照，链接里保留了原地址；文字不受影响。': 'Some media couldn’t be copied into the snapshot; the link keeps the original URL instead. The text is unaffected.',
 }
